@@ -10,6 +10,8 @@ export const MAX_MESSAGE = 1000
 type Props = {
   messages: ChatMessage[]
   selectedTitle: string | null
+  /** Stops pointing the chat at the selected chart. */
+  onClearSelection?: () => void
   busy: boolean
   onSend: (text: string) => Promise<boolean>
   /** The organization's enabled DataMondo models: the picker shows which one the chat uses. */
@@ -20,9 +22,17 @@ type Props = {
   suggestions?: string[]
 }
 
-export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], model, onModel, suggestions = [] }: Props) {
+export function ChatPanel({ messages, selectedTitle, onClearSelection, busy, onSend, models = [], model, onModel, suggestions = [] }: Props) {
   const [text, setText] = useState("")
   const log = useRef<HTMLOListElement>(null)
+  const box = useRef<HTMLTextAreaElement>(null)
+  // The box grows with what is typed, up to a few lines, then scrolls.
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    el.style.height = "auto"
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+  }, [text])
   // Keep the newest message in view by scrolling the log itself, never the page.
   useEffect(() => {
     const el = log.current
@@ -63,18 +73,32 @@ export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], 
           ))}
         </ul>
       )}
-      <form onSubmit={submit} className="chat-form">
+      <form onSubmit={submit} className="composer">
+        {selectedTitle && (
+          <div className="composer-context">
+            <span className="context-chip" title="Messages are about this chart">
+              <span aria-hidden="true">◎</span> Editing <strong>{selectedTitle}</strong>
+              {onClearSelection && (
+                <button type="button" className="context-x" aria-label="Stop editing this chart" onClick={onClearSelection}>
+                  ✕
+                </button>
+              )}
+            </span>
+          </div>
+        )}
         <textarea
+          ref={box}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), void submit(e))}
-          placeholder={selectedTitle ? `Ask about: ${selectedTitle}` : "Ask for a change"}
+          placeholder={selectedTitle ? "What should change in this chart?" : "Ask for a change to the dashboard…"}
           aria-label="Message"
           maxLength={MAX_MESSAGE}
-          rows={3}
+          rows={1}
         />
-        <div className="chat-foot">
+        <div className="composer-foot">
           {models.length > 0 && onModel ? <ModelPicker models={models} model={model} onModel={onModel} /> : <span />}
+          <span className="composer-hint">{text.length > MAX_MESSAGE - 100 ? `${MAX_MESSAGE - text.length} left` : "↵ to send"}</span>
           <button type="submit" className="send" aria-label="Send" title="Send" disabled={busy || !text.trim()}>
             <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 19V5M5 12l7-7 7 7" />
@@ -88,21 +112,18 @@ export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], 
 
 export function ModelPicker({ models, model, onModel }: { models: string[]; model?: string | null; onModel: (m: string) => void }) {
   return (
-    <label className="model-picker small muted">
-      Model
-    <select
-      aria-label="AI model"
-      title="AI model, from the ones your organization enabled in DataMondo"
-      value={model ?? models[0]}
-      disabled={models.length < 2}
-      onChange={(e) => onModel(e.target.value)}
-    >
-      {models.map((m) => (
-        <option key={m} value={m}>
-          {modelName(m)}
-        </option>
-      ))}
-    </select>
+    <label className="model-pill" title="AI model, from the ones your organization enabled in DataMondo">
+      <span aria-hidden="true">✦</span>
+      <select aria-label="AI model" value={model ?? models[0]} disabled={models.length < 2} onChange={(e) => onModel(e.target.value)}>
+        {models.map((m) => (
+          <option key={m} value={m}>
+            {modelName(m)}
+          </option>
+        ))}
+      </select>
+      <svg className="model-caret" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 4.5 6 7.5 9 4.5" />
+      </svg>
     </label>
   )
 }

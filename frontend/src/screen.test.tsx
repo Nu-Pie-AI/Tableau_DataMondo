@@ -341,3 +341,25 @@ describe("AI usage", () => {
     expect(describeUsage(undefined)).toBeNull()
   })
 })
+
+describe("layout", () => {
+  test("the chat's width stays between its limits", async () => {
+    const { clampWidth, CHAT_MIN, CHAT_MAX, savedWidth, CHAT_DEFAULT } = await import("./components/Splitter")
+    expect(clampWidth(100)).toBe(CHAT_MIN)
+    expect(clampWidth(5000)).toBe(CHAT_MAX)
+    expect(clampWidth(401.6)).toBe(402)
+    expect(savedWidth()).toBe(CHAT_DEFAULT) // nothing kept yet, or no storage in the frame
+  })
+
+  test("the composer names the chart it edits and can let go of it", async () => {
+    const { ChatPanel } = await import("./components/ChatPanel")
+    const html = renderToStaticMarkup(
+      <ChatPanel messages={[]} selectedTitle="Sales by region" onClearSelection={() => {}} busy={false} onSend={async () => true} models={["dm/a"]} onModel={() => {}} />,
+    )
+    expect(html).toContain("Editing <strong>Sales by region</strong>")
+    expect(html).toContain('aria-label="Stop editing this chart"')
+    expect(html).toContain("What should change in this chart?")
+    const plain = renderToStaticMarkup(<ChatPanel messages={[]} selectedTitle={null} busy={false} onSend={async () => true} />)
+    expect(plain).not.toContain("Editing")
+  })
+})

@@ -4,6 +4,7 @@
 // organization and the AI models come from DataMondo; a dashboard someone shared opens
 // read-only, with "Make a copy".
 
+import { Splitter, savedWidth } from "./components/Splitter"
 import { formatTokens, UsagePanel } from "./components/UsagePanel"
 import { useCallback, useEffect, useState } from "react"
 import type { Api } from "./api"
@@ -195,6 +196,7 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
   const [dashboard, setDashboard] = useState(initial)
   const [panel, setPanel] = useState<"history" | "share" | "data" | "usage" | null>(null)
   const [usageTick, setUsageTick] = useState(0)
+  const [chatWidth, setChatWidth] = useState(savedWidth)
   const [tokens, setTokens] = useState<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [data, setData] = useState<{ version: number; charts: ChartData }>()
@@ -330,6 +332,10 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
     setSelected(chartId)
     setClicked(value)
   }, [])
+  // Chat on the left (its width set by the drag handle), the dashboard in the middle, and on
+  // the right one thing at a time: an open panel, or the selected chart's settings.
+  const inspector = panel !== null || chart !== null
+  const columns = [editable ? `${chatWidth}px 12px` : "", "minmax(0, 1fr)", inspector ? "320px" : ""].join(" ").trim()
   const rows = Math.max(1, ...spec.charts.map((c) => (c.position ? c.position.row + c.position.h : 1)))
 
   return (
@@ -436,7 +442,25 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
           ))}
         </ul>
       )}
-      <div className={editable || panel ? "workspace" : "workspace wide"}>
+      <div className="workspace" style={{ gridTemplateColumns: columns }}>
+        {editable && (
+          <>
+            <div className="chat-col">
+              <ChatPanel
+                messages={messages}
+                selectedTitle={chart?.title ?? null}
+                onClearSelection={() => setSelected(null)}
+                busy={chatBusy}
+                onSend={send}
+                models={models}
+                model={model}
+                onModel={onModel}
+                suggestions={suggestions(dataset.profile, spec, chart)}
+              />
+            </div>
+            <Splitter width={chatWidth} onWidth={setChatWidth} />
+          </>
+        )}
         <main className="canvas">
           <p className="muted small">Preview: Tableau may differ slightly in fonts and spacing.</p>
           <Findings
@@ -466,13 +490,15 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
                   if (!editable) return
                   if (c.id !== selected) setClicked(undefined)
                   setSelected(c.id)
+                  setPanel(null) // the right column shows this chart's settings
                 }}
                 onMarkClick={onMarkClick}
               />
             ))}
           </div>
         </main>
-        <div className="side">
+        {inspector && (
+        <div className="inspector">
           {panel === "usage" && <UsagePanel api={api} dashboardId={dashboard.id} tick={usageTick} onClose={() => setPanel(null)} />}
           {panel === "data" && <DataPanel profile={dataset.profile} spec={spec} onClose={() => setPanel(null)} />}
           {panel === "history" && (
@@ -496,13 +522,11 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
               onClose={() => setPanel(null)}
             />
           )}
-          {chart && (
+          {!panel && chart && (
             <ChartMenu chart={chart} profile={dataset.profile} clicked={clicked} busy={busy} onOps={edit} onClose={() => setSelected(null)} />
           )}
-          {editable && (
-            <ChatPanel messages={messages} selectedTitle={chart?.title ?? null} busy={chatBusy} onSend={send} models={models} model={model} onModel={onModel} suggestions={suggestions(dataset.profile, spec, chart)} />
-          )}
         </div>
+        )}
       </div>
     </div>
   )
