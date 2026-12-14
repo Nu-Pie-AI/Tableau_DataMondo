@@ -38,9 +38,16 @@ def default_title(file_name: str) -> str:
     return f"{stem} overview"
 
 
+def chartable(col: dict[str, Any], rows: int) -> bool:
+    """A number column worth charting, judged from its values alone: at least 3 different
+    values (a column that is always 0, or a 0/1 flag, makes an empty or flat chart) and
+    filled in at least half the rows."""
+    return col["distinct"] >= 3 and col["nulls"] * 2 <= rows
+
+
 def build(profile: dict[str, Any], dataset_id: str, file_name: str) -> Spec:
     columns = profile["columns"]
-    measures = [c for c in columns if c["role"] == "measure"]
+    measures = [c for c in columns if c["role"] == "measure" and chartable(c, profile["row_count"])]
     dates = [c for c in columns if c["type"] in ("date", "datetime") and c["distinct"] > 1]
     categories = [
         c for c in columns

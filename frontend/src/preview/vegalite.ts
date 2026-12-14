@@ -70,6 +70,15 @@ const tooltip = (chart: Chart, extra: object[] = []) => [
 ]
 
 /** The Vega-Lite spec for a chart, or null for chart types drawn in HTML (kpi, table). */
+/** When every value is the same (all 0, say), the axis has no range and Vega draws "NaN" ticks:
+ * give it one that still starts at 0. */
+export function flatScale(rows: Row[]): { scale?: { domain: [number, number] } } {
+  const ys = rows.map((r) => r.y).filter((v): v is number => typeof v === "number" && Number.isFinite(v))
+  if (ys.some((v) => v !== ys[0])) return {}
+  const v = ys[0] ?? 0
+  return { scale: { domain: v === 0 ? [0, 1] : [Math.min(0, v), Math.max(0, v)] } }
+}
+
 export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: Look): TopLevelSpec | null {
   const cols = new Map(columns.map((c) => [c.name, c]))
   const base = {
@@ -80,7 +89,7 @@ export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: L
     config: config(look),
     autosize: { type: "fit", contains: "padding" },
   } as const
-  const y = { field: "y", type: "quantitative", title: yTitle(chart), axis: { format: "~s" } }
+  const y = { field: "y", type: "quantitative", title: yTitle(chart), axis: { format: "~s" }, ...flatScale(rows) }
 
   switch (chart.type) {
     case "kpi":

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from "react"
 import type { Api } from "./api"
 import { AgentError } from "./api"
+import { Avatar } from "./components/Avatar"
 import { ChartCard } from "./components/ChartCard"
 import { ChartMenu } from "./components/ChartMenu"
 import { ChatPanel } from "./components/ChatPanel"
@@ -78,19 +79,30 @@ export function DashboardList({
 }) {
   if (items.length === 0) return null
   return (
-    <section className="panel" aria-label={title}>
-      <h2>{title}</h2>
-      <ul className="dash-list">
+    <section className="dash-section" aria-label={title}>
+      <h2>
+        {title} <span className="count">{items.length}</span>
+      </h2>
+      <ul className="dash-grid">
         {items.map((d) => (
           <li key={d.id}>
-            <button type="button" className="link" onClick={() => onOpen(d.id)}>
-              {d.title}
+            <button type="button" className="dash-card" onClick={() => onOpen(d.id)}>
+              <span className="dash-card-title">{d.title}</span>
+              <span className="muted small dash-card-file">{d.file_name}</span>
+              <span className="dash-card-foot small">
+                {d.mine ? (
+                  d.shared ? <span className="pill">Shared</span> : <span className="muted">Private</span>
+                ) : (
+                  <span className="owner">
+                    <Avatar name={d.owner.name} />
+                    {d.owner.name}
+                  </span>
+                )}
+                <time className="muted" dateTime={d.updated_at}>
+                  {formatDate(d.updated_at)}
+                </time>
+              </span>
             </button>
-            <span className="muted small">
-              {!d.mine && `${d.owner.name} · `}
-              {d.file_name} · <time dateTime={d.updated_at}>{formatDate(d.updated_at)}</time>
-              {d.mine && d.shared && " · Shared"}
-            </span>
           </li>
         ))}
       </ul>
@@ -135,6 +147,10 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
 
   return (
     <main className="page start">
+      <header className="intro">
+        <h1>Tableau Builder</h1>
+        <p className="muted">Turn a data file into a dashboard, shape it by chat or by clicking, and download it for Tableau.</p>
+      </header>
       <DropZone busy={busy} error={error} onFile={upload} />
       {list.error && (
         <p className="error">
@@ -294,71 +310,81 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
   return (
     <div className="editor">
       <header className="toolbar">
-        <button type="button" className="btn btn-quiet" onClick={onLeave}>
-          ← New file
+        <button type="button" className="btn btn-quiet back" onClick={onLeave} aria-label="Back to all dashboards" title="All dashboards">
+          ←
         </button>
-        {editable ? (
-          <input
-            className="title-input"
-            aria-label="Dashboard title"
-            defaultValue={spec.title}
-            key={spec.title}
-            maxLength={80}
-            onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== spec.title && edit([{ op: "set_title", chart_id: null, title: e.target.value.trim() }])}
-            onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-          />
-        ) : (
-          <h1 className="title-input">{spec.title}</h1>
-        )}
-        <span className="muted small">
-          {dataset.file_name}
-          {dataset.sheet ? ` · ${dataset.sheet}` : ""} · {dataset.row_count.toLocaleString("en-US")} rows
-        </span>
-        <span className="spacer" />
-        {editable && (
-          <>
-            <button type="button" className="btn" disabled={busy || !dashboard.can_undo} onClick={() => run(() => api.undo(dashboard.id))}>
-              Undo
-            </button>
-            <button type="button" className="btn" disabled={busy || !dashboard.can_redo} onClick={() => run(() => api.redo(dashboard.id))}>
-              Redo
-            </button>
-          </>
-        )}
-        <button type="button" className="btn" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p === "history" ? null : "history"))}>
-          History
-        </button>
-        {dashboard.access.share && (
-          <button type="button" className="btn" aria-pressed={panel === "share"} onClick={() => setPanel((p) => (p === "share" ? null : "share"))}>
-            Share{dashboard.sharing && (dashboard.sharing.org || dashboard.sharing.people.length > 0) ? " · on" : ""}
-          </button>
-        )}
-        {dashboard.access.delete &&
-          (confirmDelete ? (
-            <>
-              <button type="button" className="btn btn-danger" disabled={busy} onClick={remove}>
-                Delete for good
-              </button>
-              <button type="button" className="btn btn-quiet" onClick={() => setConfirmDelete(false)}>
-                Keep
-              </button>
-            </>
+        <div className="title-block">
+          {editable ? (
+            <input
+              className="title-input"
+              aria-label="Dashboard title"
+              defaultValue={spec.title}
+              key={spec.title}
+              maxLength={80}
+              onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== spec.title && edit([{ op: "set_title", chart_id: null, title: e.target.value.trim() }])}
+              onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+            />
           ) : (
-            <button type="button" className="btn btn-quiet" onClick={() => setConfirmDelete(true)}>
-              Delete
+            <h1 className="title-input">{spec.title}</h1>
+          )}
+          <span className="muted small meta">
+            {dataset.file_name}
+            {dataset.sheet ? ` · ${dataset.sheet}` : ""} · {dataset.row_count.toLocaleString("en-US")} rows
+            {!editable && ` · by ${dashboard.owner.name}`}
+          </span>
+        </div>
+        <div className="actions">
+          {editable && (
+            <span className="btn-group" role="group" aria-label="Undo and redo">
+              <button type="button" className="btn" disabled={busy || !dashboard.can_undo} onClick={() => run(() => api.undo(dashboard.id))} title="Undo">
+                ↶ Undo
+              </button>
+              <button type="button" className="btn" disabled={busy || !dashboard.can_redo} onClick={() => run(() => api.redo(dashboard.id))} title="Redo">
+                Redo ↷
+              </button>
+            </span>
+          )}
+          <button type="button" className="btn" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p === "history" ? null : "history"))}>
+            History
+          </button>
+          {dashboard.access.share && (
+            <button type="button" className="btn" aria-pressed={panel === "share"} onClick={() => setPanel((p) => (p === "share" ? null : "share"))}>
+              Share
+              {dashboard.sharing && (dashboard.sharing.org || dashboard.sharing.people.length > 0) && (
+                <span className="dot" aria-label="(shared)" title="Shared" />
+              )}
             </button>
-          ))}
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={download}>
-          Download .twbx
-        </button>
+          )}
+          {dashboard.access.delete &&
+            (confirmDelete ? (
+              <span className="btn-group" role="group" aria-label="Confirm delete">
+                <button type="button" className="btn btn-danger-solid" disabled={busy} onClick={remove}>
+                  Delete for good
+                </button>
+                <button type="button" className="btn" onClick={() => setConfirmDelete(false)}>
+                  Keep
+                </button>
+              </span>
+            ) : (
+              <button type="button" className="btn btn-quiet btn-danger" onClick={() => setConfirmDelete(true)}>
+                Delete
+              </button>
+            ))}
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={download}>
+            Download .twbx
+          </button>
+        </div>
       </header>
       {!editable && (
-        <p className="notice shared-by" role="note">
-          Shared by {dashboard.owner.name}. Make a copy to change it.{" "}
+        <div className="banner" role="note">
+          <Avatar name={dashboard.owner.name} />
+          <p>
+            <strong>{dashboard.owner.name}</strong> shared this with you. You can look and download; make a copy to change it.
+          </p>
           <button type="button" className="btn btn-primary" disabled={busy} onClick={copy}>
             Make a copy
           </button>
-        </p>
+        </div>
       )}
       {notice && (
         <p className={notice.error ? "notice error" : "notice"} role={notice.error ? "alert" : "status"}>

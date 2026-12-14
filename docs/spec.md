@@ -132,7 +132,7 @@ Both through `run_ai_step`. The text sent is JSON: the profile (names, types, ro
 
 ## 9. Rule-based dashboard
 
-Used when the AI is not available. In order, up to 6 charts:
+Used when the AI is not available. Only measures worth charting count: at least 3 different values and filled in at least half the rows (judged from the values, never the names). In order, up to 6 charts:
 1. A `kpi` per measure (at most 3), `sum`. With no measure: one `kpi` counting rows (`count` of the first column).
 2. A `line` of the first measure (or row count) by the first date column, `date_part` `month` (or `year` when the data spans more than 10 years, `day` when less than 2 months).
 3. A `bar_horizontal` of the first measure by the first text dimension with 2 to 50 distinct values, sorted by y descending.

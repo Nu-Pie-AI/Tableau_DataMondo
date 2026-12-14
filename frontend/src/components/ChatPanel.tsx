@@ -35,10 +35,7 @@ export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], 
 
   return (
     <aside className="chat" aria-label="Chat">
-      <div className="panel-head">
-        <h2>Chat</h2>
-        {models.length > 0 && onModel && <ModelPicker models={models} model={model} onModel={onModel} />}
-      </div>
+      <h2>Chat</h2>
       <ol className="chat-log" ref={log}>
         {messages.length === 0 && (
           <li className="muted small">Ask for a change: "make the sales chart a line by month", "add a filter for the West region".</li>
@@ -60,9 +57,12 @@ export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], 
           maxLength={MAX_MESSAGE}
           rows={3}
         />
-        <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>
-          Send
-        </button>
+        <div className="chat-foot">
+          {models.length > 0 && onModel ? <ModelPicker models={models} model={model} onModel={onModel} /> : <span />}
+          <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>
+            Send
+          </button>
+        </div>
       </form>
     </aside>
   )
@@ -70,8 +70,9 @@ export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], 
 
 export function ModelPicker({ models, model, onModel }: { models: string[]; model?: string | null; onModel: (m: string) => void }) {
   return (
+    <label className="model-picker small muted">
+      Model
     <select
-      className="model-picker small"
       aria-label="AI model"
       title="AI model, from the ones your organization enabled in DataMondo"
       value={model ?? models[0]}
@@ -80,9 +81,15 @@ export function ModelPicker({ models, model, onModel }: { models: string[]; mode
     >
       {models.map((m) => (
         <option key={m} value={m}>
-          {m}
+          {modelName(m)}
         </option>
       ))}
     </select>
+    </label>
   )
+}
+
+/** A model's name without its provider: "gemini/gemini-3.8-flash" -> "gemini-3.8-flash". */
+export function modelName(id: string): string {
+  return id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id
 }

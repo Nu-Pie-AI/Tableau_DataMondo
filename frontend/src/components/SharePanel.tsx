@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react"
 import type { Api } from "../api"
+import { Avatar } from "./Avatar"
 import type { Dashboard, Member, Person, Sharing } from "../types"
 
 type Props = {
@@ -84,9 +85,12 @@ export function SharePanel({ api, dashboard, onShared, onClose }: Props) {
         <ul className="pick-list" aria-label="Matching people">
           {found.map((m) => (
             <li key={m.user_id}>
-              <span>
-                {m.name}
-                {m.email && <span className="muted small"> {m.email}</span>}
+              <span className="owner">
+                <Avatar name={m.name} />
+                <span>
+                  {m.name}
+                  {m.email && <span className="muted small"> {m.email}</span>}
+                </span>
               </span>
               <button
                 type="button"
@@ -101,10 +105,16 @@ export function SharePanel({ api, dashboard, onShared, onClose }: Props) {
         </ul>
       )}
       {people.length > 0 && (
+        <span className="small muted">Shared with</span>
+      )}
+      {people.length > 0 && (
         <ul className="pick-list" aria-label="Shared with">
           {people.map((p) => (
             <li key={p.user_id}>
-              <span>{p.name}</span>
+              <span className="owner">
+                <Avatar name={p.name} />
+                {p.name}
+              </span>
               <button type="button" className="btn btn-quiet small" onClick={() => setPeople((all) => all.filter((x) => x.user_id !== p.user_id))}>
                 Remove
               </button>

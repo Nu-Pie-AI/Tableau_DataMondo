@@ -3,14 +3,15 @@ import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { AgentError, capturingFetch, createApi, fileName, toAgentError, WORKBOOK_TYPE } from "./api"
 import { DashboardList, formatDate, splitDashboards } from "./App"
+import { initials } from "./components/Avatar"
 import { ChartCard } from "./components/ChartCard"
 import { ChartMenu } from "./components/ChartMenu"
-import { ModelPicker } from "./components/ChatPanel"
+import { ModelPicker, modelName } from "./components/ChatPanel"
 import { when } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
 import { TYPES_MESSAGE, fileProblem } from "./components/DropZone"
 import { changeType, describeFilter, describeSource, filterTo, typesFor, xFields } from "./logic"
-import { formatNumber, toVegaLite } from "./preview/vegalite"
+import { flatScale, formatNumber, toVegaLite } from "./preview/vegalite"
 import type { Chart, Column, Dashboard, DashboardSummary, Profile } from "./types"
 
 const col = (name: string, over: Partial<Column> = {}): Column => ({
@@ -194,7 +195,18 @@ describe("start", () => {
     expect(when(new Date(2026, 11, 2, 9, 5).toISOString(), now)).toBe("2 Dec 09:05")
     const picker = renderToStaticMarkup(<ModelPicker models={["dm/a", "dm/b"]} model="dm/b" onModel={() => {}} />)
     expect(picker).toContain('aria-label="AI model"')
-    expect(picker).toContain('<option value="dm/b" selected="">')
+    expect(picker).toContain('<option value="dm/b" selected="">b</option>')
+    expect(modelName("gemini/gemini-3.8-flash")).toBe("gemini-3.8-flash")
+    expect(initials("Ana Test")).toBe("AT")
+    expect(initials("bea")).toBe("B")
+    expect(initials(" ")).toBe("?")
+  })
+
+  test("a chart whose values are all the same still gets an axis, not NaN", () => {
+    expect(flatScale([{ y: 0 }, { y: 0 }])).toEqual({ scale: { domain: [0, 1] } })
+    expect(flatScale([{ y: -5 }])).toEqual({ scale: { domain: [-5, 0] } })
+    expect(flatScale([])).toEqual({ scale: { domain: [0, 1] } })
+    expect(flatScale([{ y: 1 }, { y: 2 }])).toEqual({})
   })
 
   test("the share panel starts from who the dashboard is shared with", () => {

@@ -43,6 +43,24 @@ def test_rules_without_measures_or_dates_count_rows():
     ]  # fmt: skip
 
 
+def test_rules_skip_number_columns_that_would_chart_nothing():
+    """Seen with a real export: the first number columns were always 0 or mostly empty, so
+    every chart showed 0 or nothing. The rules judge from the values, not the names."""
+
+    def col(name, distinct, nulls=0, role="measure", type_="integer"):
+        return {"name": name, "type": type_, "role": role, "distinct": distinct,
+                "nulls": nulls, "min": 0, "max": 9, "top_values": [], "geo": None}  # fmt: skip
+
+    profile = {"row_count": 100, "columns": [
+        col("always_zero", 1), col("mostly_empty", 20, nulls=90), col("flag", 2),
+        col("subtotal", 80), col("total", 85), col("items", 30), col("paid", 85),
+        col("Staff", 3, role="dimension", type_="text"),
+    ]}  # fmt: skip
+    spec = rules.build(profile, "ds", "sales.xlsx")
+    assert [c.y.field for c in spec.charts if c.type == "kpi"] == ["subtotal", "total", "items"]
+    assert {c.y.field for c in spec.charts if c.type != "kpi"} == {"subtotal"}
+
+
 def test_add_chart_gets_an_id_and_a_free_spot(spec, profile):
     new, problems = run(spec, profile, {"op": "add_chart", "chart": {
         "title": "Profit by Category", "type": "bar",
