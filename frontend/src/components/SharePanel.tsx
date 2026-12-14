@@ -1,6 +1,7 @@
 // Share a dashboard (docs/spec.md sections 2 and 11): with everyone in the organization, or with
 // colleagues picked from DataMondo's member directory. Only the owner sees this.
 
+import { Icon } from "./Icon"
 import { useEffect, useState } from "react"
 import type { Api } from "../api"
 import { Avatar } from "./Avatar"
@@ -67,10 +68,10 @@ export function SharePanel({ api, dashboard, onShared, onClose }: Props) {
 
   return (
     <aside className="panel side-panel" aria-label="Share">
-      <div className="panel-head">
+      <div className="pane-head panel-head">
         <h2>Share</h2>
-        <button type="button" className="btn btn-quiet" aria-label="Close" onClick={onClose}>
-          ✕
+        <button type="button" className="btn btn-quiet btn-icon" aria-label="Close" onClick={onClose}>
+          <Icon name="close" />
         </button>
       </div>
       <p className="muted small">People you share with can view and download it, and make their own copy to change.</p>
@@ -101,7 +102,7 @@ export function SharePanel({ api, dashboard, onShared, onClose }: Props) {
                 <Avatar name={p.name} />
                 <span className="chip-name">{p.name}</span>
                 <button type="button" className="chip-x" aria-label={`Remove ${p.name}`} onClick={() => setPeople((all) => all.filter((x) => x.user_id !== p.user_id))}>
-                  ✕
+                  <Icon name="close" size={12} />
                 </button>
               </span>
             ))}
@@ -136,7 +137,7 @@ export function PersonRow({ member, added, onToggle }: { member: Member; added: 
         <span className="person-name">{member.name}</span>
         {member.email && member.email !== member.name && <span className="person-email">{member.email}</span>}
       </span>
-      <span className="person-tag">{added ? "Added ✓" : "Add"}</span>
+      <span className="person-tag">{added ? <><Icon name="check" size={13} />Added</> : "Add"}</span>
     </button>
   )
 }

@@ -1,5 +1,6 @@
 // The AI tokens a dashboard used (docs/spec.md section 11): a total and the latest calls.
 
+import { Icon } from "./Icon"
 import { useEffect, useState } from "react"
 import type { Api } from "../api"
 import type { Usage, UsageReport } from "../types"
@@ -43,10 +44,10 @@ export function UsagePanel({ api, dashboardId, tick, onClose }: { api: Pick<Api,
   const total = report?.total
   return (
     <aside className="panel side-panel" aria-label="AI usage">
-      <div className="panel-head">
+      <div className="pane-head panel-head">
         <h2>AI usage</h2>
-        <button type="button" className="btn btn-quiet" aria-label="Close" onClick={onClose}>
-          ✕
+        <button type="button" className="btn btn-quiet btn-icon" aria-label="Close" onClick={onClose}>
+          <Icon name="close" />
         </button>
       </div>
       <p className="muted small">Tokens the AI used on this dashboard. DataMondo bills them to your organization.</p>

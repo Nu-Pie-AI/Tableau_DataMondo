@@ -3,6 +3,8 @@
 // upload's profile only: counts decide, never what a column is called.
 
 import { useState } from "react"
+import { FieldMark, ROLE_LABEL, roleOf } from "./FieldMark"
+import { Icon } from "./Icon"
 import { formatNumber } from "../preview/vegalite"
 import type { Column, Profile, Spec } from "../types"
 
@@ -74,10 +76,10 @@ export function DataPanel({ profile, spec, onClose }: Props) {
   const columns = profile.columns.filter((c) => !problemsOnly || health(c, rows) !== "ok")
   return (
     <aside className="panel side-panel" aria-label="Data">
-      <div className="panel-head">
+      <div className="pane-head panel-head">
         <h2>Data</h2>
-        <button type="button" className="btn btn-quiet" aria-label="Close" onClick={onClose}>
-          ✕
+        <button type="button" className="btn btn-quiet btn-icon" aria-label="Close" onClick={onClose}>
+          <Icon name="close" />
         </button>
       </div>
       <p className="muted small">{describeData(profile)}.</p>
@@ -93,7 +95,8 @@ export function DataPanel({ profile, spec, onClose }: Props) {
           return (
             <li key={c.name} className={`column health-${h}`}>
               <div className="column-head">
-                <strong className="column-name" title={c.name}>
+                <FieldMark column={c} />
+                <strong className="column-name" title={`${c.name} (${ROLE_LABEL[roleOf(c)].toLowerCase()})`}>
                   {c.name}
                 </strong>
                 <span className={`tag tag-${h}`}>{HEALTH_LABEL[h]}</span>

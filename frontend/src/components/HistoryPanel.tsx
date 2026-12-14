@@ -1,6 +1,7 @@
 // A dashboard's history (docs/spec.md section 11): every version, who made it (names from
 // DataMondo), when and how. The owner can bring an older version back as the newest.
 
+import { Icon } from "./Icon"
 import { useEffect, useState } from "react"
 import type { Api } from "../api"
 import { describeSource } from "../logic"
@@ -40,10 +41,10 @@ export function HistoryPanel({ api, dashboard, busy, onRestore, onClose }: Props
 
   return (
     <aside className="panel side-panel" aria-label="History">
-      <div className="panel-head">
+      <div className="pane-head panel-head">
         <h2>History</h2>
-        <button type="button" className="btn btn-quiet" aria-label="Close" onClick={onClose}>
-          ✕
+        <button type="button" className="btn btn-quiet btn-icon" aria-label="Close" onClick={onClose}>
+          <Icon name="close" />
         </button>
       </div>
       {error && (

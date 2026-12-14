@@ -1,6 +1,7 @@
 // Key findings: what stands out in each chart, read from its numbers on the server, and an
 // AI summary on request that may only repeat those numbers (docs/spec.md sections 5.4, 7.3).
 
+import { Icon } from "./Icon"
 import { describeUsage } from "./UsagePanel"
 import { useEffect, useState } from "react"
 import type { Api } from "../api"
@@ -59,11 +60,11 @@ export function Findings({ api, dashboardId, version, model, onPick, onSpent }: 
     <section className="findings" aria-label="Key findings">
       <div className="findings-head">
         <button type="button" className="link findings-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span aria-hidden="true">{open ? "\u25BE" : "\u25B8"}</span> Key findings <span className="count">{items.length}</span>
+          <Icon name="chevron" size={14} /> Key findings <span className="count">{items.length}</span>
         </button>
         {open && (
           <button type="button" className="btn btn-quiet" disabled={busy} onClick={summarize}>
-            {busy ? "Summarizing…" : summary ? "Summarize again" : "\u2728 AI summary"}
+            {busy ? "Summarizing…" : summary ? "Summarize again" : "AI summary"}
           </button>
         )}
       </div>

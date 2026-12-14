@@ -1,6 +1,7 @@
 // The empty state: drop or pick one data file (the types ingest.py reads).
 
 import { useRef, useState, type DragEvent } from "react"
+import { Icon } from "./Icon"
 
 export const ACCEPT = ".csv,.tsv,.txt,.xlsx,.xlsm,.xlsb,.xls,.ods,.json,.jsonl,.ndjson,.parquet"
 export const TYPES_MESSAGE =
@@ -42,24 +43,23 @@ export function DropZone({ busy, error, onFile }: { busy: boolean; error?: strin
       {busy ? (
         <div className="building" aria-live="polite">
           <span className="spinner" aria-hidden="true" />
-          <p>Reading the file…</p>
-          <p className="muted">Choosing charts…</p>
+          <div>
+            <p>Reading the file…</p>
+            <p className="muted">Choosing charts…</p>
+          </div>
         </div>
       ) : (
         <>
-          <span className="drop-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 16V4M7 9l5-5 5 5" />
-              <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
-            </svg>
+          <span className="drop-icon">
+            <Icon name="upload" size={22} />
           </span>
-          <h2>Drop a data file</h2>
-          <p className="muted">You get a dashboard right away. Up to {MAX_MB}{"\u00a0"}MB.</p>
-          <ul className="type-chips" aria-label="Accepted files">
-            {["CSV", "TSV / TXT", "Excel", "OpenDocument", "JSON", "Parquet"].map((t) => (
-              <li key={t}>{t}</li>
-            ))}
-          </ul>
+          <div className="drop-text">
+            <h2>Drop a data file</h2>
+            <p className="muted">You get a dashboard right away. Up to {MAX_MB}{"\u00a0"}MB.</p>
+            <p className="muted small drop-types" aria-label="Accepted files">
+              CSV, TSV / TXT, Excel, OpenDocument, JSON, Parquet
+            </p>
+          </div>
           <button type="button" className="btn btn-primary" onClick={() => input.current?.click()}>
             Choose a file
           </button>

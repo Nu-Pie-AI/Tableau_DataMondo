@@ -1,8 +1,10 @@
 // The menu next to a selected chart: every choice is one edit, sent with no AI.
 
 import type { ReactNode } from "react"
+import { FieldMark, roleOf } from "./FieldMark"
+import { Icon } from "./Icon"
 import { AGG_LABEL, aggsFor, colorFields, describeFilter, needsColorField, TYPE_LABEL, typesFor, xFields, yFields, changeType } from "../logic"
-import { DATE_PARTS, PALETTE, type Chart, type Op, type Profile } from "../types"
+import { DATE_PARTS, PALETTE, type Chart, type Column, type Op, type Profile } from "../types"
 
 type Props = {
   chart: Chart
@@ -22,6 +24,16 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
+/** A field picker drawn as a Tableau pill: the column's type mark, tinted by its role. */
+function Pill({ column, children }: { column: Column | undefined; children: ReactNode }) {
+  return (
+    <span className={`field-pill${column ? ` role-${roleOf(column)}` : ""}`}>
+      {column && <FieldMark column={column} />}
+      {children}
+    </span>
+  )
+}
+
 export function ChartMenu({ chart, profile, clicked, busy, onOps, onClose }: Props) {
   const cols = new Map(profile.columns.map((c) => [c.name, c]))
   const x = chart.x ? cols.get(chart.x.field) : undefined
@@ -32,10 +44,13 @@ export function ChartMenu({ chart, profile, clicked, busy, onOps, onClose }: Pro
 
   return (
     <aside className="chart-menu" aria-label={`Change ${chart.title}`}>
-      <header className="menu-head">
-        <strong>{chart.title}</strong>
-        <button type="button" className="btn btn-quiet" onClick={onClose} aria-label="Close menu">
-          ✕
+      <header className="pane-head menu-head">
+        <div>
+          <span className="muted small">Chart settings</span>
+          <h2>{chart.title}</h2>
+        </div>
+        <button type="button" className="btn btn-quiet btn-icon" onClick={onClose} aria-label="Close menu">
+          <Icon name="close" />
         </button>
       </header>
       <fieldset disabled={busy} className="menu-body">
@@ -57,11 +72,13 @@ export function ChartMenu({ chart, profile, clicked, busy, onOps, onClose }: Pro
         </Field>
         {chart.type !== "kpi" && (
           <Field label={chart.type === "heatmap" ? "Columns" : chart.type === "table" ? "Rows" : "X"}>
-            <select value={chart.x?.field ?? ""} onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "x", field: e.target.value }])}>
-              {xFields(profile, chart.type).map((c) => (
-                <option key={c.name} value={c.name}>{c.name}</option>
-              ))}
-            </select>
+            <Pill column={x}>
+              <select value={chart.x?.field ?? ""} onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "x", field: e.target.value }])}>
+                {xFields(profile, chart.type).map((c) => (
+                  <option key={c.name} value={c.name}>{c.name}</option>
+                ))}
+              </select>
+            </Pill>
           </Field>
         )}
         {isDateX && chart.type !== "scatter" && (
@@ -75,11 +92,13 @@ export function ChartMenu({ chart, profile, clicked, busy, onOps, onClose }: Pro
         )}
         <Field label="Value">
           <span className="menu-pair">
-            <select value={chart.y.field} onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "y", field: e.target.value }])}>
-              {yFields(profile, chart.type).map((c) => (
-                <option key={c.name} value={c.name}>{c.name}</option>
-              ))}
-            </select>
+            <Pill column={y}>
+              <select value={chart.y.field} onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "y", field: e.target.value }])}>
+                {yFields(profile, chart.type).map((c) => (
+                  <option key={c.name} value={c.name}>{c.name}</option>
+                ))}
+              </select>
+            </Pill>
             <select value={chart.y.agg} aria-label="Aggregation" onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "y", field: chart.y.field, agg: e.target.value }])}>
               {aggsFor(y, chart.type).map((a) => (
                 <option key={a} value={a}>{AGG_LABEL[a]}</option>
@@ -89,12 +108,14 @@ export function ChartMenu({ chart, profile, clicked, busy, onOps, onClose }: Pro
         </Field>
         {colors.length > 0 && (
           <Field label={chart.type === "heatmap" ? "Rows" : chart.type === "table" ? "Then by" : "Color by"}>
-            <select value={chart.color.field ?? ""} onChange={(e) => onOps([{ op: "set_color", chart_id: id, field: e.target.value || null, value: null }])}>
-              {!needsColorField(chart.type) && <option value="">None</option>}
-              {colors.map((c) => (
-                <option key={c.name} value={c.name}>{c.name}</option>
-              ))}
-            </select>
+            <Pill column={chart.color.field ? cols.get(chart.color.field) : undefined}>
+              <select value={chart.color.field ?? ""} onChange={(e) => onOps([{ op: "set_color", chart_id: id, field: e.target.value || null, value: null }])}>
+                {!needsColorField(chart.type) && <option value="">None</option>}
+                {colors.map((c) => (
+                  <option key={c.name} value={c.name}>{c.name}</option>
+                ))}
+              </select>
+            </Pill>
           </Field>
         )}
         {!chart.color.field && chart.type !== "heatmap" && chart.type !== "pie" && chart.type !== "table" && chart.type !== "kpi" && (
@@ -144,8 +165,8 @@ export function ChartMenu({ chart, profile, clicked, busy, onOps, onClose }: Pro
             Filter to {String(clicked)}
           </button>
         )}
-        <button type="button" className="btn btn-danger" onClick={() => onOps([{ op: "remove_chart", chart_id: id }])}>
-          Remove chart
+        <button type="button" className="btn btn-quiet btn-danger remove-chart" onClick={() => onOps([{ op: "remove_chart", chart_id: id }])}>
+          <Icon name="trash" /> Remove chart
         </button>
       </fieldset>
     </aside>

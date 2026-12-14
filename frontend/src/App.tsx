@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from "react"
 import type { Api } from "./api"
 import { AgentError } from "./api"
 import { Avatar } from "./components/Avatar"
+import { Icon } from "./components/Icon"
 import { ChartCard } from "./components/ChartCard"
 import { DataPanel } from "./components/DataPanel"
 import { Findings } from "./components/Findings"
@@ -99,7 +100,7 @@ export function DashboardList({
               <span className="muted small dash-card-file">{d.file_name}</span>
               <span className="dash-card-foot small">
                 {d.mine ? (
-                  d.shared ? <span className="pill">Shared</span> : <span className="muted">Private</span>
+                  d.shared ? <span className="state-shared">Shared</span> : <span className="muted">Private</span>
                 ) : (
                   <span className="owner">
                     <Avatar name={d.owner.name} />
@@ -161,31 +162,19 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
 
   return (
     <main className="page start">
-      <section className="hero">
-        <div className="hero-copy">
-          <span className="eyebrow">
-            <span aria-hidden="true">✦</span> AI dashboards for Tableau
-          </span>
-          <h1>
-            Turn a data file into a <span className="hl">Tableau dashboard</span>
-          </h1>
-          <p className="hero-lead">Drop a file and get a dashboard in seconds. Shape it in plain words or by clicking a chart, then download a workbook that opens in Tableau.</p>
-          <ol className="steps" aria-label="How it works">
-            {STEPS.map((step, i) => (
-              <li key={step.title}>
-                <span className="step-n" aria-hidden="true">
-                  {i + 1}
-                </span>
-                <span>
-                  <strong>{step.title}</strong>
-                  <span className="muted">{step.text}</span>
-                </span>
-              </li>
-            ))}
-          </ol>
-        </div>
-        <DropZone busy={busy} error={error} onFile={upload} />
-      </section>
+      <header className="start-head">
+        <h1>Turn a data file into a Tableau dashboard</h1>
+        <p className="muted">Drop a file and get a dashboard in seconds. Shape it in plain words or by clicking a chart, then download a workbook that opens in Tableau.</p>
+      </header>
+      <DropZone busy={busy} error={error} onFile={upload} />
+      <ol className="steps" aria-label="How it works">
+        {STEPS.map((step) => (
+          <li key={step.title}>
+            <strong>{step.title}</strong>
+            <span className="muted">{step.text}</span>
+          </li>
+        ))}
+      </ol>
       {list.error && (
         <p className="error">
           {list.error.message}{" "}
@@ -368,7 +357,7 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
     <div className="editor">
       <header className="toolbar">
         <button type="button" className="btn btn-quiet back" onClick={onLeave} aria-label="Back to all dashboards" title="All dashboards">
-          ←
+          <Icon name="back" size={18} />
         </button>
         <div className="title-block">
           {editable ? (
@@ -394,32 +383,34 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
           {editable && (
             <span className="btn-group" role="group" aria-label="Undo and redo">
               <button type="button" className="btn" disabled={busy || !dashboard.can_undo} onClick={() => run(() => api.undo(dashboard.id))} title="Undo">
-                ↶ Undo
+                <Icon name="undo" /> Undo
               </button>
               <button type="button" className="btn" disabled={busy || !dashboard.can_redo} onClick={() => run(() => api.redo(dashboard.id))} title="Redo">
-                Redo ↷
+                <Icon name="redo" /> Redo
               </button>
             </span>
           )}
-          <button type="button" className="btn" aria-pressed={panel === "data"} onClick={() => setPanel((p) => (p === "data" ? null : "data"))}>
-            Data
-          </button>
-          <button type="button" className="btn" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p === "history" ? null : "history"))}>
-            History
-          </button>
-          {seesUsage && tokens !== null && (
-            <button type="button" className="btn usage-btn" aria-pressed={panel === "usage"} title="AI tokens used on this dashboard" onClick={() => setPanel((p) => (p === "usage" ? null : "usage"))}>
-              <span aria-hidden="true">⚡</span> {formatTokens(tokens)} tokens
+          <span className="views" role="group" aria-label="Side panels">
+            <button type="button" className="btn view" aria-pressed={panel === "data"} onClick={() => setPanel((p) => (p === "data" ? null : "data"))}>
+              <Icon name="table" /> Data
             </button>
-          )}
-          {dashboard.access.share && (
-            <button type="button" className="btn" aria-pressed={panel === "share"} onClick={() => setPanel((p) => (p === "share" ? null : "share"))}>
-              Share
-              {dashboard.sharing && (dashboard.sharing.org || dashboard.sharing.people.length > 0) && (
-                <span className="dot" aria-label="(shared)" title="Shared" />
-              )}
+            <button type="button" className="btn view" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p === "history" ? null : "history"))}>
+              <Icon name="history" /> History
             </button>
-          )}
+            {seesUsage && tokens !== null && (
+              <button type="button" className="btn view usage-btn" aria-pressed={panel === "usage"} title="AI tokens used on this dashboard" onClick={() => setPanel((p) => (p === "usage" ? null : "usage"))}>
+                <Icon name="tokens" /> {formatTokens(tokens)} tokens
+              </button>
+            )}
+            {dashboard.access.share && (
+              <button type="button" className="btn view" aria-pressed={panel === "share"} onClick={() => setPanel((p) => (p === "share" ? null : "share"))}>
+                <Icon name="share" /> Share
+                {dashboard.sharing && (dashboard.sharing.org || dashboard.sharing.people.length > 0) && (
+                  <span className="dot" aria-label="(shared)" title="Shared" />
+                )}
+              </button>
+            )}
+          </span>
           {dashboard.access.delete &&
             (confirmDelete ? (
               <span className="btn-group" role="group" aria-label="Confirm delete">
@@ -432,11 +423,11 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
               </span>
             ) : (
               <button type="button" className="btn btn-quiet btn-danger" onClick={() => setConfirmDelete(true)}>
-                Delete
+                <Icon name="trash" /> Delete
               </button>
             ))}
           <button type="button" className="btn btn-primary" disabled={busy} onClick={download}>
-            Download .twbx
+            <Icon name="download" /> Download .twbx
           </button>
         </div>
       </header>
@@ -488,7 +479,7 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
           </>
         )}
         <main className="canvas">
-          <p className="muted small">Preview: Tableau may differ slightly in fonts and spacing.</p>
+          <p className="muted small preview-note">Preview: Tableau may differ slightly in fonts and spacing.</p>
           <Findings
             api={api}
             dashboardId={dashboard.id}

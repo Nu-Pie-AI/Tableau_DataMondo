@@ -318,7 +318,7 @@ describe("start", () => {
     expect(row.startsWith("<button")).toBe(true)
     expect(row).toContain('aria-pressed="false"')
     expect(row).toContain(">Add<")
-    expect(renderToStaticMarkup(<PersonRow member={ana} added onToggle={() => {}} />)).toContain("Added ✓")
+    expect(renderToStaticMarkup(<PersonRow member={ana} added onToggle={() => {}} />)).toContain(">Added</span>")
     const once = togglePerson([], ana)
     expect(once).toEqual([{ user_id: "u1", name: "Ana Long-Name" }])
     expect(togglePerson(once, ana)).toEqual([])

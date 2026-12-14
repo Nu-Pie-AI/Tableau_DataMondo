@@ -1,6 +1,7 @@
 // The chat: messages and a box. With a chart selected, the message is about that chart.
 // The model is one the organization enabled in DataMondo; without a pick, the first one.
 
+import { Icon } from "./Icon"
 import { describeUsage } from "./UsagePanel"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import type { ChatMessage } from "../types"
@@ -48,8 +49,10 @@ export function ChatPanel({ messages, selectedTitle, onClearSelection, busy, onS
 
   return (
     <aside className="chat" aria-label="Chat">
-      <h2>Chat</h2>
-      <p className="muted small">Ask for changes in plain words, or click a chart to edit it.</p>
+      <header className="pane-head">
+        <h2>Chat</h2>
+        <p className="muted small">Ask for changes in plain words, or click a chart to edit it.</p>
+      </header>
       <ol className="chat-log" ref={log}>
         {messages.length === 0 && suggestions.length === 0 && (
           <li className="muted small">Try "make the sales chart a line by month" or "add a filter for the West region".</li>
@@ -67,7 +70,8 @@ export function ChatPanel({ messages, selectedTitle, onClearSelection, busy, onS
           {suggestions.map((t) => (
             <li key={t}>
               <button type="button" className="suggestion" onClick={() => void onSend(t)}>
-                {t}
+                <span>{t}</span>
+                <Icon name="send" size={13} />
               </button>
             </li>
           ))}
@@ -77,10 +81,10 @@ export function ChatPanel({ messages, selectedTitle, onClearSelection, busy, onS
         {selectedTitle && (
           <div className="composer-context">
             <span className="context-chip" title="Messages are about this chart">
-              <span aria-hidden="true">◎</span> Editing <strong>{selectedTitle}</strong>
+              <Icon name="target" size={14} /> Editing <strong>{selectedTitle}</strong>
               {onClearSelection && (
                 <button type="button" className="context-x" aria-label="Stop editing this chart" onClick={onClearSelection}>
-                  ✕
+                  <Icon name="close" size={12} />
                 </button>
               )}
             </span>
@@ -99,9 +103,7 @@ export function ChatPanel({ messages, selectedTitle, onClearSelection, busy, onS
         <div className="composer-foot">
           {models.length > 0 && onModel ? <ModelPicker models={models} model={model} onModel={onModel} /> : <span />}
           <button type="submit" className="send" aria-label="Send" title="Send" disabled={busy || !text.trim()}>
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 19V5M5 12l7-7 7 7" />
-            </svg>
+            <Icon name="send" />
           </button>
         </div>
       </form>
@@ -112,7 +114,6 @@ export function ChatPanel({ messages, selectedTitle, onClearSelection, busy, onS
 export function ModelPicker({ models, model, onModel }: { models: string[]; model?: string | null; onModel: (m: string) => void }) {
   return (
     <label className="model-pill" title="AI model, from the ones your organization enabled in DataMondo">
-      <span aria-hidden="true">✦</span>
       <select aria-label="AI model" value={model ?? models[0]} disabled={models.length < 2} onChange={(e) => onModel(e.target.value)}>
         {models.map((m) => (
           <option key={m} value={m}>
@@ -120,9 +121,9 @@ export function ModelPicker({ models, model, onModel }: { models: string[]; mode
           </option>
         ))}
       </select>
-      <svg className="model-caret" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M3 4.5 6 7.5 9 4.5" />
-      </svg>
+      <span className="model-caret">
+        <Icon name="chevron" size={12} />
+      </span>
     </label>
   )
 }
