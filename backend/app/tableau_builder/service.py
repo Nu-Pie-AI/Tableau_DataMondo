@@ -20,6 +20,7 @@ from app.tableau_builder.models import ChatMessage, Dashboard, DashboardVersion,
 from app.tableau_builder.profile import profile_parquet
 from app.tableau_builder.spec import Spec
 from app.tableau_builder.storage import Storage
+from app.tableau_builder.tableau import build
 
 log = logging.getLogger(__name__)
 
@@ -295,6 +296,35 @@ async def move_version(
     dashboard.updated_at = dt.datetime.now(dt.UTC)
     await session.flush()
     return dashboard_view(dashboard, dataset, spec.model_dump(mode="json"))
+
+
+async def export(
+    session: AsyncSession, viewer: Viewer, storage: Storage, dashboard_id: uuid.UUID
+) -> tuple[Path, str]:
+    """The ``.twbx`` of the current version (built once per version) and its download name."""
+    dashboard, dataset = await load(session, viewer, dashboard_id)
+    spec = await spec_of(session, dashboard)
+    target = storage.export_dir(viewer.org_id, dashboard.id) / f"v{dashboard.current_version}.twbx"
+    if not target.exists():
+        partial = target.with_name(f"{uuid.uuid4().hex}.partial")
+        try:
+            await asyncio.to_thread(
+                build.build_twbx,
+                spec,
+                dataset.profile,
+                parquet_path(storage, dataset),
+                dataset.file_name,
+                partial,
+            )
+        except build.ExportFailed:
+            partial.unlink(missing_ok=True)
+            raise AppException(
+                "export_failed",
+                "We couldn't build the Tableau file. Try again, or remove the last change.",
+                500,
+            ) from None
+        partial.replace(target)
+    return target, f"{build.safe_stem(spec.title)}.twbx"
 
 
 async def delete_dashboard(

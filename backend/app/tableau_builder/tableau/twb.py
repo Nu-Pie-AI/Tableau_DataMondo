@@ -1,0 +1,472 @@
+"""Dashboard spec -> Tableau workbook XML (``.twb``), docs/spec.md section 8.
+
+Built with lxml from the spec, one function per chart type. The data source is the ``.hyper``
+extract packed next to it (``Data/Extracts/<name>.hyper``, table ``Extract.Extract``), with one
+column per profile column. Field references follow Tableau's own naming:
+``[<derivation>:<field>:<key>]``, e.g. ``[sum:Sales:qk]``, ``[none:Region:nk]``,
+``[tmn:Order Date:qk]`` (continuous month), ``[tmn:Order Date:ok]`` (discrete month).
+
+The same meanings as the preview's DuckDB queries: SUM, AVG, COUNT (non-null), COUNTD, MIN,
+MAX; dates truncated; nulls kept; filters as worksheet filters (not extract filters), so people
+can change them in Tableau.
+
+Assumption (docs/spec.md section 12): no golden workbooks from Tableau Desktop exist yet. The
+XML shapes follow Tableau-saved workbooks and the official 2026.1 XSD; each chart type still
+needs the manual check in Tableau Desktop before it ships.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+from lxml import etree
+
+from app.tableau_builder import query
+from app.tableau_builder.spec import Chart, Filter, Spec
+
+USER_NS = "http://www.tableausoftware.com/xml/user"
+# Tableau 2026.1's format, as tableau-document-schemas asks for hand-written workbooks: version
+# 26.1 with <ManifestByVersion/> opens in Tableau 2026.1 and later.
+WORKBOOK_VERSION = "26.1"
+SOURCE_BUILD = "0.0.0 (0000.0.0.0)"
+DASHBOARD_WIDTH = 1200
+MIN_DASHBOARD_HEIGHT = 400
+ZONE_SCALE = 100_000  # zone x, y, w, h are in 1/100000 of the dashboard
+HYPER_TABLE = "[Extract].[Extract]"
+
+DATATYPE = {
+    "text": "string",
+    "integer": "integer",
+    "number": "real",
+    "date": "date",
+    "datetime": "datetime",
+    "boolean": "boolean",
+}
+# ADO type codes Tableau writes in metadata records.
+REMOTE_TYPE = {"text": 129, "integer": 20, "number": 5, "date": 133, "datetime": 135,
+               "boolean": 11}  # fmt: skip
+AGG_PREFIX = {"sum": "sum", "avg": "avg", "count": "cnt", "countd": "ctd", "min": "min",
+              "max": "max"}  # fmt: skip
+AGG_DERIVATION = {"sum": "Sum", "avg": "Avg", "count": "Count", "countd": "CountD",
+                  "min": "Min", "max": "Max"}  # fmt: skip
+DATE_PREFIX = {"year": "tyr", "quarter": "tqr", "month": "tmn", "week": "twk", "day": "tdy"}
+DATE_DERIVATION = {"year": "Year-Trunc", "quarter": "Quarter-Trunc", "month": "Month-Trunc",
+                   "week": "Week-Trunc", "day": "Day-Trunc"}  # fmt: skip
+MARK = {
+    "bar": "Bar", "bar_horizontal": "Bar", "bar_stacked": "Bar", "line": "Line",
+    "area": "Area", "scatter": "Circle", "pie": "Pie", "kpi": "Text", "table": "Text",
+    "heatmap": "Square", "map": "Automatic",  # a geocoded field + Automatic = filled map
+}  # fmt: skip
+GEO_ROLE = {"country": "[Country].[Name]", "state": "[State].[Name]"}
+
+
+def bracket(name: str) -> str:
+    """A Tableau field name: ``[name]`` with ``]`` doubled."""
+    return "[" + name.replace("]", "]]") + "]"
+
+
+def datasource_name(dataset_id: str) -> str:
+    return "federated." + hashlib.sha1(dataset_id.encode()).hexdigest()[:28]
+
+
+def stable_uuid(*parts: str) -> str:
+    return "{" + str(uuid.uuid5(uuid.NAMESPACE_URL, "/".join(parts))).upper() + "}"
+
+
+@dataclass(frozen=True)
+class Instance:
+    """One column instance: a field with a derivation, as Tableau names it."""
+
+    field: str
+    derivation: str  # None, Sum, Month-Trunc, ...
+    prefix: str  # none, sum, tmn, ...
+    kind: str  # nominal, ordinal, quantitative
+
+    @property
+    def key(self) -> str:
+        return {"nominal": "nk", "ordinal": "ok", "quantitative": "qk"}[self.kind]
+
+    @property
+    def name(self) -> str:
+        return "[" + f"{self.prefix}:{self.field}:{self.key}".replace("]", "]]") + "]"
+
+
+class Sheet:
+    """Collects what one worksheet refers to, so its dependencies list exactly that."""
+
+    def __init__(self, ds: str, cols: dict[str, dict[str, Any]]) -> None:
+        self.ds = ds
+        self.cols = cols
+        self.instances: dict[str, Instance] = {}
+
+    def ref(self, inst: Instance) -> str:
+        self.instances[inst.name] = inst
+        return f"[{self.ds}].{inst.name}"
+
+    def dim(self, field: str, date_part: str | None = None, *, continuous: bool = False) -> str:
+        col = self.cols[field]
+        if date_part and col["type"] in ("date", "datetime"):
+            kind = "quantitative" if continuous else "ordinal"
+            return self.ref(
+                Instance(field, DATE_DERIVATION[date_part], DATE_PREFIX[date_part], kind)
+            )
+        if col["type"] in ("integer", "number") and continuous:
+            return self.ref(Instance(field, "None", "none", "quantitative"))
+        return self.ref(Instance(field, "None", "none", "nominal"))
+
+    def measure(self, field: str, agg: str) -> str:
+        if agg == "none":
+            return self.ref(Instance(field, "None", "none", "quantitative"))
+        return self.ref(Instance(field, AGG_DERIVATION[agg], AGG_PREFIX[agg], "quantitative"))
+
+
+def _sub(parent: etree._Element, tag: str, attrs: dict[str, Any] | None = None, text=None):
+    el = etree.SubElement(parent, tag, {k: str(v) for k, v in (attrs or {}).items()})
+    if text is not None:
+        el.text = text
+    return el
+
+
+def _column_xml(parent: etree._Element, col: dict[str, Any]) -> None:
+    role = "measure" if col["role"] == "measure" else "dimension"
+    if col["type"] in ("integer", "number") and role == "measure":
+        kind = "quantitative"
+    elif col["type"] in ("date", "datetime") or col["type"] in ("integer", "number"):
+        kind = "ordinal"
+    else:
+        kind = "nominal"
+    attrs = {"datatype": DATATYPE[col["type"]], "name": bracket(col["name"]), "role": role,
+             "type": kind}  # fmt: skip
+    if col.get("geo") in GEO_ROLE:
+        attrs["semantic-role"] = GEO_ROLE[col["geo"]]
+    _sub(parent, "column", attrs)
+
+
+# ---- Data source -----------------------------------------------------------------------------
+
+
+def _datasource(root: etree._Element, spec: Spec, profile: dict[str, Any], caption: str,
+                hyper_path: str) -> str:  # fmt: skip
+    ds = datasource_name(spec.dataset_id)
+    leaf = "hyper." + hashlib.sha1((spec.dataset_id + "leaf").encode()).hexdigest()[:28]
+    sources = _sub(root, "datasources")
+    source = _sub(sources, "datasource", {"caption": caption, "inline": "true", "name": ds,
+                                          "version": WORKBOOK_VERSION})  # fmt: skip
+    federated = _sub(source, "connection", {"class": "federated"})
+    named = _sub(federated, "named-connections")
+    one = _sub(named, "named-connection", {"caption": caption, "name": leaf})
+    _sub(one, "connection", {
+        "authentication": "auth-none", "author-locale": "en_US", "class": "hyper",
+        "dbname": hyper_path, "default-settings": "yes", "schema": "Extract", "sslmode": "",
+        "tablename": "Extract", "username": "tableau_internal_user",
+    })  # fmt: skip
+    _sub(federated, "relation", {"connection": leaf, "name": "Extract", "table": HYPER_TABLE,
+                                 "type": "table"})  # fmt: skip
+    records = _sub(federated, "metadata-records")
+    for ordinal, col in enumerate(profile["columns"]):
+        record = _sub(records, "metadata-record", {"class": "column"})
+        _sub(record, "remote-name", text=col["name"])
+        _sub(record, "remote-type", text=str(REMOTE_TYPE[col["type"]]))
+        _sub(record, "local-name", text=bracket(col["name"]))
+        _sub(record, "parent-name", text="[Extract]")
+        _sub(record, "remote-alias", text=col["name"])
+        _sub(record, "ordinal", text=str(ordinal))
+        _sub(record, "local-type", text=DATATYPE[col["type"]])
+        agg = "Sum" if col["type"] in ("integer", "number") else "Count"
+        if col["type"] in ("date", "datetime"):
+            agg = "Year"
+        _sub(record, "aggregation", text=agg)
+        _sub(record, "contains-null", text="true")
+    _sub(source, "aliases", {"enabled": "yes"})
+    for col in profile["columns"]:
+        _column_xml(source, col)
+    _sub(source, "layout", {"dim-ordering": "alphabetic", "measure-ordering": "alphabetic",
+                            "show-structure": "true"})  # fmt: skip
+    return ds
+
+
+# ---- Filters ---------------------------------------------------------------------------------
+
+
+def _literal(value: Any, col: dict[str, Any]) -> str:
+    """A member value as Tableau writes it: strings quoted, dates as #YYYY-MM-DD#."""
+    if col["type"] in ("integer", "number"):
+        number = float(value)
+        return (
+            str(int(number)) if number.is_integer() and col["type"] == "integer" else repr(number)
+        )
+    if col["type"] == "boolean":
+        return "true" if str(value).lower() == "true" else "false"
+    if col["type"] in ("date", "datetime"):
+        return f"#{str(value)[:10]}#"
+    return '"' + str(value).replace('"', '""') + '"'
+
+
+def _filter(view: etree._Element, sheet: Sheet, f: Filter) -> str:
+    """Adds one filter to the view; answers the filtered column's reference (for slices)."""
+    col = sheet.cols[f.field]
+    if f.op in ("in", "not_in"):
+        column = sheet.ref(Instance(f.field, "None", "none", "nominal"))
+        level = column.split("].", 1)[1]
+        el = _sub(view, "filter", {"class": "categorical", "column": column})
+        members = [
+            {"function": "member", "level": level, "member": _literal(v, col)}
+            for v in (f.values or [])
+        ]
+        if f.op == "in":
+            group = _sub(el, "groupfilter", {
+                "function": "union", f"{{{USER_NS}}}ui-domain": "database",
+                f"{{{USER_NS}}}ui-enumeration": "inclusive",
+                f"{{{USER_NS}}}ui-marker": "enumerate",
+            })  # fmt: skip
+            for m in members:
+                _sub(group, "groupfilter", m)
+        else:
+            group = _sub(el, "groupfilter", {
+                "function": "except", f"{{{USER_NS}}}ui-domain": "database",
+                f"{{{USER_NS}}}ui-enumeration": "exclusive",
+                f"{{{USER_NS}}}ui-marker": "enumerate",
+            })  # fmt: skip
+            _sub(group, "groupfilter", {"function": "level-members", "level": level})
+            union = _sub(group, "groupfilter", {"function": "union"})
+            for m in members:
+                _sub(union, "groupfilter", m)
+        return column
+    # between / last_n: a range on the row values (Tableau's "Range of values" / dates)
+    if f.op == "last_n":
+        span = query.last_n_range(f, col)
+        low, high = (span[0].isoformat(), span[1].isoformat()) if span else (None, None)
+    else:
+        low, high = f.min, f.max
+    dates = col["type"] in ("date", "datetime")
+    column = sheet.ref(Instance(f.field, "None", "none", "quantitative"))
+    el = _sub(view, "filter", {"class": "quantitative", "column": column,
+                               "included-values": "in-range"})  # fmt: skip
+    if low is not None:
+        _sub(el, "min", text=f"#{str(low)[:10]}#" if dates else repr(float(low)))
+    if high is not None:
+        _sub(el, "max", text=f"#{str(high)[:10]}#" if dates else repr(float(high)))
+    return column
+
+
+# ---- Worksheets ------------------------------------------------------------------------------
+
+
+def _shelves(chart: Chart, sheet: Sheet) -> tuple[str, str, dict[str, list[str]], str | None]:
+    """(rows, cols, encodings, sort-by column) for one chart."""
+    t = chart.type
+    y = sheet.measure(chart.y.field, chart.y.agg)
+    enc: dict[str, list[str]] = {}
+    color = chart.color.field
+    if color and t not in ("kpi", "map", "pie", "heatmap", "table"):
+        enc["color"] = [sheet.dim(color)]
+    x_field = chart.x.field if chart.x else None
+    part = chart.x.date_part if chart.x else None
+
+    if t == "kpi":
+        enc["text"] = [y]
+        return "", "", enc, None
+    assert x_field is not None
+    if t in ("bar", "bar_stacked"):
+        return y, sheet.dim(x_field, part), enc, None
+    if t == "bar_horizontal":
+        return sheet.dim(x_field, part), y, enc, None
+    if t in ("line", "area"):
+        return y, sheet.dim(x_field, part, continuous=True), enc, None
+    if t == "scatter":
+        return y, sheet.measure(x_field, "none"), enc, None
+    if t == "pie":
+        enc["color"] = [sheet.dim(x_field, part)]
+        enc["wedge-size"] = [y]
+        enc["text"] = [y]  # Tableau's Label shelf
+        return "", "", enc, None
+    if t == "table":
+        rows = sheet.dim(x_field, part)
+        if color:
+            rows = f"({rows} / {sheet.dim(color)})"
+        enc["text"] = [y]
+        return rows, "", enc, None
+    if t == "heatmap":
+        assert color is not None
+        enc["color"] = [y]
+        return sheet.dim(color), sheet.dim(x_field, part), enc, None
+    if t == "map":
+        enc["lod"] = [sheet.dim(x_field)]
+        enc["color"] = [y]
+        lat = f"[{sheet.ds}].[Latitude (generated)]"
+        lon = f"[{sheet.ds}].[Longitude (generated)]"
+        return lat, lon, enc, None
+    raise ValueError(t)  # pragma: no cover
+
+
+def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: str,
+               caption: str, cols: dict[str, dict[str, Any]]) -> None:  # fmt: skip
+    sheet = Sheet(ds, cols)
+    ws = _sub(parent, "worksheet", {"name": name})
+    layout = _sub(ws, "layout-options")
+    title = _sub(_sub(layout, "title"), "formatted-text")
+    _sub(title, "run", text=chart.title)
+    table = _sub(ws, "table")
+    view = _sub(table, "view")
+    _sub(_sub(view, "datasources"), "datasource", {"caption": caption, "name": ds})
+    deps = _sub(view, "datasource-dependencies", {"datasource": ds})
+
+    rows, columns, enc, _ = _shelves(chart, sheet)
+    slices = [_filter(view, sheet, f) for f in [*spec.filters, *chart.filters]]
+    # Sort: by the measure (computed) or by the category itself (alphabetic).
+    if chart.sort is not None and chart.x is not None and chart.type not in ("kpi", "scatter"):
+        x_ref = next(
+            (r for r in (rows, columns, *enc.get("color", [])) if chart.x.field in r), None
+        )
+        if x_ref and ":qk]" not in x_ref:
+            direction = chart.sort.dir.upper()
+            if chart.sort.by == "y":
+                _sub(view, "computed-sort", {
+                    "column": x_ref, "direction": direction,
+                    "using": sheet.measure(chart.y.field, chart.y.agg),
+                })  # fmt: skip
+            else:
+                _sub(view, "alphabetic-sort", {"column": x_ref, "direction": direction})
+    if slices:
+        s = _sub(view, "slices")
+        for column in dict.fromkeys(slices):
+            _sub(s, "column", text=column)
+    _sub(view, "aggregation", {"value": "false" if chart.type == "scatter" else "true"})
+
+    # Dependencies: the base columns, then their instances.
+    used = sorted({i.field for i in sheet.instances.values()})
+    for field in used:
+        _column_xml(deps, cols[field])
+    if chart.type == "map":
+        for generated in ("Latitude (generated)", "Longitude (generated)"):
+            _sub(deps, "column", {"caption": generated, "datatype": "real",
+                                  "name": bracket(generated), "role": "measure",
+                                  "type": "quantitative", "value": "0.0"})  # fmt: skip
+    for inst in sorted(sheet.instances.values(), key=lambda i: i.name):
+        _sub(deps, "column-instance", {"column": bracket(inst.field),
+                                       "derivation": inst.derivation, "name": inst.name,
+                                       "pivot": "key", "type": inst.kind})  # fmt: skip
+    # The view's children must follow the schema's order: move dependencies up front.
+    view.remove(deps)
+    view.insert(1, deps)
+
+    style = _sub(table, "style")
+    if chart.type == "kpi":
+        rule = _sub(style, "style-rule", {"element": "cell"})
+        _sub(rule, "format", {"attr": "text-align", "value": "center"})
+    panes = _sub(table, "panes")
+    pane = _sub(panes, "pane", {"selection-relaxation-option": "selection-relaxation-allow"})
+    _sub(_sub(pane, "view"), "breakdown", {"value": "auto"})
+    _sub(pane, "mark", {"class": MARK[chart.type]})
+    if chart.color.value and "color" not in enc:
+        rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
+        _sub(rule, "format", {"attr": "mark-color", "value": chart.color.value})
+    if enc:
+        encodings = _sub(pane, "encodings")
+        for channel in ("color", "size", "wedge-size", "text", "lod"):
+            for column in enc.get(channel, []):
+                _sub(encodings, channel, {"column": column})
+    if chart.type == "kpi":
+        rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
+        _sub(rule, "format", {"attr": "font-size", "value": "28"})
+    _sub(table, "rows", text=rows or None)
+    _sub(table, "cols", text=columns or None)
+    _sub(ws, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "sheet", name)})
+
+
+# ---- Dashboard -------------------------------------------------------------------------------
+
+
+def _scaled(value: int, total: int) -> int:
+    return round(value * ZONE_SCALE / total)
+
+
+def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str]) -> str:
+    """A fixed-size dashboard laid out like the preview: one floating zone per chart."""
+    title = sheet_name(spec.title, set(names.values()))
+    dash = _sub(parent, "dashboard", {"name": title})
+    _sub(dash, "style")
+    rows = max((c.position.row + c.position.h for c in spec.charts if c.position), default=1)
+    row_px = spec.grid.row_height
+    height = max(rows * row_px, MIN_DASHBOARD_HEIGHT)
+    _sub(dash, "size", {"maxheight": height, "maxwidth": DASHBOARD_WIDTH,
+                        "minheight": height, "minwidth": DASHBOARD_WIDTH})  # fmt: skip
+    zones = _sub(dash, "zones")
+    root = _sub(zones, "zone", {"h": ZONE_SCALE, "id": 1, "type-v2": "layout-basic",
+                                "w": ZONE_SCALE, "x": 0, "y": 0})  # fmt: skip
+    col_px = DASHBOARD_WIDTH / spec.grid.columns
+    for index, chart in enumerate(spec.charts, start=2):
+        p = chart.position
+        assert p is not None
+        _sub(root, "zone", {
+            "floating": "true",
+            "h": _scaled(p.h * row_px, height),
+            "id": index,
+            "name": names[chart.id],
+            "show-title": "true",
+            "w": _scaled(round(p.w * col_px), DASHBOARD_WIDTH),
+            "x": _scaled(round(p.col * col_px), DASHBOARD_WIDTH),
+            "y": _scaled(p.row * row_px, height),
+        })  # fmt: skip
+    _sub(dash, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "dashboard", title)})
+    return title
+
+
+def sheet_name(title: str, taken: set[str]) -> str:
+    base = " ".join(title.split())[:90] or "Sheet"
+    name, n = base, 2
+    while name.casefold() in {t.casefold() for t in taken}:
+        name, n = f"{base} ({n})", n + 1
+    return name
+
+
+def build_twb(
+    spec: Spec, profile: dict[str, Any], *, caption: str, hyper_path: str
+) -> tuple[bytes, dict[str, str], str]:
+    """The workbook XML, the sheet name per chart id, and the dashboard's name."""
+    cols = {c["name"]: c for c in profile["columns"]}
+    root = etree.Element(
+        "workbook",
+        {
+            "original-version": WORKBOOK_VERSION,
+            "source-build": SOURCE_BUILD,
+            "source-platform": "win",
+            "version": WORKBOOK_VERSION,
+        },  # fmt: skip
+        nsmap={"user": USER_NS},
+    )
+    _sub(_sub(root, "document-format-change-manifest"), "ManifestByVersion")
+    _sub(root, "preferences")
+    ds = _datasource(root, spec, profile, caption, hyper_path)
+
+    names: dict[str, str] = {}
+    for chart in spec.charts:
+        names[chart.id] = sheet_name(chart.title, set(names.values()))
+    worksheets = _sub(root, "worksheets")
+    for chart in spec.charts:
+        _worksheet(worksheets, spec, chart, names[chart.id], ds, caption, cols)
+    dashboards = _sub(root, "dashboards")
+    dashboard = _dashboard(dashboards, spec, names)
+
+    windows = _sub(root, "windows", {"source-height": 30})
+    window = _sub(windows, "window", {"class": "dashboard", "maximized": "true",
+                                      "name": dashboard})  # fmt: skip
+    viewpoints = _sub(window, "viewpoints")
+    for chart in spec.charts:
+        vp = _sub(viewpoints, "viewpoint", {"name": names[chart.id]})
+        _sub(vp, "zoom", {"type": "entire-view"})
+    _sub(window, "active", {"id": -1})
+    _sub(window, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "window", dashboard)})
+    for chart in spec.charts:
+        w = _sub(windows, "window", {"class": "worksheet", "hidden": "true",
+                                     "name": names[chart.id]})  # fmt: skip
+        strip = _sub(_sub(_sub(w, "cards"), "edge", {"name": "left"}), "strip", {"size": 160})
+        for card in ("pages", "filters", "marks"):
+            _sub(strip, "card", {"type": card})
+        _sub(w, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "window", names[chart.id])})
+
+    xml = etree.tostring(root, xml_declaration=True, encoding="utf-8", pretty_print=True)
+    return xml, names, dashboard

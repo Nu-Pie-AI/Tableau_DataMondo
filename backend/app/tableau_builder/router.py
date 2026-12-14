@@ -10,6 +10,7 @@ from typing import Any
 
 from datamondo_agent_kit import GatewayError
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -137,6 +138,20 @@ async def redo(
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
     return {"dashboard": await service.move_version(session, viewer, dashboard_id, 1)}
+
+
+TWBX_TYPE = "application/vnd.tableau.packaged-workbook"
+
+
+@router.post("/dashboards/{dashboard_id}/export")
+async def export(
+    dashboard_id: uuid.UUID,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> FileResponse:
+    path, name = await service.export(session, viewer, request.app.state.storage, dashboard_id)
+    return FileResponse(path, media_type=TWBX_TYPE, filename=name)
 
 
 @router.delete("/dashboards/{dashboard_id}", status_code=204)
