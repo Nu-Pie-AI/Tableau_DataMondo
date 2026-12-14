@@ -29,6 +29,7 @@ export function DropZone({ busy, error, onFile }: { busy: boolean; error?: strin
 
   function drop(event: DragEvent) {
     event.preventDefault()
+    event.stopPropagation() // the upload screen also takes a file dropped anywhere on it
     setOver(false)
     take(event.dataTransfer.files[0])
   }
@@ -51,13 +52,13 @@ export function DropZone({ busy, error, onFile }: { busy: boolean; error?: strin
       ) : (
         <>
           <span className="drop-icon">
-            <Icon name="upload" size={22} />
+            <Icon name="upload" size={26} />
           </span>
           <div className="drop-text">
             <h2>Drop a data file</h2>
-            <p className="muted">You get a dashboard right away. Up to {MAX_MB}{"\u00a0"}MB.</p>
+            <p className="muted">Or drop it anywhere on this page. Your dashboard opens right away.</p>
             <p className="muted small drop-types" aria-label="Accepted files">
-              CSV, TSV / TXT, Excel, OpenDocument, JSON, Parquet
+              CSV, TSV / TXT, Excel, OpenDocument, JSON, Parquet · up to {MAX_MB}{"\u00a0"}MB
             </p>
           </div>
           <button type="button" className="btn btn-primary" onClick={() => input.current?.click()}>

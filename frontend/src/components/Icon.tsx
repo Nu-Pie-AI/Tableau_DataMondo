@@ -17,6 +17,8 @@ const PATHS = {
   tokens: "M4 17V11M9 17V7M14 17v-4M19 17V5",
   target: "M12 4v3M12 17v3M4 12h3M17 12h3M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   trash: "M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12",
+  chat: "M5 5h14v10H10l-5 4z",
+  grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
 } as const
 
 export type IconName = keyof typeof PATHS
