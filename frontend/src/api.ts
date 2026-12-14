@@ -1,11 +1,12 @@
 // The agent's API, on top of the agent kit's client (docs/spec.md section 4).
 //
-// The kit's client keeps only an error's code. The backend's error messages are written for the
+// The kit's client keeps only an error's code and reads every answer as JSON. The backend's error messages are written for the
 // person ("Write between 10 and 2000 characters."), so `capturingFetch` keeps the error body of
-// each failed call for `call` to read.
+// each failed call for `call` to read. It also keeps the workbook a download answers (a zip, not
+// JSON) and hands the kit an empty JSON answer in its place.
 
 import { AgentApiError, type AgentApi, type Method } from "@datamondo/agent-kit"
-import type { Me, Note } from "./types"
+import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Me, Op } from "./types"
 
 export const SLUG = "tableau-builder"
 const PREFIX = `/api/v1/agents/${SLUG}`
@@ -13,9 +14,12 @@ const PREFIX = `/api/v1/agents/${SLUG}`
 type ErrorBody = { error?: { code?: string; message?: string } }
 type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 
+export const WORKBOOK_TYPE = "application/vnd.tableau.packaged-workbook"
+
 /** A fetch that remembers the JSON body of every failed call, by method and path. */
 export function capturingFetch(inner: Fetch = globalThis.fetch.bind(globalThis)) {
   const failures = new Map<string, ErrorBody>()
+  let workbook: { blob: Blob; name: string } | undefined
   const key = (method: string, url: string) => {
     const address = new URL(url, "http://local")
     const at = address.pathname.indexOf(PREFIX)
@@ -24,6 +28,10 @@ export function capturingFetch(inner: Fetch = globalThis.fetch.bind(globalThis))
 
   const wrapped = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const response = await inner(input, init)
+    if (response.ok && response.headers.get("content-type")?.startsWith(WORKBOOK_TYPE)) {
+      workbook = { blob: await response.blob(), name: fileName(response.headers.get("content-disposition")) }
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } })
+    }
     if (!response.ok && response.headers.get("content-type")?.includes("json")) {
       const body = await response.clone().json().catch(() => undefined)
       if (body && typeof body === "object") failures.set(key(init?.method ?? "GET", String(input)), body as ErrorBody)
@@ -39,7 +47,21 @@ export function capturingFetch(inner: Fetch = globalThis.fetch.bind(globalThis))
       failures.delete(key(method, `${PREFIX}${path}`))
       return found
     },
+    /** The workbook the last download answered, removed once read. */
+    takeWorkbook() {
+      const found = workbook
+      workbook = undefined
+      return found
+    },
   }
+}
+
+/** The file name in a Content-Disposition header (RFC 5987 `filename*` first). */
+export function fileName(header: string | null): string {
+  const star = header?.match(/filename\*=utf-8''([^;]+)/i)
+  if (star) return decodeURIComponent(star[1])
+  const plain = header?.match(/filename="?([^";]+)"?/i)
+  return plain?.[1] ?? "dashboard.twbx"
 }
 
 /** An error to show: the server's own message when it sent one, otherwise a plain one. */
@@ -73,7 +95,9 @@ export function toAgentError(error: unknown, body?: ErrorBody): AgentError {
   return new AgentError(message, body?.error?.code ?? kit?.code, kit?.status)
 }
 
-export function createApi(api: AgentApi, failures: Pick<ReturnType<typeof capturingFetch>, "take">) {
+type Capture = Pick<ReturnType<typeof capturingFetch>, "take" | "takeWorkbook">
+
+export function createApi(api: AgentApi, failures: Capture) {
   async function call<T>(method: Method, path: string, body?: unknown): Promise<T> {
     try {
       return await api.request<T>({ method, path, body, decode: (value) => value as T })
@@ -82,13 +106,38 @@ export function createApi(api: AgentApi, failures: Pick<ReturnType<typeof captur
     }
   }
 
+  const dash = (id: string) => `/dashboards/${encodeURIComponent(id)}`
+  type One = { dashboard: Dashboard }
+
   return {
     me: () => call<Me>("GET", "/me"),
-    models: () => call<{ models: { id: string }[] }>("GET", "/models").then((r) => r.models),
-    notes: () => call<{ notes: Note[] }>("GET", "/notes").then((r) => r.notes),
-    addNote: (text: string, model?: string | null) =>
-      call<{ note: Note }>("POST", "/notes", { text, model: model || undefined }).then((r) => r.note),
-    deleteNote: (id: number) => call<null>("DELETE", `/notes/${id}`),
+    upload(file: File, sheet?: string) {
+      const form = new FormData()
+      form.set("file", file, file.name)
+      if (sheet) form.set("sheet", sheet)
+      return call<{ dashboard: Dashboard }>("POST", "/datasets", form).then((r) => r.dashboard)
+    },
+    dashboards: () => call<{ dashboards: DashboardSummary[] }>("GET", "/dashboards").then((r) => r.dashboards),
+    dashboard: (id: string) => call<One>("GET", dash(id)).then((r) => r.dashboard),
+    data: (id: string) => call<{ version: number; charts: ChartData }>("GET", `${dash(id)}/data`),
+    edit: (id: string, ops: Op[], base: number) =>
+      call<One>("POST", `${dash(id)}/ops`, { ops, base_version: base }).then((r) => r.dashboard),
+    chat: (id: string, message: string, chartId: string | null, base: number) =>
+      call<{ reply: string; changed: boolean; dashboard: Dashboard }>("POST", `${dash(id)}/chat`, {
+        message,
+        chart_id: chartId,
+        base_version: base,
+      }),
+    chatHistory: (id: string) => call<{ messages: ChatMessage[] }>("GET", `${dash(id)}/chat`).then((r) => r.messages),
+    undo: (id: string) => call<One>("POST", `${dash(id)}/undo`).then((r) => r.dashboard),
+    redo: (id: string) => call<One>("POST", `${dash(id)}/redo`).then((r) => r.dashboard),
+    async exportWorkbook(id: string) {
+      await call<unknown>("POST", `${dash(id)}/export`)
+      const file = failures.takeWorkbook()
+      if (!file) throw new AgentError("The download didn't arrive. Try again.", "export_missing", undefined)
+      return file
+    },
+    remove: (id: string) => call<null>("DELETE", dash(id)),
   }
 }
 

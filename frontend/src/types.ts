@@ -1,17 +1,102 @@
-// API shapes (docs/spec.md section 4). Keep in step with the backend's answers.
+// API shapes (docs/spec.md sections 4 and 5). Keep in step with the backend's answers and
+// backend/app/tableau_builder/spec.py.
 
 export type Me = {
   person: { user_id: string; display_name: string | null }
   access: { is_admin: boolean }
 }
 
-export type Note = {
-  id: number
-  author: { user_id: string; display_name: string }
-  text: string
-  title: string
-  tags: string[]
-  ai_checked: boolean
-  created_at: string
-  can_delete: boolean
+export type ColumnType = "text" | "integer" | "number" | "date" | "datetime" | "boolean"
+
+export type Column = {
+  name: string
+  type: ColumnType
+  role: "dimension" | "measure"
+  nulls: number
+  distinct: number
+  min: string | number | null
+  max: string | number | null
+  top_values: { value: string | number | boolean; count: number }[] | null
+  geo: "country" | "state" | null
 }
+
+export type Profile = { row_count: number; columns: Column[] }
+
+export const CHART_TYPES = [
+  "bar", "bar_horizontal", "bar_stacked", "line", "area", "scatter", "pie", "kpi", "table", "heatmap", "map",
+] as const
+export type ChartType = (typeof CHART_TYPES)[number]
+export const AGGS = ["sum", "avg", "count", "countd", "min", "max", "none"] as const
+export type Agg = (typeof AGGS)[number]
+export const DATE_PARTS = ["year", "quarter", "month", "week", "day"] as const
+export type DatePart = (typeof DATE_PARTS)[number]
+
+export type Filter = {
+  id: string
+  field: string
+  op: "in" | "not_in" | "between" | "last_n"
+  values?: (string | number | boolean)[] | null
+  min?: number | string | null
+  max?: number | string | null
+  n?: number | null
+  unit?: "day" | "week" | "month" | "quarter" | "year" | null
+}
+
+export type Position = { col: number; row: number; w: number; h: number }
+
+export type Chart = {
+  id: string
+  title: string
+  type: ChartType
+  x: { field: string; date_part: DatePart | null } | null
+  y: { field: string; agg: Agg }
+  color: { field: string | null; value: string | null }
+  sort: { by: "x" | "y"; dir: "asc" | "desc" } | null
+  filters: Filter[]
+  position: Position | null
+}
+
+export type Spec = {
+  spec_version: 1
+  title: string
+  dataset_id: string
+  grid: { columns: 12; row_height: number }
+  filters: Filter[]
+  charts: Chart[]
+  theme: { palette: "tableau10"; font_size: "small" | "normal" | "large" }
+}
+
+export type Dataset = {
+  id: string
+  file_name: string
+  sheet: string | null
+  sheets: string[]
+  row_count: number
+  profile: Profile
+}
+
+export type Dashboard = {
+  id: string
+  title: string
+  version: number
+  latest_version: number
+  can_undo: boolean
+  can_redo: boolean
+  spec: Spec
+  dataset: Dataset
+  updated_at: string | null
+}
+
+export type DashboardSummary = { id: string; title: string; file_name: string; updated_at: string }
+
+export type Row = { x?: unknown; y: number | null; color?: unknown }
+export type ChartData = Record<string, { rows: Row[]; truncated: boolean }>
+
+export type ChatMessage = { role: "person" | "agent"; text: string; created_at?: string }
+
+/** One edit operation (backend/app/tableau_builder/ops.py). */
+export type Op = { op: string } & Record<string, unknown>
+
+export const PALETTE = [
+  "#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f", "#edc948", "#b07aa1", "#ff9da7", "#9c755f", "#bab0ac",
+]

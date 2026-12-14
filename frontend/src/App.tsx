@@ -1,13 +1,16 @@
-// The example screen: a team's notes, newest first, and a form to add one (docs/spec.md
-// section 7). Replace it with your own screens; keep the patterns: load with loading, error and
-// empty states, show the server's messages, never hide access checks only in the screen.
+// Tableau Builder's one page (docs/spec.md section 11): drop a file, see the dashboard, change
+// it by chat or by clicking a chart, download it for Tableau. Every change goes through the
+// backend, which checks it; the screen only shows what the backend answers.
 
-import { useCallback, useEffect, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useState } from "react"
 import type { Api } from "./api"
-import type { Me, Note } from "./types"
-
-export const MIN_TEXT = 10
-export const MAX_TEXT = 2000
+import { AgentError } from "./api"
+import { ChartCard } from "./components/ChartCard"
+import { ChartMenu } from "./components/ChartMenu"
+import { ChatPanel } from "./components/ChatPanel"
+import { DropZone } from "./components/DropZone"
+import { describeFilter } from "./logic"
+import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Op } from "./types"
 
 type Load<T> = { data?: T; error?: Error; loading: boolean; reload: () => void }
 
@@ -30,148 +33,281 @@ export function useLoad<T>(load: () => Promise<T>): Load<T> {
   return { ...state, reload: useCallback(() => setTurn((t) => t + 1), []) }
 }
 
-/** What the form says under the text box. */
-const characters = (n: number) => `${n} character${n === 1 ? "" : "s"}`
-
-export function lengthHint(length: number): string {
-  if (length === 0) return `Write at least ${characters(MIN_TEXT)}.`
-  if (length < MIN_TEXT) return `${characters(MIN_TEXT - length)} more to go.`
-  if (length > MAX_TEXT) return `${characters(length - MAX_TEXT)} too many.`
-  return `${characters(MAX_TEXT - length)} left.`
-}
-
 export function formatDate(iso: string, now = new Date()): string {
   const date = new Date(iso)
   const sameYear = date.getFullYear() === now.getFullYear()
   return date.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) })
 }
 
-export function NoteCard({ note, onDelete }: { note: Note; onDelete?: (note: Note) => void }) {
+const isDark = () => typeof document !== "undefined" && document.documentElement.dataset.colorScheme === "dark"
+
+function useDark() {
+  const [dark, setDark] = useState(isDark)
+  useEffect(() => {
+    if (typeof MutationObserver === "undefined") return
+    const observer = new MutationObserver(() => setDark(isDark()))
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-color-scheme"] })
+    return () => observer.disconnect()
+  }, [])
+  return dark
+}
+
+function saveFile(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = name
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 30_000)
+}
+
+export function DashboardList({ items, onOpen }: { items: DashboardSummary[]; onOpen: (id: string) => void }) {
+  if (items.length === 0) return null
   return (
-    <article className="note">
-      <header className="note-head">
-        <h3>{note.title}</h3>
-        <p className="muted small">
-          {note.author.display_name} · <time dateTime={note.created_at}>{formatDate(note.created_at)}</time>
-        </p>
-      </header>
-      <p className="note-text">{note.text}</p>
-      <footer className="note-foot">
-        <ul className="tags" aria-label="Tags">
-          {note.tags.map((tag) => (
-            <li key={tag}>{tag}</li>
-          ))}
-          {!note.ai_checked && <li className="tag-quiet">No AI title</li>}
-        </ul>
-        {note.can_delete && onDelete && (
-          <button type="button" className="btn btn-quiet" onClick={() => onDelete(note)}>
-            Delete
-          </button>
-        )}
-      </footer>
-    </article>
+    <section className="panel" aria-label="Your dashboards">
+      <h2>Your dashboards</h2>
+      <ul className="dash-list">
+        {items.map((d) => (
+          <li key={d.id}>
+            <button type="button" className="link" onClick={() => onOpen(d.id)}>
+              {d.title}
+            </button>
+            <span className="muted small">
+              {d.file_name} · <time dateTime={d.updated_at}>{formatDate(d.updated_at)}</time>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
-function NoteForm({ api, onAdded }: { api: Api; onAdded: (note: Note) => void }) {
-  const [text, setText] = useState("")
+function Start({ api, onOpen }: { api: Api; onOpen: (d: Dashboard) => void }) {
+  const list = useLoad(api.dashboards)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const length = text.trim().length
-  const ready = length >= MIN_TEXT && length <= MAX_TEXT && !busy
 
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    if (!ready) return
+  async function upload(file: File) {
     setBusy(true)
     setError(undefined)
     try {
-      onAdded(await api.addNote(text))
-      setText("")
-    } catch (failure) {
-      setError((failure as Error).message)
+      onOpen(await api.upload(file))
+    } catch (e) {
+      setError((e as Error).message)
     } finally {
       setBusy(false)
     }
   }
 
+  async function open(id: string) {
+    try {
+      onOpen(await api.dashboard(id))
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
   return (
-    <form className="panel" onSubmit={submit}>
-      <label htmlFor="note-text" className="label">
-        New note
-      </label>
-      <textarea
-        id="note-text"
-        rows={4}
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        placeholder="What should your team know?"
-        aria-describedby="note-hint"
-      />
-      <div className="form-foot">
-        <p id="note-hint" className="muted small" aria-live="polite">
-          {error ? <span className="error">{error}</span> : lengthHint(length)}
+    <main className="page start">
+      <DropZone busy={busy} error={error} onFile={upload} />
+      {list.error && (
+        <p className="error">
+          {list.error.message}{" "}
+          <button type="button" className="btn btn-quiet" onClick={list.reload}>
+            Try again
+          </button>
         </p>
-        <button type="submit" className="btn btn-primary" disabled={!ready}>
-          {busy ? "Adding…" : "Add note"}
+      )}
+      {list.data && <DashboardList items={list.data} onOpen={open} />}
+    </main>
+  )
+}
+
+function Editor({ api, initial, onLeave }: { api: Api; initial: Dashboard; onLeave: () => void }) {
+  const [dashboard, setDashboard] = useState(initial)
+  const [data, setData] = useState<{ version: number; charts: ChartData }>()
+  const [dataError, setDataError] = useState<string>()
+  const [selected, setSelected] = useState<string | null>(null)
+  const [clicked, setClicked] = useState<unknown>(undefined)
+  const [busy, setBusy] = useState(false)
+  const [chatBusy, setChatBusy] = useState(false)
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const dark = useDark()
+  const { spec, dataset } = dashboard
+  const chart = spec.charts.find((c) => c.id === selected) ?? null
+
+  useEffect(() => {
+    let live = true
+    setDataError(undefined)
+    api.data(dashboard.id).then(
+      (d) => live && setData(d),
+      (e: Error) => live && setDataError(e.message),
+    )
+    return () => {
+      live = false
+    }
+  }, [api, dashboard.id, dashboard.version])
+
+  useEffect(() => {
+    api.chatHistory(dashboard.id).then(setMessages, () => setMessages([]))
+  }, [api, dashboard.id])
+
+  const fail = useCallback(
+    async (error: unknown) => {
+      const e = error as AgentError
+      setNotice({ text: e.message, error: true })
+      if (e.code === "version_conflict") setDashboard(await api.dashboard(dashboard.id))
+    },
+    [api, dashboard.id],
+  )
+
+  async function run(change: () => Promise<Dashboard>, done?: string) {
+    setBusy(true)
+    setNotice(undefined)
+    try {
+      const next = await change()
+      setDashboard(next)
+      if (selected && !next.spec.charts.some((c) => c.id === selected)) setSelected(null)
+      if (done) setNotice({ text: done })
+    } catch (e) {
+      await fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const edit = (ops: Op[]) => {
+    setClicked(undefined)
+    return run(() => api.edit(dashboard.id, ops, dashboard.version))
+  }
+
+  async function send(text: string) {
+    setChatBusy(true)
+    setMessages((m) => [...m, { role: "person", text }])
+    try {
+      const answer = await api.chat(dashboard.id, text, selected, dashboard.version)
+      setMessages((m) => [...m, { role: "agent", text: answer.reply }])
+      setDashboard(answer.dashboard)
+      return true
+    } catch (e) {
+      setMessages((m) => m.slice(0, -1))
+      await fail(e)
+      return false
+    } finally {
+      setChatBusy(false)
+    }
+  }
+
+  async function download() {
+    setBusy(true)
+    setNotice({ text: "Building the Tableau file…" })
+    try {
+      const file = await api.exportWorkbook(dashboard.id)
+      saveFile(file.blob, file.name)
+      setNotice({ text: `Downloaded ${file.name}.` })
+    } catch (e) {
+      await fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onMarkClick = useCallback((value: unknown) => setClicked(value), [])
+  const rows = Math.max(1, ...spec.charts.map((c) => (c.position ? c.position.row + c.position.h : 1)))
+
+  return (
+    <div className="editor">
+      <header className="toolbar">
+        <button type="button" className="btn btn-quiet" onClick={onLeave}>
+          ← New file
         </button>
+        <input
+          className="title-input"
+          aria-label="Dashboard title"
+          defaultValue={spec.title}
+          key={spec.title}
+          maxLength={80}
+          onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== spec.title && edit([{ op: "set_title", chart_id: null, title: e.target.value.trim() }])}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+        />
+        <span className="muted small">
+          {dataset.file_name}
+          {dataset.sheet ? ` · ${dataset.sheet}` : ""} · {dataset.row_count.toLocaleString("en-US")} rows
+        </span>
+        <span className="spacer" />
+        <button type="button" className="btn" disabled={busy || !dashboard.can_undo} onClick={() => run(() => api.undo(dashboard.id))}>
+          Undo
+        </button>
+        <button type="button" className="btn" disabled={busy || !dashboard.can_redo} onClick={() => run(() => api.redo(dashboard.id))}>
+          Redo
+        </button>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={download}>
+          Download .twbx
+        </button>
+      </header>
+      {notice && (
+        <p className={notice.error ? "notice error" : "notice"} role={notice.error ? "alert" : "status"}>
+          {notice.text}
+        </p>
+      )}
+      {spec.filters.length > 0 && (
+        <ul className="dash-filters" aria-label="Dashboard filters">
+          {spec.filters.map((f) => (
+            <li key={f.id}>
+              {describeFilter(f)}
+              <button type="button" className="btn btn-quiet small" disabled={busy} onClick={() => edit([{ op: "remove_filter", scope: "dashboard", filter_id: f.id }])}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="workspace">
+        <main className="canvas">
+          <p className="muted small">Preview: Tableau may differ slightly in fonts and spacing.</p>
+          {dataError && (
+            <p className="error" role="alert">
+              {dataError}
+            </p>
+          )}
+          <div className="grid" style={{ gridTemplateRows: `repeat(${rows}, ${spec.grid.row_height}px)` }}>
+            {spec.charts.map((c) => (
+              <ChartCard
+                key={c.id}
+                chart={c}
+                rows={data?.charts[c.id]?.rows}
+                truncated={data?.charts[c.id]?.truncated ?? false}
+                columns={dataset.profile.columns}
+                dark={dark}
+                selected={c.id === selected}
+                onSelect={() => {
+                  if (c.id !== selected) setClicked(undefined)
+                  setSelected(c.id)
+                }}
+                onMarkClick={onMarkClick}
+              />
+            ))}
+          </div>
+        </main>
+        <div className="side">
+          {chart && (
+            <ChartMenu chart={chart} profile={dataset.profile} clicked={clicked} busy={busy} onOps={edit} onClose={() => setSelected(null)} />
+          )}
+          <ChatPanel messages={messages} selectedTitle={chart?.title ?? null} busy={chatBusy} onSend={send} />
+        </div>
       </div>
-    </form>
+    </div>
   )
 }
 
 export function App({ api }: { api: Api }) {
-  const me = useLoad<Me>(() => api.me())
-  const notes = useLoad<Note[]>(() => api.notes())
-  const [added, setAdded] = useState<Note[]>([])
-  const [removed, setRemoved] = useState<number[]>([])
-  const [actionError, setActionError] = useState<string>()
-
-  async function remove(note: Note) {
-    setActionError(undefined)
-    try {
-      await api.deleteNote(note.id)
-      setRemoved((ids) => [...ids, note.id])
-    } catch (failure) {
-      setActionError((failure as Error).message)
-    }
-  }
-
-  const shown = [...added, ...(notes.data ?? []).filter((n) => !added.some((a) => a.id === n.id))].filter(
-    (n) => !removed.includes(n.id),
-  )
-
+  const [open, setOpen] = useState<Dashboard | null>(null)
   return (
     <div className="shell">
-      <header className="topbar">
-        <h1 className="brand">Tableau Builder</h1>
-        {me.data && <p className="muted small">{me.data.person.display_name ?? "Signed in"}{me.data.access.is_admin ? " · admin" : ""}</p>}
-      </header>
-      <main className="page">
-        <NoteForm api={api} onAdded={(note) => setAdded((list) => [note, ...list])} />
-        {actionError && (
-          <p className="error" role="alert">
-            {actionError}
-          </p>
-        )}
-        <section aria-labelledby="notes-title" className="notes">
-          <h2 id="notes-title">Team notes</h2>
-          {notes.error && !notes.data ? (
-            <div className="panel" role="alert">
-              <p>{notes.error.message}</p>
-              <button type="button" className="btn" onClick={notes.reload}>
-                Try again
-              </button>
-            </div>
-          ) : notes.loading && !notes.data ? (
-            <p className="muted">Loading notes…</p>
-          ) : shown.length === 0 ? (
-            <p className="muted">No notes yet. The first one you add shows here for your whole team.</p>
-          ) : (
-            shown.map((note) => <NoteCard key={note.id} note={note} onDelete={remove} />)
-          )}
-        </section>
-      </main>
+      {open ? <Editor key={open.id} api={api} initial={open} onLeave={() => setOpen(null)} /> : <Start api={api} onOpen={setOpen} />}
     </div>
   )
 }

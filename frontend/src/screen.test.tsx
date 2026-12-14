@@ -1,70 +1,156 @@
 import { AgentApiError, type AgentApi } from "@datamondo/agent-kit"
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
-import { AgentError, capturingFetch, createApi, toAgentError } from "./api"
-import { formatDate, lengthHint, NoteCard } from "./App"
-import type { Note } from "./types"
+import { AgentError, capturingFetch, createApi, fileName, toAgentError, WORKBOOK_TYPE } from "./api"
+import { DashboardList, formatDate } from "./App"
+import { ChartCard } from "./components/ChartCard"
+import { ChartMenu } from "./components/ChartMenu"
+import { fileProblem } from "./components/DropZone"
+import { changeType, describeFilter, filterTo, typesFor, xFields } from "./logic"
+import { formatNumber, toVegaLite } from "./preview/vegalite"
+import type { Chart, Column, Profile } from "./types"
 
-const note = (over: Partial<Note> = {}): Note => ({
-  id: 1,
-  author: { user_id: "a", display_name: "Ana Test" },
-  text: "Release 4.2 moved to Thursday.",
-  title: "Release moved",
-  tags: ["release"],
-  ai_checked: true,
-  created_at: new Date(2026, 11, 5).toISOString(),
-  can_delete: true,
-  ...over,
+const col = (name: string, over: Partial<Column> = {}): Column => ({
+  name, type: "text", role: "dimension", nulls: 0, distinct: 4, min: null, max: null, top_values: null, geo: null, ...over,
 })
+const profile: Profile = {
+  row_count: 600,
+  columns: [
+    col("Order Date", { type: "date", distinct: 400, min: "2023-01-03", max: "2025-12-29" }),
+    col("Region"),
+    col("State", { distinct: 9, geo: "state" }),
+    col("Category", { distinct: 3 }),
+    col("Sales", { type: "number", role: "measure", distinct: 600 }),
+    col("Profit", { type: "number", role: "measure", distinct: 590 }),
+  ],
+}
+const chart = (over: Partial<Chart> = {}): Chart => ({
+  id: "c1", title: "Sales by Region", type: "bar", x: { field: "Region", date_part: null }, y: { field: "Sales", agg: "sum" },
+  color: { field: null, value: null }, sort: null, filters: [], position: { col: 0, row: 0, w: 6, h: 4 }, ...over,
+})
+const look = { dark: false, width: 300, height: 200 }
+
+function fakeKit(capture: ReturnType<typeof capturingFetch>, status: number, body: unknown, type = "application/json"): AgentApi {
+  return {
+    async request({ path, method }) {
+      const response = await capture.fetch(`http://dm.test/api/v1/agents/tableau-builder${path}`, { method })
+      if (!response.ok) throw new AgentApiError("http", status, (body as { error?: { code?: string } }).error?.code)
+      return response.json()
+    },
+    stream: async () => {
+      throw new Error("unused")
+    },
+  }
+  void type
+}
 
 describe("api", () => {
   test("a failed call keeps the server's message", async () => {
-    const body = { error: { code: "note_length", message: "Write between 10 and 2000 characters." } }
-    const capture = capturingFetch(async () => new Response(JSON.stringify(body), { status: 422, headers: { "content-type": "application/json" } }))
-    const kit: AgentApi = {
-      async request({ path, method }) {
-        await capture.fetch(`http://dm.test/api/v1/agents/tableau-builder${path}`, { method })
-        throw new AgentApiError("http", 422, "note_length")
-      },
-      stream: async () => {
-        throw new Error("unused")
-      },
-    }
-    const error = (await createApi(kit, capture).addNote("hi").catch((e) => e)) as AgentError
+    const body = { error: { code: "file_type", message: "Upload a CSV or Excel file (.csv, .xlsx, .xls)." } }
+    const capture = capturingFetch(async () => new Response(JSON.stringify(body), { status: 415, headers: { "content-type": "application/json" } }))
+    const api = createApi(fakeKit(capture, 415, body), capture)
+    const error = (await api.upload(new File(["x"], "a.txt")).catch((e: unknown) => e)) as AgentError
     expect(error).toBeInstanceOf(AgentError)
-    expect(error.message).toBe("Write between 10 and 2000 characters.")
-    expect(error.code).toBe("note_length")
-    expect(capture.take("POST", "/notes")).toBeUndefined() // read once
+    expect(error.message).toBe("Upload a CSV or Excel file (.csv, .xlsx, .xls).")
+    expect(error.code).toBe("file_type")
   })
 
-  test("without a body the error is plain words", () => {
+  test("a download keeps the workbook and its name", async () => {
+    const zip = new Uint8Array([80, 75, 3, 4])
+    const capture = capturingFetch(async () => new Response(zip, {
+      status: 200,
+      headers: { "content-type": WORKBOOK_TYPE, "content-disposition": "attachment; filename*=utf-8''Sales%20overview.twbx" },
+    }))
+    const api = createApi(fakeKit(capture, 200, {}), capture)
+    const file = await api.exportWorkbook("d1")
+    expect(file.name).toBe("Sales overview.twbx")
+    expect(new Uint8Array(await file.blob.arrayBuffer())).toEqual(zip)
+  })
+
+  test("file names and plain errors", () => {
+    expect(fileName('attachment; filename="a.twbx"')).toBe("a.twbx")
+    expect(fileName(null)).toBe("dashboard.twbx")
     expect(toAgentError(new AgentApiError("network")).message).toBe("Tableau Builder couldn't be reached. Check your connection and try again.")
-    expect(toAgentError(new AgentApiError("provider", 502)).message).toBe("Tableau Builder isn't answering just now. Try again in a moment.")
-    expect(toAgentError(new Error("boom")).message).toBe("Something went wrong. Try again.")
   })
 })
 
-describe("screen", () => {
-  test("length hints", () => {
-    expect(lengthHint(0)).toBe("Write at least 10 characters.")
-    expect(lengthHint(7)).toBe("3 characters more to go.")
-    expect(lengthHint(2001)).toBe("1 character too many.")
+describe("chart menu rules", () => {
+  test("map only when a place column exists", () => {
+    expect(typesFor(profile)).toContain("map")
+    expect(typesFor({ ...profile, columns: profile.columns.filter((c) => !c.geo) })).not.toContain("map")
+    expect(xFields(profile, "map").map((c) => c.name)).toEqual(["State"])
   })
 
-  test("dates leave out this year", () => {
+  test("changing the type picks fields the new type needs", () => {
+    expect(changeType(chart(), "scatter", profile)).toEqual([
+      { op: "set_chart_type", chart_id: "c1", type: "scatter" },
+      { op: "set_field", chart_id: "c1", axis: "x", field: "Sales" },
+    ])
+    const stacked = changeType(chart(), "bar_stacked", profile)
+    expect(stacked.at(-1)).toEqual({ op: "set_color", chart_id: "c1", field: "State", value: null })
+  })
+
+  test("clicking a bar offers a filter; dates and scatter don't", () => {
+    expect(filterTo(chart(), "West")).toEqual({ op: "add_filter", scope: "c1", filter: { field: "Region", op: "in", values: ["West"] } })
+    expect(filterTo(chart({ x: { field: "Order Date", date_part: "month" } }), "2024-01-01")).toBeNull()
+    expect(describeFilter({ field: "Order Date", op: "last_n", n: 3, unit: "month" })).toBe("Order Date: last 3 months")
+  })
+
+  test("the menu shows the chart's choices and the clicked filter", () => {
+    const html = renderToStaticMarkup(<ChartMenu chart={chart()} profile={profile} clicked="West" busy={false} onOps={() => {}} onClose={() => {}} />)
+    expect(html).toContain("Horizontal bars")
+    expect(html).toContain("Filter to West")
+    expect(html).toContain("Remove chart")
+  })
+})
+
+describe("preview", () => {
+  test("bars use the rows as they are, sorted as the spec says", () => {
+    const spec = toVegaLite(chart({ sort: { by: "y", dir: "desc" } }), [{ x: "West", y: 10 }, { x: null, y: 2 }], profile.columns, look) as never as {
+      mark: { type: string }; encoding: { x: { sort: string } }; data: { values: { x: unknown }[] }
+    }
+    expect(spec.mark.type).toBe("bar")
+    expect(spec.encoding.x.sort).toBe("-y")
+    expect(spec.data.values[1].x).toBe("Null")
+  })
+
+  test("a monthly line is temporal; heat maps color by the value", () => {
+    const line = toVegaLite(chart({ type: "line", x: { field: "Order Date", date_part: "month" } }), [], profile.columns, look) as never as {
+      encoding: { x: { type: string; timeUnit: string } }
+    }
+    expect(line.encoding.x).toMatchObject({ type: "temporal", timeUnit: "yearmonth" })
+    const heat = toVegaLite(chart({ type: "heatmap", color: { field: "Category", value: null } }), [], profile.columns, look) as never as {
+      encoding: { color: { field: string } }
+    }
+    expect(heat.encoding.color.field).toBe("y")
+    expect(toVegaLite(chart({ type: "kpi", x: null }), [], profile.columns, look)).toBeNull()
+  })
+
+  test("numbers and KPI cards", () => {
+    expect(formatNumber(604309.21)).toBe("604,309")
+    expect(formatNumber(21.5)).toBe("21.5")
+    expect(formatNumber(2_500_000)).toBe("2.5M")
+    expect(formatNumber(null)).toBe("Null")
+    const html = renderToStaticMarkup(
+      <ChartCard chart={chart({ type: "kpi", x: null, title: "Total Sales" })} rows={[{ y: 604309.21 }]} truncated={false} columns={profile.columns} dark={false} selected onSelect={() => {}} onMarkClick={() => {}} />,
+    )
+    expect(html).toContain("604,309")
+    expect(html).toContain("Sum of Sales")
+  })
+})
+
+describe("start", () => {
+  test("only CSV and Excel up to 50 MB", () => {
+    expect(fileProblem(new File(["a"], "sales.csv"))).toBeNull()
+    expect(fileProblem(new File(["a"], "sales.XLSX"))).toBeNull()
+    expect(fileProblem(new File(["a"], "notes.txt"))).toBe("Upload a CSV or Excel file (.csv, .xlsx, .xls).")
+  })
+
+  test("dashboards list and dates", () => {
     const now = new Date(2026, 11, 5)
-    expect(formatDate(new Date(2026, 10, 2).toISOString(), now)).toBe("2 Nov")
     expect(formatDate(new Date(2025, 10, 2).toISOString(), now)).toBe("2 Nov 2025")
-  })
-
-  test("a note shows its title, author, tags and delete only when allowed", () => {
-    const html = renderToStaticMarkup(<NoteCard note={note()} onDelete={() => {}} />)
-    expect(html).toContain("Release moved")
-    expect(html).toContain("Ana Test")
-    expect(html).toContain("release")
-    expect(html).toContain("Delete")
-    const other = renderToStaticMarkup(<NoteCard note={note({ can_delete: false, ai_checked: false, tags: [] })} onDelete={() => {}} />)
-    expect(other).not.toContain("Delete")
-    expect(other).toContain("No AI title")
+    const html = renderToStaticMarkup(<DashboardList items={[{ id: "d", title: "Sales overview", file_name: "s.csv", updated_at: new Date().toISOString() }]} onOpen={() => {}} />)
+    expect(html).toContain("Sales overview")
+    expect(renderToStaticMarkup(<DashboardList items={[]} onOpen={() => {}} />)).toBe("")
   })
 })

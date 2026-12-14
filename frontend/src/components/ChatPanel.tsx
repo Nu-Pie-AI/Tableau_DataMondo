@@ -1,0 +1,58 @@
+// The chat: messages and a box. With a chart selected, the message is about that chart.
+
+import { useEffect, useRef, useState, type FormEvent } from "react"
+import type { ChatMessage } from "../types"
+
+export const MAX_MESSAGE = 1000
+
+type Props = {
+  messages: ChatMessage[]
+  selectedTitle: string | null
+  busy: boolean
+  onSend: (text: string) => Promise<boolean>
+}
+
+export function ChatPanel({ messages, selectedTitle, busy, onSend }: Props) {
+  const [text, setText] = useState("")
+  const end = useRef<HTMLLIElement>(null)
+  useEffect(() => end.current?.scrollIntoView?.({ block: "nearest" }), [messages.length])
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    const message = text.trim()
+    if (!message || busy) return
+    if (await onSend(message)) setText("")
+  }
+
+  return (
+    <aside className="chat" aria-label="Chat">
+      <h2>Chat</h2>
+      <ol className="chat-log">
+        {messages.length === 0 && (
+          <li className="muted small">Ask for a change: "make the sales chart a line by month", "add a filter for the West region".</li>
+        )}
+        {messages.map((m, i) => (
+          <li key={i} className={`bubble ${m.role}`}>
+            {m.text}
+          </li>
+        ))}
+        {busy && <li className="bubble agent muted">Working on it…</li>}
+        <li ref={end} aria-hidden="true" />
+      </ol>
+      <form onSubmit={submit} className="chat-form">
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), void submit(e))}
+          placeholder={selectedTitle ? `Ask about: ${selectedTitle}` : "Ask for a change"}
+          aria-label="Message"
+          maxLength={MAX_MESSAGE}
+          rows={3}
+        />
+        <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>
+          Send
+        </button>
+      </form>
+    </aside>
+  )
+}

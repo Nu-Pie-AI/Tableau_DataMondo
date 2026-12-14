@@ -1,0 +1,153 @@
+// Chart spec -> Vega-Lite (docs/design.md section 8). One function per chart type, paired with
+// its Tableau worksheet in backend/app/tableau_builder/tableau/twb.py. The rows are already
+// aggregated by the backend (DuckDB), so Vega-Lite only draws: it never sums anything itself.
+
+import type { TopLevelSpec } from "vega-lite"
+import { PALETTE, type Chart, type Column, type Row } from "../types"
+
+export type Look = { dark: boolean; width: number; height: number }
+
+const AGG_LABEL: Record<string, string> = {
+  sum: "Sum of", avg: "Average", count: "Count of", countd: "Distinct count of", min: "Min", max: "Max", none: "",
+}
+
+export function yTitle(chart: Chart): string {
+  const label = AGG_LABEL[chart.y.agg] ?? ""
+  return label ? `${label} ${chart.y.field}` : chart.y.field
+}
+
+const TIME_UNIT: Record<string, string> = {
+  year: "year", quarter: "yearquarter", month: "yearmonth", week: "yearmonthdate", day: "yearmonthdate",
+}
+
+/** Tableau-like look: its palette, light gridlines, quiet axes; follows light and dark. */
+export function config(look: Look) {
+  const text = look.dark ? "#d4d4d8" : "#333333"
+  const grid = look.dark ? "#3f3f46" : "#e6e6e6"
+  return {
+    background: "transparent",
+    font: "Inter, ui-sans-serif, system-ui, sans-serif",
+    range: { category: PALETTE },
+    axis: { labelColor: text, titleColor: text, gridColor: grid, domainColor: grid, tickColor: grid, labelFontSize: 11, titleFontSize: 11, titleFontWeight: 500 },
+    legend: { labelColor: text, titleColor: text, labelFontSize: 11, titleFontSize: 11 },
+    view: { stroke: null },
+    mark: { color: PALETTE[0] },
+  }
+}
+
+const isDate = (col: Column | undefined) => col?.type === "date" || col?.type === "datetime"
+
+/** The x encoding for a category or a truncated date. */
+function xEncoding(chart: Chart, cols: Map<string, Column>, ordinal: boolean) {
+  const field = chart.x!.field
+  const col = cols.get(field)
+  const sort = chart.sort ? (chart.sort.by === "y" ? (chart.sort.dir === "asc" ? "y" : "-y") : chart.sort.dir === "asc" ? "ascending" : "descending") : null
+  if (isDate(col) && chart.x!.date_part) {
+    const unit = TIME_UNIT[chart.x!.date_part]
+    return { field: "x", type: ordinal ? "ordinal" : "temporal", timeUnit: unit, title: `${chart.x!.date_part[0].toUpperCase()}${chart.x!.date_part.slice(1)} of ${field}`, ...(sort ? { sort } : {}) }
+  }
+  return { field: "x", type: "nominal", title: field, sort: sort ?? null, axis: { labelLimit: 140 } }
+}
+
+function colorEncoding(chart: Chart) {
+  if (chart.color.field) return { color: { field: "color", type: "nominal", title: chart.color.field } }
+  return {}
+}
+
+function fixedColor(chart: Chart) {
+  return chart.color.value ? { color: chart.color.value } : {}
+}
+
+const tooltip = (chart: Chart, extra: object[] = []) => [
+  ...(chart.x ? [{ field: "x", title: chart.x.field }] : []),
+  ...(chart.color.field ? [{ field: "color", title: chart.color.field }] : []),
+  { field: "y", title: yTitle(chart), format: ",.2~f" },
+  ...extra,
+]
+
+/** The Vega-Lite spec for a chart, or null for chart types drawn in HTML (kpi, table). */
+export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: Look): TopLevelSpec | null {
+  const cols = new Map(columns.map((c) => [c.name, c]))
+  const base = {
+    $schema: "https://vega.github.io/schema/vega-lite/v6.json",
+    data: { values: rows.map((r) => ({ ...r, x: r.x ?? "Null", color: r.color ?? "Null" })) },
+    width: look.width,
+    height: look.height,
+    config: config(look),
+    autosize: { type: "fit", contains: "padding" },
+  } as const
+  const y = { field: "y", type: "quantitative", title: yTitle(chart), axis: { format: "~s" } }
+
+  switch (chart.type) {
+    case "kpi":
+    case "table":
+      return null
+    case "bar":
+    case "bar_stacked":
+      return { ...base, mark: { type: "bar", ...fixedColor(chart) }, encoding: { x: xEncoding(chart, cols, true), y, ...colorEncoding(chart), tooltip: tooltip(chart) } } as TopLevelSpec
+    case "bar_horizontal": {
+      const x = xEncoding(chart, cols, true)
+      return { ...base, mark: { type: "bar", ...fixedColor(chart) }, encoding: { y: x, x: y, ...colorEncoding(chart), tooltip: tooltip(chart) } } as TopLevelSpec
+    }
+    case "line":
+    case "area":
+      return {
+        ...base,
+        mark: { type: chart.type, point: chart.type === "line" && rows.length < 40, ...fixedColor(chart) },
+        encoding: { x: xEncoding(chart, cols, false), y, ...colorEncoding(chart), tooltip: tooltip(chart) },
+      } as TopLevelSpec
+    case "scatter":
+      return {
+        ...base,
+        mark: { type: "circle", opacity: 0.7, ...fixedColor(chart) },
+        encoding: {
+          x: { field: "x", type: "quantitative", title: chart.x!.field, axis: { format: "~s" } },
+          y: { field: "y", type: "quantitative", title: chart.y.field, axis: { format: "~s" } },
+          ...colorEncoding(chart),
+          tooltip: [{ field: "x", title: chart.x!.field }, { field: "y", title: chart.y.field }],
+        },
+      } as TopLevelSpec
+    case "pie":
+      return {
+        ...base,
+        mark: { type: "arc", innerRadius: 0 },
+        encoding: { theta: { field: "y", type: "quantitative", stack: true }, color: { field: "x", type: "nominal", title: chart.x!.field }, tooltip: tooltip(chart) },
+      } as TopLevelSpec
+    case "heatmap":
+      return {
+        ...base,
+        mark: { type: "rect" },
+        encoding: {
+          x: xEncoding(chart, cols, true),
+          y: { field: "color", type: "nominal", title: chart.color.field },
+          color: { field: "y", type: "quantitative", title: yTitle(chart), scale: { scheme: "blues" } },
+          tooltip: tooltip(chart),
+        },
+      } as TopLevelSpec
+    case "map":
+      // No map outlines are bundled yet (no outside calls): a ranked bar stands in, and the
+      // screen says the map shows in Tableau.
+      return {
+        ...base,
+        mark: { type: "bar", ...fixedColor(chart) },
+        encoding: { y: { field: "x", type: "nominal", title: chart.x!.field, sort: "-x" }, x: y, tooltip: tooltip(chart) },
+      } as TopLevelSpec
+  }
+}
+
+/** A number as a KPI card shows it: 604,309 or 21.0K style for big values. */
+export function formatNumber(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "Null"
+  const abs = Math.abs(value)
+  if (abs >= 1e9) return `${(value / 1e9).toFixed(1)}B`
+  if (abs >= 1e6) return `${(value / 1e6).toFixed(1)}M`
+  if (abs >= 1e4) return Math.round(value).toLocaleString("en-US")
+  return value.toLocaleString("en-US", { maximumFractionDigits: 2 })
+}
+
+/** A cell value for tables and filters. */
+export function formatValue(value: unknown): string {
+  if (value === null || value === undefined) return "Null"
+  if (typeof value === "number") return value.toLocaleString("en-US", { maximumFractionDigits: 2 })
+  return String(value)
+}
