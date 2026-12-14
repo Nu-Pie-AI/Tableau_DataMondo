@@ -22,7 +22,7 @@ const TIME_UNIT: Record<string, string> = {
 
 /** Tableau-like look: its palette, light gridlines, quiet axes; follows light and dark. */
 export function config(look: Look) {
-  const text = look.dark ? "#9aa1ab" : "#5b636e"
+  const text = look.dark ? "#a1a1aa" : "#52525b"
   const grid = look.dark ? "#2a2f36" : "#e9e9e4"
   return {
     background: "transparent",

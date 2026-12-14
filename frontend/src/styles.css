@@ -26,7 +26,7 @@
   --paper-ground: #f3f3f0;
   --paper-ground-2: #e9e9e4;
   --paper-text: #111418;
-  --paper-muted: #5b636e;
+  --paper-muted: #52525b;
   --paper-line: #e4e4df;
   --paper-line-strong: #cfcfc8;
   /* Ink: the shell, the same in both modes */
@@ -34,7 +34,7 @@
   --ink-raised: #1b1f25;
   --ink-raised-2: #262b33;
   --ink-text: #eceef1;
-  --ink-muted: #9aa1ab;
+  --ink-muted: #a1a1aa;
   --ink-line: rgb(255 255 255 / 0.09);
   --ink-line-strong: rgb(255 255 255 / 0.16);
   /* Signal */
@@ -78,7 +78,7 @@
   --paper-ground: #121418;
   --paper-ground-2: #252930;
   --paper-text: #eceef1;
-  --paper-muted: #9aa1ab;
+  --paper-muted: #a1a1aa;
   --paper-line: #2a2f36;
   --paper-line-strong: #3b414a;
   --ink: #0a0c0f;
@@ -275,7 +275,7 @@ h1.title-input { line-height: 26px; }
 input.title-input:hover { border-color: var(--line-strong); }
 input.title-input:focus { border-color: var(--focus); outline: none; }
 .meta { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.saved { color: var(--success); }
+.saved { color: var(--muted); }
 .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .notice { padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); font-size: 13px; }
