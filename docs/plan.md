@@ -41,7 +41,7 @@ Self-review, 14 Dec 2026:
 Still open:
 
 - **Tableau Desktop test:** done 14 Dec 2026 in Tableau Desktop 2026.3. The workbooks as first built did not open (version 26.1 with `ManifestByVersion`; error D2E8DA72), though they passed the XSD. Fixed by writing them as Tableau writes its own (version 18.1, a list of format features, layout percentages, the map's country and background map); `validate.format_problems` now fails a build that drifts back. All 11 chart types open and each sheet's marks and totals match DuckDB. Still to do: open one in Tableau 2026.1 itself.
-- **Looks, not numbers:** in the downloaded dashboard the table chart's labels crowd when its zone is small, and the pie sheet draws a small pie. Worth a pass on zone sizes.
+- **Layout in Tableau:** fixed 14 Dec 2026. A table fits its zone's width and scrolls instead of squeezing its rows until the labels overlap. A pie is sized to fill 85% of its zone (Tableau draws pies at a fixed size, about 135 px per unit of mark size, measured in 2026.3). Checked with a dashboard image exported from Tableau.
 - **Download inside DataMondo:** the screen saves the file with a link click; DataMondo's frame needs `allow-downloads` in its sandbox (works in `/dev-host`).
 - **Proxy upload size:** DataMondo's proxy limit for request bodies is unknown; uploads near 50 MB may be refused there first.
 - **Retention:** files stay until deleted; no 30-day expiry (the platform has no timers). A bucket lifecycle rule can do it (deploy/README.md step 2b).

@@ -69,6 +69,17 @@ MARK = {
     "heatmap": "Square", "map": "Automatic",  # a geocoded field + Automatic = filled map
 }  # fmt: skip
 GEO_ROLE = {"country": "[Country].[Name]", "state": "[State].[Name]"}
+# How a sheet fits its dashboard zone. "entire-view" squeezes a table's rows into the zone until
+# the labels overlap; a table keeps its row height and scrolls instead.
+ZOOM = {"table": "fit-width"}
+# Tableau draws a pie at a fixed size, not fitted to its zone: size 1 is a small circle. Measured
+# in Tableau Desktop 2026.3 (dashboard image exports), the diameter is about 135 px per unit of
+# the mark's "size" (2 -> 270 px, 2.4 -> 325 px), so each pie gets the size that fills 85% of
+# the room under its zone's title.
+PIE_PX_PER_SIZE = 135
+PIE_FILL = 0.85
+PIE_TITLE_PX = 50  # the zone's title and padding above the pie
+PIE_SIZES = (0.5, 4.0)
 
 
 def bracket(name: str) -> str:
@@ -316,6 +327,17 @@ def _shelves(chart: Chart, sheet: Sheet) -> tuple[str, str, dict[str, list[str]]
     raise ValueError(t)  # pragma: no cover
 
 
+def pie_size(spec: Spec, chart: Chart) -> str:
+    """The mark size that makes a pie fill its dashboard zone (see PIE_PX_PER_SIZE)."""
+    p = chart.position
+    assert p is not None
+    width = p.w * DASHBOARD_WIDTH / spec.grid.columns
+    height = p.h * spec.grid.row_height - PIE_TITLE_PX
+    size = PIE_FILL * min(width, height) / PIE_PX_PER_SIZE
+    low, high = PIE_SIZES
+    return f"{min(max(size, low), high):.2f}"
+
+
 def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: str,
                caption: str, cols: dict[str, dict[str, Any]]) -> None:  # fmt: skip
     sheet = Sheet(ds, cols)
@@ -391,6 +413,9 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     if chart.type == "kpi":
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
         _sub(rule, "format", {"attr": "font-size", "value": "28"})
+    if chart.type == "pie":
+        rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
+        _sub(rule, "format", {"attr": "size", "value": pie_size(spec, chart)})
     _sub(table, "rows", text=rows or None)
     _sub(table, "cols", text=columns or None)
     _sub(ws, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "sheet", name)})
@@ -477,7 +502,7 @@ def build_twb(
     viewpoints = _sub(window, "viewpoints")
     for chart in spec.charts:
         vp = _sub(viewpoints, "viewpoint", {"name": names[chart.id]})
-        _sub(vp, "zoom", {"type": "entire-view"})
+        _sub(vp, "zoom", {"type": ZOOM.get(chart.type, "entire-view")})
     _sub(window, "active", {"id": -1})
     _sub(window, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "window", dashboard)})
     for chart in spec.charts:

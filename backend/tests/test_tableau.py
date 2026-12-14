@@ -264,3 +264,32 @@ async def test_a_json_or_parquet_upload_exports_with_the_same_totals(client, as_
     with zipfile.ZipFile(io.BytesIO(response.content)) as z:
         twb_name = next(n for n in z.namelist() if n.endswith(".twb"))
         assert validate.problems(z.read(twb_name)) == []
+
+
+def test_a_table_scrolls_instead_of_squeezing_its_rows(sample):
+    _, profile = sample
+    xml, names, _ = twb.build_twb(spec_with(profile, "table"), profile, caption="o",
+                                  hyper_path="Data/Extracts/o.hyper")  # fmt: skip
+    root = etree.fromstring(xml)
+    zoom = {vp.get("name"): vp.find("zoom").get("type") for vp in root.iter("viewpoint")}
+    table = next(c for c in spec_with(profile, "table").charts if c.type == "table")
+    assert zoom[names[table.id]] == "fit-width"
+    assert {z for n, z in zoom.items() if n != names[table.id]} == {"entire-view"}
+
+
+def test_a_pie_is_sized_to_fill_its_zone(sample):
+    _, profile = sample
+    spec = spec_with(profile, "pie")
+    pie = next(c for c in spec.charts if c.type == "pie")
+    xml, _, _ = twb.build_twb(spec, profile, caption="o", hyper_path="Data/Extracts/o.hyper")
+    sizes = [
+        f.get("value") for f in etree.fromstring(xml).iter("format") if f.get("attr") == "size"
+    ]
+    assert sizes == [twb.pie_size(spec, pie)]
+    # 6 x 4 grid cells: 270 px under the title -> 1.70 (checked in Tableau 2026.3).
+    assert twb.pie_size(spec, pie.model_copy(update={"position": pie.position})) == "1.70"
+    # A bigger zone gets a bigger pie, within bounds; the narrow side decides.
+    big = pie.model_copy(update={"position": pie.position.model_copy(update={"w": 12, "h": 8})})
+    tiny = pie.model_copy(update={"position": pie.position.model_copy(update={"w": 1, "h": 1})})
+    assert float(twb.pie_size(spec, big)) > 1.70
+    assert twb.pie_size(spec, tiny) == "0.50"
