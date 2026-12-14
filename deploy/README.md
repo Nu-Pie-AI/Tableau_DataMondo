@@ -20,6 +20,7 @@ Tableau Builder stores files (uploads, their Parquet copies, Tableau extracts an
 | --- | --- |
 | `github-actions/agent-tableau-builder.yml` | The deploy recipe for your repository's `.github/workflows/`: tests, contract check, deploy |
 | `ready_check.py` | Run after deploying: checks the live service, its settings, who may call it, its health and the screen, the way DataMondo will. Send its summary with the handover |
+| `setup_project.sh` | Steps 1 to 5 and 8 by hand from this machine, for a first deploy: project, Cloud SQL, secret (the password never leaves the pipe), data bucket, runtime account, image, schema, migrations, service, DataMondo's access, and the screen when its folder exists. Safe to run again |
 | `contract_check.py` | Starts the built image with PostgreSQL and the platform stand-in and checks it the way DataMondo calls it. Makes no paid AI calls. Update its feature checks (one write, one read) when you replace the example |
 | `../backend/Dockerfile` | Backend image (Python 3.12 slim, non-root, listens on `$PORT`). Pinned packages in `../backend/requirements.lock`: add a line there for every new runtime package |
 
