@@ -123,6 +123,14 @@ AnyOp = Annotated[
     Field(discriminator="op"),
 ]
 OPS = TypeAdapter(list[AnyOp])
+# op name -> its model, so answers from the model can be trimmed to known fields.
+OP_MODELS: dict[str, tuple[type[Op], ...]] = {
+    "add_chart": (AddChart,), "remove_chart": (RemoveChart,),
+    "set_chart_type": (SetChartType,), "set_field": (SetField,), "set_color": (SetColor,),
+    "set_sort": (SetSort,), "add_filter": (AddFilter,), "remove_filter": (RemoveFilter,),
+    "set_title": (SetTitle,), "move_chart": (MoveChart,), "resize_chart": (MoveChart,),
+    "set_theme": (SetTheme,),
+}  # fmt: skip
 
 
 def parse_ops(raw: Any) -> tuple[list[Any], list[str]]:

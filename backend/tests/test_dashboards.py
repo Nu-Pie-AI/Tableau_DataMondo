@@ -15,7 +15,8 @@ async def upload(client, headers, data=None, name="orders.csv", sheet=None):
 
 
 @pytest.fixture
-async def made(client, as_):
+async def made(client, as_, platform):
+    platform.models = []  # no AI: the rule-based dashboard, which these tests know
     response = await upload(client, as_("ana"))
     assert response.status_code == 201, response.text
     return response.json()["dashboard"]

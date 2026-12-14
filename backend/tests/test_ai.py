@@ -1,0 +1,125 @@
+"""The AI steps (docs/spec.md section 7): first dashboard and chat edits, checked by code."""
+
+from __future__ import annotations
+
+from sqlalchemy import select
+
+from app.core.models import AiUsage
+from app.tableau_builder import service
+from app.tableau_builder.models import DashboardVersion
+from tests.fakes import asked, good_dashboard, tool_reply
+from tests.helpers import SAMPLE_CSV
+
+
+async def upload(client, headers):
+    files = {"file": ("orders.csv", SAMPLE_CSV.read_bytes(), "text/csv")}
+    response = await client.post("/datasets", files=files, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()["dashboard"]
+
+
+async def sources(db):
+    async with db() as session:
+        return (await session.scalars(select(DashboardVersion.source))).all()
+
+
+async def test_the_ai_designs_the_first_dashboard(client, as_, platform, db):
+    dash = await upload(client, as_("ana"))
+    assert dash["title"] == "AI dashboard"
+    assert [c["type"] for c in dash["spec"]["charts"]] == ["kpi", "bar", "bar"]
+    assert await sources(db) == ["ai_create"]
+    sent = asked(platform.requests[0])
+    assert sent["file"] == "orders.csv"
+    assert {c["name"] for c in sent["profile"]["columns"]} >= {"Sales", "Region"}
+    # The profile goes to the model, never the rows: no single sale amount is in the text.
+    assert "1895.99" not in platform.requests[0].messages[1].content
+    async with db() as session:
+        usage = (await session.scalars(select(AiUsage))).all()
+        assert [(u.step, u.ok) for u in usage] == [("dashboard_create", True)]
+
+
+async def test_a_wrong_field_goes_back_for_repair(client, as_, platform):
+    answers = iter([
+        tool_reply("submit_dashboard", {"title": "Oops", "charts": [
+            {"title": "A", "type": "kpi", "y": {"field": "Revenue", "agg": "sum"}},
+            {"title": "B", "type": "kpi", "y": {"field": "Sales", "agg": "sum"}},
+            {"title": "C", "type": "kpi", "y": {"field": "Profit", "agg": "sum"}},
+        ]}),
+    ])  # fmt: skip
+    platform.answer = lambda request: next(answers, None) or good_dashboard(request)
+    dash = await upload(client, as_("ana"))
+    assert dash["title"] == "AI dashboard"
+    assert len(platform.requests) == 2
+    feedback = platform.requests[1].messages[-1].content
+    assert "'Revenue' is not a column of the data" in feedback
+
+
+async def test_without_ai_the_rules_build_it(client, as_, platform, db):
+    platform.answer = lambda request: tool_reply("submit_dashboard", {"title": "", "charts": []})
+    dash = await upload(client, as_("ana"))
+    assert dash["title"] == "orders overview"
+    assert len(platform.requests) == 3  # the answer and two repairs
+    platform.requests.clear()
+    platform.models = []
+    await upload(client, as_("ana"))
+    assert platform.requests == []
+    assert await sources(db) == ["rules", "rules"]
+
+
+def edit_answer(reply, ops):
+    return lambda request: tool_reply("submit_edit", {"reply": reply, "ops": ops})
+
+
+async def chat(client, headers, dash, message, version=1, chart_id=None):
+    body = {"message": message, "base_version": version, "chart_id": chart_id}
+    return await client.post(f"/dashboards/{dash['id']}/chat", json=body, headers=headers)
+
+
+async def test_chat_changes_the_dashboard(client, as_, platform):
+    dash = await upload(client, as_("ana"))
+    platform.answer = edit_answer("Made it a line chart.", [
+        {"op": "set_chart_type", "chart_id": "c2", "type": "line", "field": None},
+        {"op": "set_title", "chart_id": "c2", "title": "Sales by region"},
+    ])  # fmt: skip
+    response = await chat(client, as_("ana"), dash, "make the region chart a line", chart_id="c2")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["changed"] is True and body["reply"] == "Made it a line chart."
+    chart = body["dashboard"]["spec"]["charts"][1]
+    assert chart["type"] == "line" and chart["title"] == "Sales by region"
+    assert body["dashboard"]["version"] == 2
+    sent = asked(platform.requests[-1])
+    assert sent["selected_chart"] == "c2" and sent["message"] == "make the region chart a line"
+    history = (await client.get(f"/dashboards/{dash['id']}/chat", headers=as_("ana"))).json()
+    assert [(m["role"], m["text"]) for m in history["messages"]] == [
+        ("person", "make the region chart a line"), ("agent", "Made it a line chart."),
+    ]  # fmt: skip
+
+
+async def test_chat_can_ask_back(client, as_, platform):
+    dash = await upload(client, as_("ana"))
+    response = await chat(client, as_("ana"), dash, "make the big one red")
+    body = response.json()
+    assert body["changed"] is False and body["reply"] == "Which chart do you mean?"
+    assert body["dashboard"]["version"] == 1
+
+
+async def test_chat_that_cannot_be_done_changes_nothing(client, as_, platform):
+    dash = await upload(client, as_("ana"))
+    platform.answer = edit_answer("Done.", [{"op": "remove_chart", "chart_id": "c42"}])
+    body = (await chat(client, as_("ana"), dash, "remove the forecast")).json()
+    assert body == {**body, "changed": False, "reply": service.CHAT_FAILED}
+    assert len(platform.requests) == 1 + 3
+    platform.models = []
+    body = (await chat(client, as_("ana"), dash, "remove the forecast")).json()
+    assert body["reply"] == service.CHAT_UNAVAILABLE
+
+
+async def test_chat_limits_and_conflicts(client, as_):
+    dash = await upload(client, as_("ana"))
+    long = await chat(client, as_("ana"), dash, "x" * 1001)
+    assert long.status_code == 422 and long.json()["error"]["code"] == "message_length"
+    stale = await chat(client, as_("ana"), dash, "hello", version=5)
+    assert stale.status_code == 409
+    other = await chat(client, as_("bea"), dash, "hello")
+    assert other.status_code == 404

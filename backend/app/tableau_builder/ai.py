@@ -1,0 +1,350 @@
+"""The AI steps (docs/spec.md section 7): the first dashboard and chat edits.
+
+The model decides which charts tell the data's story and what a person's message asks for.
+It answers only with charts and edit operations, never Tableau XML and never numbers. Code
+checks every answer against the dataset profile with ``ops.apply`` (fields exist, aggregations
+fit, charts fit the grid); problems go back to the model for repair. Only the profile (names,
+types, roles, ranges, common values) goes to the model, never the uploaded rows.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+from datamondo_agent_kit import Tool
+
+from app.core.ai_step import AiStep
+from app.tableau_builder import ops
+from app.tableau_builder.spec import (
+    AGGS,
+    CHART_TYPES,
+    DATE_PARTS,
+    MAX_TITLE,
+    PALETTES,
+    Spec,
+    empty_spec,
+)
+
+MIN_CHARTS = 3
+MAX_CHARTS = 6
+MAX_REPLY = 300
+MAX_EDIT_OPS = 10
+TEXT_VALUE = 60  # longest common value sent to the model
+
+# ---- What the model sees -------------------------------------------------------------------
+
+
+def profile_for_ai(profile: dict[str, Any]) -> dict[str, Any]:
+    """The profile without counts the model doesn't need; long values cut short."""
+    columns = []
+    for c in profile["columns"]:
+        item: dict[str, Any] = {"name": c["name"], "type": c["type"], "role": c["role"],
+                                "distinct": c["distinct"], "nulls": c["nulls"]}  # fmt: skip
+        if c.get("min") is not None:
+            item["min"], item["max"] = c["min"], c["max"]
+        if c.get("top_values"):
+            item["common_values"] = [str(v["value"])[:TEXT_VALUE] for v in c["top_values"][:10]]
+        if c.get("geo"):
+            item["place"] = c["geo"]
+        columns.append(item)
+    return {"row_count": profile["row_count"], "columns": columns}
+
+
+# ---- Tool schemas ----------------------------------------------------------------------------
+
+_POSITION = {
+    "type": "object",
+    "description": "Optional place on a 12-column grid (rows are 80 px). Left out: placed "
+    "automatically in the first free spot.",
+    "properties": {
+        "col": {"type": "integer", "minimum": 0, "maximum": 11},
+        "row": {"type": "integer", "minimum": 0},
+        "w": {"type": "integer", "minimum": 1, "maximum": 12},
+        "h": {"type": "integer", "minimum": 1, "maximum": 8},
+    },
+    "required": ["col", "row", "w", "h"],
+}
+_FILTER = {
+    "type": "object",
+    "properties": {
+        "field": {"type": "string"},
+        "op": {"type": "string", "enum": ["in", "not_in", "between", "last_n"]},
+        "values": {"type": "array", "items": {"type": ["string", "number", "boolean"]}},
+        "min": {"type": ["number", "string"]},
+        "max": {"type": ["number", "string"]},
+        "n": {"type": "integer", "minimum": 1},
+        "unit": {"type": "string", "enum": ["day", "week", "month", "quarter", "year"]},
+    },
+    "required": ["field", "op"],
+}
+_CHART = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string", "description": f"At most {MAX_TITLE} characters."},
+        "type": {"type": "string", "enum": list(CHART_TYPES)},
+        "x": {
+            "type": ["object", "null"],
+            "description": "The category or date axis (null for kpi).",
+            "properties": {
+                "field": {"type": "string"},
+                "date_part": {"type": ["string", "null"], "enum": [*DATE_PARTS, None]},
+            },
+            "required": ["field"],
+        },
+        "y": {
+            "type": "object",
+            "properties": {
+                "field": {"type": "string"},
+                "agg": {"type": "string", "enum": list(AGGS)},
+            },
+            "required": ["field", "agg"],
+        },
+        "color": {
+            "type": "object",
+            "properties": {
+                "field": {"type": ["string", "null"]},
+                "value": {"type": ["string", "null"], "enum": [*PALETTES["tableau10"], None]},
+            },
+        },
+        "sort": {
+            "type": ["object", "null"],
+            "properties": {
+                "by": {"type": "string", "enum": ["x", "y"]},
+                "dir": {"type": "string", "enum": ["asc", "desc"]},
+            },
+            "required": ["by", "dir"],
+        },
+        "filters": {"type": "array", "items": _FILTER},
+        "position": _POSITION,
+    },
+    "required": ["title", "type", "y"],
+}
+
+CHART_RULES = """Chart rules:
+- kpi: no x; y is one number (sum, avg, count, countd, min, max).
+- bar, bar_horizontal, line, area, pie: x is a dimension (a category or a date with date_part);
+  y is aggregated. line and area suit dates.
+- bar_stacked: like bar, plus color.field (a second category).
+- scatter: x and y are number fields; y.agg is "none" (one mark per row).
+- table: x is the row category; y aggregated; color.field optionally a second row category.
+- heatmap: x is a category (columns), color.field a second category (rows), y aggregated.
+- map: x is a column marked as a place (country or state); y aggregated.
+- A text, date or boolean field on y only takes count or countd.
+- color.field must have at most 20 distinct values; color.value is one palette color.
+- Use only column names exactly as listed."""
+
+CREATE_TOOL = Tool(
+    name="submit_dashboard",
+    description="Submit the first dashboard for the dataset.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "description": f"At most {MAX_TITLE} characters."},
+            "charts": {
+                "type": "array",
+                "items": _CHART,
+                "minItems": MIN_CHARTS,
+                "maxItems": MAX_CHARTS,
+            },  # fmt: skip
+        },
+        "required": ["title", "charts"],
+    },
+)
+
+EDIT_TOOL = Tool(
+    name="submit_edit",
+    description="Submit the changes to the dashboard and a one-sentence reply to the person.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "reply": {
+                "type": "string",
+                "description": f"One sentence for the person, at most {MAX_REPLY} characters: "
+                "what changed, or a question when the request is unclear.",
+            },
+            "ops": {
+                "type": "array",
+                "maxItems": MAX_EDIT_OPS,
+                "description": "Edit operations, applied in order. Empty when asking a question.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "op": {
+                            "type": "string",
+                            "enum": [
+                                "add_chart",
+                                "remove_chart",
+                                "set_chart_type",
+                                "set_field",
+                                "set_color",
+                                "set_sort",
+                                "add_filter",
+                                "remove_filter",
+                                "set_title",
+                                "move_chart",
+                                "resize_chart",
+                            ],
+                        },  # fmt: skip
+                        "chart_id": {"type": ["string", "null"]},
+                        "chart": _CHART,
+                        "type": {"type": "string", "enum": list(CHART_TYPES)},
+                        "axis": {"type": "string", "enum": ["x", "y"]},
+                        "field": {"type": ["string", "null"]},
+                        "agg": {"type": "string", "enum": list(AGGS)},
+                        "date_part": {"type": ["string", "null"], "enum": [*DATE_PARTS, None]},
+                        "value": {"type": ["string", "null"]},
+                        "sort": {"type": ["object", "null"]},
+                        "scope": {"type": "string"},
+                        "filter": _FILTER,
+                        "filter_id": {"type": "string"},
+                        "title": {"type": "string"},
+                        "position": _POSITION,
+                    },
+                    "required": ["op"],
+                },
+            },
+        },
+        "required": ["reply", "ops"],
+    },
+)
+
+EDIT_OPS_GUIDE = """Operations (each an object with "op"):
+- add_chart {chart}; remove_chart {chart_id}; set_chart_type {chart_id, type}
+- set_field {chart_id, axis: "x"|"y", field, agg?, date_part?}
+- set_color {chart_id, field} or {chart_id, value}; set {field: null, value: null} to clear
+- set_sort {chart_id, sort: {by: "x"|"y", dir: "asc"|"desc"} or null}
+- add_filter {scope: "dashboard" or a chart id, filter}; remove_filter {scope, filter_id}
+- set_title {chart_id, title}; chart_id null renames the dashboard
+- move_chart / resize_chart {chart_id, position: {col, row, w, h}}"""
+
+
+# ---- Checked answers -------------------------------------------------------------------------
+
+
+def _clean_chart(raw: Any) -> Any:
+    """Models often send explicit nulls or extra keys; keep the chart's own keys only."""
+    if not isinstance(raw, dict):
+        return raw
+    chart = {k: v for k, v in raw.items() if k in _CHART["properties"] and v is not None}
+    if isinstance(chart.get("color"), dict):
+        chart["color"] = {k: v for k, v in chart["color"].items() if k in ("field", "value")}
+    return chart
+
+
+def _clean_op(raw: Any) -> Any:
+    if not isinstance(raw, dict):
+        return raw
+    op = raw.get("op")
+    allowed = {f for model in ops.OP_MODELS.get(op, ()) for f in model.model_fields}
+    keep = {k: v for k, v in raw.items() if k in allowed}
+    # null is meaningful for these (clear, or the dashboard's title); others drop when null
+    nullable = {"field", "value", "sort", "chart_id", "date_part"}
+    keep = {k: v for k, v in keep.items() if v is not None or k in nullable}
+    if "chart" in keep:
+        keep["chart"] = _clean_chart(keep["chart"])
+    if op == "set_color":
+        keep.setdefault("field", None)
+        keep.setdefault("value", None)
+    return keep
+
+
+def create_step(profile: dict[str, Any], dataset_id: str) -> AiStep[Spec]:
+    def check(arguments: dict[str, Any], text: str) -> tuple[Spec | None, list[str]]:
+        title = arguments.get("title")
+        charts = arguments.get("charts")
+        problems: list[str] = []
+        if not isinstance(title, str) or not 1 <= len(title.strip()) <= MAX_TITLE:
+            problems.append(f"title must have 1 to {MAX_TITLE} characters")
+        if not isinstance(charts, list) or not MIN_CHARTS <= len(charts) <= MAX_CHARTS:
+            problems.append(f"charts must be a list of {MIN_CHARTS} to {MAX_CHARTS} charts")
+        if problems:
+            return None, problems
+        raw = [{"op": "add_chart", "chart": _clean_chart(c)} for c in charts]
+        parsed, problems = ops.parse_ops(raw)
+        if problems:
+            return None, [p.replace("ops.", "charts.", 1) for p in problems]
+        spec, problems = ops.apply(empty_spec(dataset_id, title.strip()), parsed, profile)
+        return spec, problems
+
+    return AiStep(
+        name="dashboard_create",
+        tool=CREATE_TOOL,
+        instructions=(
+            "You design a first dashboard for a dataset a person just uploaded. You see the "
+            "dataset's profile (columns, types, roles, ranges, common values), never its "
+            f"rows. Choose {MIN_CHARTS} to {MAX_CHARTS} charts that show what matters in this "
+            "data: usually one or more kpi cards for the main measures, a trend over the main "
+            "date if there is one, and breakdowns by the most useful categories. Give the "
+            "dashboard and each chart a short, plain title. Leave positions out unless you "
+            "want a specific layout.\n\n" + CHART_RULES
+        ),
+        check=check,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class EditAnswer:
+    reply: str
+    spec: Spec | None  # None when the answer changes nothing (a question)
+
+
+def edit_step(spec: Spec, profile: dict[str, Any]) -> AiStep[EditAnswer]:
+    def check(arguments: dict[str, Any], text: str) -> tuple[EditAnswer | None, list[str]]:
+        reply = arguments.get("reply")
+        raw_ops = arguments.get("ops", [])
+        problems: list[str] = []
+        if not isinstance(reply, str) or not 1 <= len(reply.strip()) <= MAX_REPLY:
+            problems.append(f"reply must be one sentence of at most {MAX_REPLY} characters")
+        if not isinstance(raw_ops, list) or len(raw_ops) > MAX_EDIT_OPS:
+            problems.append(f"ops must be a list of at most {MAX_EDIT_OPS} operations")
+        if problems:
+            return None, problems
+        if not raw_ops:
+            return EditAnswer(reply=reply.strip(), spec=None), []
+        parsed, problems = ops.parse_ops([_clean_op(o) for o in raw_ops])
+        if problems:
+            return None, problems
+        new, problems = ops.apply(spec, parsed, profile)
+        if new is None:
+            return None, problems
+        return EditAnswer(reply=reply.strip(), spec=new), []
+
+    return AiStep(
+        name="dashboard_edit",
+        tool=EDIT_TOOL,
+        instructions=(
+            "You change a dashboard as a person asks. You see the dataset's profile, the "
+            "current dashboard spec, the chart the person has selected (if any) and their "
+            "message. Answer with edit operations and a one-sentence reply that says what "
+            "you changed. When a chart is selected, the message is about that chart unless it "
+            "says otherwise. When the message is unclear (which chart, which field), ask in "
+            "the reply and send no operations. Never invent numbers: the dashboard computes "
+            "them.\n\n" + EDIT_OPS_GUIDE + "\n\n" + CHART_RULES
+        ),
+        check=check,
+    )
+
+
+async def can_ask(platform: Any, viewer: Any) -> bool:
+    """Whether any model is enabled (so a failed answer and "no AI" get different replies)."""
+    from app.core.ai_step import choose_model
+
+    return await choose_model(platform, viewer, None) is not None
+
+
+def create_text(profile: dict[str, Any], file_name: str) -> str:
+    return json.dumps({"file": file_name, "profile": profile_for_ai(profile)}, default=str)
+
+
+def edit_text(spec: Spec, profile: dict[str, Any], message: str, chart_id: str | None) -> str:
+    return json.dumps(
+        {
+            "profile": profile_for_ai(profile),
+            "dashboard": spec.model_dump(mode="json"),
+            "selected_chart": chart_id,
+            "message": message,
+        },
+        default=str,
+    )

@@ -14,8 +14,10 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import Viewer
+from app.core.ai_step import run_ai_step
+from app.core.config import Settings
 from app.core.exceptions import AppException
-from app.tableau_builder import ingest, ops, query, rules
+from app.tableau_builder import ai, ingest, ops, query, rules
 from app.tableau_builder.models import ChatMessage, Dashboard, DashboardVersion, Dataset
 from app.tableau_builder.profile import profile_parquet
 from app.tableau_builder.spec import Spec
@@ -177,6 +179,23 @@ async def create_dataset(
     }
 
 
+def ai_first_spec(
+    session: AsyncSession, viewer: Viewer, platform: Any, settings: Settings, model: str | None
+):
+    """The first dashboard from the AI step, or the rule-based one when the AI can't help."""
+
+    async def first(profile: dict[str, Any], dataset_id: str, file_name: str):
+        spec = await run_ai_step(
+            session, viewer, platform, ai.create_step(profile, dataset_id),
+            ai.create_text(profile, file_name), model=model, settings=settings,
+        )  # fmt: skip
+        if spec is not None:
+            return spec, "ai_create"
+        return rules.build(profile, dataset_id, file_name), "rules"
+
+    return first
+
+
 # ---- Reading -------------------------------------------------------------------------------
 
 
@@ -279,6 +298,80 @@ async def apply_ops(
     assert new is not None
     await save_version(session, viewer, dashboard, new, "click")
     return dashboard_view(dashboard, dataset, new.model_dump(mode="json"))
+
+
+MAX_MESSAGE = 1000
+CHAT_FAILED = "I couldn't make that change. Try the chart menu."
+CHAT_UNAVAILABLE = (
+    "Chat isn't available right now. You can still change charts with the chart menu."
+)
+
+
+async def chat(
+    session: AsyncSession,
+    viewer: Viewer,
+    platform: Any,
+    settings: Settings,
+    dashboard_id: uuid.UUID,
+    message: str,
+    chart_id: str | None,
+    base_version: int,
+    model: str | None,
+) -> dict[str, Any]:
+    """A chat edit (docs/spec.md section 7): the AI answers operations, code checks them."""
+    message = message.strip()
+    if not 1 <= len(message) <= MAX_MESSAGE:
+        raise AppException("message_length", f"Write between 1 and {MAX_MESSAGE} characters.", 422)
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True)
+    check_base(dashboard, base_version)
+    current = await spec_of(session, dashboard)
+    if chart_id is not None and current.chart(chart_id) is None:
+        chart_id = None
+    session.add(ChatMessage(org_id=viewer.org_id, dashboard_id=dashboard.id,
+                            user_id=viewer.user_id, role="person", text=message))  # fmt: skip
+    can_ask = await ai.can_ask(platform, viewer)
+    answer = None
+    if can_ask:
+        answer = await run_ai_step(
+            session, viewer, platform, ai.edit_step(current, dataset.profile),
+            ai.edit_text(current, dataset.profile, message, chart_id),
+            model=model, settings=settings,
+        )  # fmt: skip
+    changed = answer is not None and answer.spec is not None
+    if answer is None:
+        reply = CHAT_FAILED if can_ask else CHAT_UNAVAILABLE
+    else:
+        reply = answer.reply
+    spec = current
+    if changed:
+        assert answer is not None and answer.spec is not None
+        spec = answer.spec
+        await save_version(session, viewer, dashboard, spec, "chat")
+    session.add(ChatMessage(org_id=viewer.org_id, dashboard_id=dashboard.id, user_id=None,
+                            role="agent", text=reply,
+                            version_after=dashboard.current_version))  # fmt: skip
+    await session.flush()
+    return {
+        "reply": reply,
+        "changed": changed,
+        "dashboard": dashboard_view(dashboard, dataset, spec.model_dump(mode="json")),
+    }
+
+
+async def chat_history(
+    session: AsyncSession, viewer: Viewer, dashboard_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    dashboard, _ = await load(session, viewer, dashboard_id)
+    rows = await session.scalars(
+        select(ChatMessage)
+        .where(ChatMessage.dashboard_id == dashboard.id, ChatMessage.org_id == viewer.org_id)
+        .order_by(ChatMessage.id.desc())
+        .limit(100)
+    )
+    return [
+        {"role": m.role, "text": m.text, "created_at": m.created_at.isoformat()}
+        for m in reversed(list(rows))
+    ]
 
 
 async def move_version(

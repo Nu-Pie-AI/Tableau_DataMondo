@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -45,14 +46,38 @@ def tool_reply(
     )
 
 
-def good_summary(request: MessagesRequest) -> MessagesResponse:
-    """A valid ``submit_note_summary`` answer: the first words as title, one quoted tag."""
-    words = text_of(request).split()
+def asked(request: MessagesRequest) -> dict[str, Any]:
+    """The JSON an AI step was asked about."""
+    return json.loads(text_of(request))
+
+
+def good_dashboard(request: MessagesRequest) -> MessagesResponse:
+    """A valid ``submit_dashboard`` answer from the profile: a KPI and a bar per category."""
+    columns = asked(request)["profile"]["columns"]
+    measure = next((c["name"] for c in columns if c["role"] == "measure"), None)
+    y = {"field": measure, "agg": "sum"} if measure else {"field": columns[0]["name"],
+                                                          "agg": "count"}  # fmt: skip
+    cats = [c["name"] for c in columns if c["type"] == "text" and 2 <= c["distinct"] <= 20]
+    charts = [{"title": "Total", "type": "kpi", "y": y}]
+    charts += [
+        {"title": f"By {cat}", "type": "bar", "x": {"field": cat}, "y": y} for cat in cats[:2]
+    ]
+    while len(charts) < 3:
+        charts.append({"title": f"Count {len(charts)}", "type": "kpi",
+                       "y": {"field": columns[0]["name"], "agg": "count"}})  # fmt: skip
     return tool_reply(
-        "submit_note_summary",
-        {"title": " ".join(words[:3]), "tags": [{"tag": words[0], "evidence": words[0]}]},
-        model=request.model,
+        "submit_dashboard", {"title": "AI dashboard", "charts": charts}, model=request.model
     )
+
+
+def no_change(request: MessagesRequest) -> MessagesResponse:
+    return tool_reply("submit_edit", {"reply": "Which chart do you mean?", "ops": []},
+                      model=request.model)  # fmt: skip
+
+
+def default_answer(request: MessagesRequest) -> MessagesResponse:
+    tool = request.tools[0].name
+    return good_dashboard(request) if tool == "submit_dashboard" else no_change(request)
 
 
 class FakePlatform:
@@ -63,7 +88,7 @@ class FakePlatform:
         self.requests: list[MessagesRequest] = []
         # Answers each AI request (or raises a kit GatewayError). A test sets its own, or
         # None when no AI call is expected.
-        self.answer: Callable[[MessagesRequest], MessagesResponse] | None = good_summary
+        self.answer: Callable[[MessagesRequest], MessagesResponse] | None = default_answer
         # Raised by the member directory when set (e.g. DataMondo restricting it).
         self.directory_error: Exception | None = None
 

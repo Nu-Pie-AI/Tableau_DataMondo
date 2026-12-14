@@ -29,6 +29,13 @@ async def db(request: Request) -> AsyncIterator[AsyncSession]:
         yield session
 
 
+class ChatBody(BaseModel):
+    message: str = Field(max_length=4000)
+    chart_id: str | None = Field(default=None, max_length=10)
+    base_version: int = Field(ge=1)
+    model: str | None = Field(default=None, max_length=120)
+
+
 class OpsBody(BaseModel):
     ops: list[dict[str, Any]] = Field(max_length=20)
     base_version: int = Field(ge=1)
@@ -71,14 +78,16 @@ async def upload(
     request: Request,
     file: UploadFile = File(...),
     sheet: str | None = Form(default=None, max_length=255),
+    model: str | None = Form(default=None, max_length=120),
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
     state = request.app.state
     service.ingest.extension_of(file.filename or "")  # refuse other types before reading
     data = await read_upload(file, state.settings.max_upload_bytes)
+    first = service.ai_first_spec(session, viewer, state.platform, state.settings, model)
     return await service.create_dataset(
-        session, viewer, state.storage, data, file.filename or "", sheet or None
+        session, viewer, state.storage, data, file.filename or "", sheet or None, first
     )
 
 
@@ -120,6 +129,30 @@ async def edit(
             session, viewer, dashboard_id, body.ops, body.base_version
         )
     }
+
+
+@router.post("/dashboards/{dashboard_id}/chat")
+async def chat(
+    dashboard_id: uuid.UUID,
+    body: ChatBody,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    state = request.app.state
+    return await service.chat(
+        session, viewer, state.platform, state.settings, dashboard_id, body.message,
+        body.chart_id, body.base_version, body.model,
+    )  # fmt: skip
+
+
+@router.get("/dashboards/{dashboard_id}/chat")
+async def chat_history(
+    dashboard_id: uuid.UUID,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return {"messages": await service.chat_history(session, viewer, dashboard_id)}
 
 
 @router.post("/dashboards/{dashboard_id}/undo")

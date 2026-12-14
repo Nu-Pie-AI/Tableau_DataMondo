@@ -177,9 +177,10 @@ async def test_export_route(client, as_):
     response = await client.post(f"/dashboards/{dash['id']}/export", headers=as_("ana"))
     assert response.status_code == 200, response.text
     assert response.headers["content-type"] == "application/vnd.tableau.packaged-workbook"
-    assert "orders%20overview.twbx" in response.headers["content-disposition"]
+    assert "AI%20dashboard.twbx" in response.headers["content-disposition"]
     with zipfile.ZipFile(io.BytesIO(response.content)) as z:
-        assert z.namelist()[0] == "orders overview.twb"
+        assert z.namelist() == ["AI dashboard.twb", "Data/Extracts/orders.hyper"]
+        assert validate.problems(z.read("AI dashboard.twb")) == []
     other = await client.post(f"/dashboards/{dash['id']}/export", headers=as_("bea"))
     assert other.status_code == 404
 
