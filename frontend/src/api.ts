@@ -19,7 +19,7 @@ export const WORKBOOK_TYPE = "application/vnd.tableau.packaged-workbook"
 /** A fetch that remembers the JSON body of every failed call, by method and path. */
 export function capturingFetch(inner: Fetch = globalThis.fetch.bind(globalThis)) {
   const failures = new Map<string, ErrorBody>()
-  let workbook: { blob: Blob; name: string } | undefined
+  let workbook: { blob: Blob; header: string | null } | undefined
   const key = (method: string, url: string) => {
     const address = new URL(url, "http://local")
     const at = address.pathname.indexOf(PREFIX)
@@ -29,7 +29,7 @@ export function capturingFetch(inner: Fetch = globalThis.fetch.bind(globalThis))
   const wrapped = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const response = await inner(input, init)
     if (response.ok && response.headers.get("content-type")?.startsWith(WORKBOOK_TYPE)) {
-      workbook = { blob: await response.blob(), name: fileName(response.headers.get("content-disposition")) }
+      workbook = { blob: await response.blob(), header: response.headers.get("content-disposition") }
       return new Response("{}", { status: 200, headers: { "content-type": "application/json" } })
     }
     if (!response.ok && response.headers.get("content-type")?.includes("json")) {
@@ -56,12 +56,20 @@ export function capturingFetch(inner: Fetch = globalThis.fetch.bind(globalThis))
   }
 }
 
-/** The file name in a Content-Disposition header (RFC 5987 `filename*` first). */
-export function fileName(header: string | null): string {
+/** The same file name rule as the server's `safe_stem`: works on Windows, macOS and in a zip. */
+export function safeStem(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  const stem = text.replace(/[<>:"/\\|?*\x00-\x1f]+/g, " ").split(/\s+/).join(" ").replace(/^[ .]+|[ .]+$/g, "").slice(0, 80)
+  return stem || "Dashboard"
+}
+
+/** The file name in a Content-Disposition header (RFC 5987 `filename*` first). DataMondo's
+ * gateway drops that header, so without it the name comes from the dashboard's title. */
+export function fileName(header: string | null, title = "Dashboard"): string {
   const star = header?.match(/filename\*=utf-8''([^;]+)/i)
   if (star) return decodeURIComponent(star[1])
   const plain = header?.match(/filename="?([^";]+)"?/i)
-  return plain?.[1] ?? "dashboard.twbx"
+  return plain?.[1] ?? `${safeStem(title)}.twbx`
 }
 
 /** An error to show: the server's own message when it sent one, otherwise a plain one. */
@@ -138,11 +146,11 @@ export function createApi(api: AgentApi, failures: Capture) {
     chatHistory: (id: string) => call<{ messages: ChatMessage[] }>("GET", `${dash(id)}/chat`).then((r) => r.messages),
     undo: (id: string) => call<One>("POST", `${dash(id)}/undo`).then((r) => r.dashboard),
     redo: (id: string) => call<One>("POST", `${dash(id)}/redo`).then((r) => r.dashboard),
-    async exportWorkbook(id: string) {
+    async exportWorkbook(id: string, title?: string) {
       await call<unknown>("POST", `${dash(id)}/export`)
       const file = failures.takeWorkbook()
       if (!file) throw new AgentError("The download didn't arrive. Try again.", "export_missing", undefined)
-      return file
+      return { blob: file.blob, name: fileName(file.header, title) }
     },
     remove: (id: string) => call<null>("DELETE", dash(id)),
     versions: (id: string) => call<{ versions: Version[] }>("GET", `${dash(id)}/versions`).then((r) => r.versions),

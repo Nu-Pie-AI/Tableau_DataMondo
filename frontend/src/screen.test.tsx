@@ -96,7 +96,10 @@ describe("api", () => {
 
   test("file names and plain errors", () => {
     expect(fileName('attachment; filename="a.twbx"')).toBe("a.twbx")
-    expect(fileName(null)).toBe("dashboard.twbx")
+    expect(fileName(null)).toBe("Dashboard.twbx")
+    // DataMondo's gateway drops Content-Disposition: the title names the file, made safe.
+    expect(fileName(null, 'Sales: "Q3" / West.')).toBe("Sales Q3 West.twbx")
+    expect(fileName(null, " ?? ")).toBe("Dashboard.twbx")
     expect(toAgentError(new AgentApiError("network")).message).toBe("Tableau Builder couldn't be reached. Check your connection and try again.")
   })
 })

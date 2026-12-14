@@ -274,7 +274,7 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
     setBusy(true)
     setNotice({ text: "Building the Tableau file…" })
     try {
-      const file = await api.exportWorkbook(dashboard.id)
+      const file = await api.exportWorkbook(dashboard.id, dashboard.title)
       saveFile(file.blob, file.name)
       setNotice({ text: `Downloaded ${file.name}.` })
     } catch (e) {
