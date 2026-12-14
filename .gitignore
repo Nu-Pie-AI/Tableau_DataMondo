@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Node / Bun
+node_modules/
+dist/
+.vite/
+playwright-report/
+test-results/
+
+# Local settings
+.env
+.env.*
+!.env.example
+.local/
+
+build/

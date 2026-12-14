@@ -1,0 +1,91 @@
+/* Tableau Builder screen. Colours, type and elevation come from DataMondo's live theme (--v2-* tokens,
+   /agent-kit/theme.css), so the screen follows DataMondo's look and its light and dark mode.
+   Use these variables, not raw colours; the fallbacks only apply outside DataMondo. */
+
+@font-face {
+  font-family: "Inter";
+  src: url("/assets/Inter.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --font: var(--v2-font-family-sans, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
+  --bg: var(--v2-background-bg-base, #fafafa);
+  --bg-sunk: var(--v2-background-bg-layer-01, #f2f2f2);
+  --text: var(--v2-text-text-base, #18181b);
+  --muted: var(--v2-text-text-muted, #52525b);
+  --accent: var(--v2-background-bg-accent, #3250df);
+  --on-accent: var(--v2-text-text-contrast, #fff);
+  --line: var(--v2-border-border-muted, rgb(0 0 0 / 0.08));
+  --line-strong: var(--v2-border-border-base, rgb(0 0 0 / 0.12));
+  --focus: var(--v2-border-border-focus, #4c6fff);
+  --hover: var(--v2-overlay-simple-overlay-hover, rgb(0 0 0 / 0.04));
+  --danger: var(--v2-state-fg-danger, #c4222f);
+  --raised: var(--v2-elevation-raised, 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.04));
+  --radius: 10px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { color-scheme: light dark; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 14px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.01em; }
+h2 { font-size: 16px; }
+h3 { font-size: 14px; }
+p { margin: 0; }
+button, textarea { font: inherit; color: inherit; }
+
+.muted { color: var(--muted); }
+.small { font-size: 12.5px; }
+.error { color: var(--danger); }
+.not-connected { padding: 24px; color: var(--muted); }
+
+.shell { min-height: 100vh; }
+.topbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 14px 24px; border-bottom: 1px solid var(--line);
+}
+.brand { font-size: 16px; }
+.page { max-width: 720px; margin: 0 auto; padding: 24px; display: grid; gap: 20px; }
+
+.panel {
+  display: grid; gap: 8px; padding: 16px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--raised);
+}
+.label { font-weight: 600; }
+textarea {
+  width: 100%; resize: vertical; padding: 10px 12px;
+  background: var(--bg-sunk); border: 1px solid var(--line-strong); border-radius: 8px;
+}
+.form-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
+  border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; cursor: pointer;
+  white-space: nowrap; flex-shrink: 0;
+}
+.btn:hover { background: var(--hover); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 500; }
+.btn-primary:hover { background: color-mix(in oklab, var(--accent) 88%, black); }
+.btn-quiet { border-color: transparent; color: var(--muted); }
+
+.notes { display: grid; gap: 12px; }
+.note { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); }
+.note-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.tags li { padding: 1px 8px; border-radius: 999px; background: var(--bg-sunk); font-size: 12px; white-space: nowrap; }
+.tags .tag-quiet { color: var(--muted); background: transparent; border: 1px dashed var(--line-strong); }
+
+@media (max-width: 640px) {
+  .topbar, .page { padding-left: 16px; padding-right: 16px; }
+}

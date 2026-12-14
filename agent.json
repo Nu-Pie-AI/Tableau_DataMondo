@@ -1,0 +1,14 @@
+{
+  "slug": "tableau-builder",
+  "name": "Tableau Builder",
+  "description": "One sentence: what people do with it.",
+  "icon": "sparkles",
+  "contract_version": 1,
+  "frontend_url": "/agent-apps/tableau-builder/",
+  "backend_url": "set per environment by the deploy recipe",
+  "health_path": "/health",
+  "capabilities": ["ai.invoke"],
+  "status": "draft",
+  "organizations": "all",
+  "owner": "Team name"
+}

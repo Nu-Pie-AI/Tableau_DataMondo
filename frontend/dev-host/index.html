@@ -1,0 +1,111 @@
+<!doctype html>
+<!--
+  Development stand-in for DataMondo's /agents/tableau-builder page (contract v1, "The agent's screen inside
+  DataMondo"). Served only by the dev server at /dev-host; never part of the build.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>DataMondo host (development)</title>
+    <style>
+      body { margin: 0; font: 13px system-ui, sans-serif; display: flex; height: 100vh; background: #f4f4f5; }
+      nav { width: 220px; padding: 16px; box-sizing: border-box; border-right: 1px solid #ddd; display: flex; flex-direction: column; gap: 10px; }
+      nav h1 { font-size: 14px; margin: 0 0 6px; }
+      nav label { display: flex; flex-direction: column; gap: 4px; }
+      nav code { word-break: break-all; font-size: 11px; color: #555; }
+      main { flex: 1; display: flex; flex-direction: column; padding: 8px; }
+      header { padding: 6px 8px; color: #444; }
+      iframe { flex: 1; border: 0; border-radius: 10px; background: white; }
+      #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; }
+      .toast { background: #222; color: white; padding: 8px 12px; border-radius: 6px; max-width: 320px; }
+      .toast.error { background: #b42318; }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <h1>DataMondo host (dev)</h1>
+      <label>Person
+        <select id="person">
+          <option value="ana">Ana (default)</option>
+          <option value="bea">Bea</option>
+          <option value="ben">Ben</option>
+        </select>
+      </label>
+      <label>Theme
+        <select id="theme"><option>light</option><option>dark</option></select>
+      </label>
+      <label>Organization id (empty = personal)
+        <input id="org" value="00000000-0000-4000-8000-000000000002" />
+      </label>
+      <button id="switch">Switch context</button>
+      <div>Address bar: <code id="address">/agents/tableau-builder</code></div>
+      <div>Title: <code id="title"></code></div>
+      <div>Credit refreshes: <code id="credits">0</code></div>
+      <div>Tokens handed out: <code id="tokens">0</code></div>
+    </nav>
+    <main>
+      <header>DataMondo top bar and side menu stay here; the agent's screen is the frame.</header>
+      <iframe id="agent" src="/agent-apps/tableau-builder/" title="Tableau Builder"></iframe>
+    </main>
+    <div id="toasts"></div>
+    <script type="module">
+      const frame = document.getElementById("agent")
+      const origin = location.origin
+      const $ = (id) => document.getElementById(id)
+      let tokens = 0
+      let credits = 0
+
+      const context = () => ({
+        theme: $("theme").value,
+        language: navigator.language || "en",
+        orgId: $("org").value.trim() || null,
+        teamId: null,
+        projectId: null,
+        userName: $("person").selectedOptions[0].text,
+        contractVersion: 1,
+      })
+      const send = (message) => frame.contentWindow.postMessage({ ...message, v: 1 }, origin)
+
+      window.addEventListener("message", (event) => {
+        if (event.origin !== origin || event.source !== frame.contentWindow) return
+        const data = event.data
+        if (!data || data.v !== 1) return
+        switch (data.type) {
+          case "dm.ready":
+            send({ type: "dm.init", context: context() })
+            break
+          case "dm.token.request":
+            // The real page answers with a fresh Clerk session token; the stand-in accepts any.
+            $("tokens").textContent = String(++tokens)
+            // The stand-in acts as the test person this token names (sharing tests).
+            send({ type: "dm.token", requestId: data.requestId, token: `person:${$("person").value}` })
+            break
+          case "dm.navigate":
+            $("address").textContent = `/agents/tableau-builder/${data.path}`.replace(/\/$/, "")
+            break
+          case "dm.title":
+            $("title").textContent = data.title
+            break
+          case "dm.credits.changed":
+            $("credits").textContent = String(++credits)
+            break
+          case "dm.toast": {
+            const toast = document.createElement("div")
+            toast.className = `toast ${data.kind}`
+            toast.textContent = data.message
+            $("toasts").append(toast)
+            setTimeout(() => toast.remove(), 4000)
+            break
+          }
+        }
+      })
+      // Another person: the screen starts again as them (like signing in as someone else).
+      $("person").addEventListener("change", () => frame.contentWindow.location.reload())
+      $("theme").addEventListener("change", () => send({ type: "dm.theme.changed", theme: $("theme").value }))
+      $("switch").addEventListener("click", () => {
+        const c = context()
+        send({ type: "dm.context.changed", orgId: c.orgId, teamId: c.teamId, projectId: c.projectId })
+      })
+    </script>
+  </body>
+</html>
