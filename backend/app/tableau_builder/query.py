@@ -1,0 +1,175 @@
+"""Chart data (docs/spec.md section 5.3): one DuckDB query per chart on the Parquet copy.
+
+Every number on screen comes from here, never from the model. Field names are checked against
+the profile before a query is built (``ops.check_spec``) and are always quoted; filter values
+are bound as parameters, never written into the SQL.
+
+The same meanings are used in the Tableau file: SUM, AVG, COUNT (non-null), COUNTD, MIN, MAX;
+dates truncated to the year, quarter, month, week (starting Monday) or day; null groups kept.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from pathlib import Path
+from typing import Any
+
+import duckdb
+from dateutil.relativedelta import relativedelta
+
+from app.tableau_builder.ingest import quote
+from app.tableau_builder.profile import plain
+from app.tableau_builder.spec import Chart, Filter, Spec
+
+MAX_ROWS = 5000
+
+AGG_SQL = {
+    "sum": "sum({})",
+    "avg": "avg({})",
+    "count": "count({})",
+    "countd": "count(DISTINCT {})",
+    "min": "min({})",
+    "max": "max({})",
+}
+
+_UNITS = {
+    "day": lambda n: relativedelta(days=n),
+    "week": lambda n: relativedelta(weeks=n),
+    "month": lambda n: relativedelta(months=n),
+    "quarter": lambda n: relativedelta(months=3 * n),
+    "year": lambda n: relativedelta(years=n),
+}
+
+
+def _to_date(value: Any) -> dt.date | None:
+    if value is None:
+        return None
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    return dt.date.fromisoformat(str(value)[:10])
+
+
+def last_n_range(f: Filter, col: dict[str, Any]) -> tuple[dt.date, dt.date] | None:
+    """``last_n`` as a fixed date range ending at the latest date in the data (inclusive).
+    The Tableau file gets the same range, so both show the same rows."""
+    end = _to_date(col.get("max"))
+    if end is None or f.n is None or f.unit is None:
+        return None
+    start = end - _UNITS[f.unit](f.n) + dt.timedelta(days=1)
+    return start, end
+
+
+def filter_sql(
+    f: Filter, cols: dict[str, dict[str, Any]], params: list[Any]
+) -> str | None:
+    col = cols[f.field]
+    q = quote(f.field)
+    if f.op in ("in", "not_in"):
+        values = list(f.values or [])
+        if col["type"] in ("integer", "number"):
+            values = [float(v) for v in values]
+            target = q
+        elif col["type"] == "boolean":
+            values = [str(v).lower() == "true" for v in values]
+            target = q
+        else:
+            values = [str(v) for v in values]
+            target = f"CAST({q} AS VARCHAR)"
+        params.append(values)
+        test = f"list_contains(?, {target})"
+        # Tableau keeps nulls out of an "in" list and in a "not in" list's result.
+        return test if f.op == "in" else f"({q} IS NULL OR NOT {test})"
+    if f.op == "between":
+        parts = []
+        cast = "CAST({} AS DATE)" if col["type"] in ("date", "datetime") else "{}"
+        for value, sign in ((f.min, ">="), (f.max, "<=")):
+            if value is None:
+                continue
+            params.append(_to_date(value) if col["type"] in ("date", "datetime") else value)
+            parts.append(f"{cast.format(q)} {sign} ?")
+        return " AND ".join(parts) or None
+    if f.op == "last_n":
+        span = last_n_range(f, col)
+        if span is None:
+            return None
+        params.extend(span)
+        return f"CAST({q} AS DATE) BETWEEN ? AND ?"
+    return None  # pragma: no cover
+
+
+def x_sql(chart: Chart, cols: dict[str, dict[str, Any]]) -> str:
+    assert chart.x is not None
+    q = quote(chart.x.field)
+    if chart.x.date_part and cols[chart.x.field]["type"] in ("date", "datetime"):
+        return f"CAST(date_trunc('{chart.x.date_part}', {q}) AS DATE)"
+    return q
+
+
+def chart_sql(spec: Spec, chart: Chart, profile: dict[str, Any], source: str) -> tuple[str, list]:
+    """The query for one chart: columns ``x``, ``y`` and ``color`` where used."""
+    cols = {c["name"]: c for c in profile["columns"]}
+    params: list[Any] = []
+    where = [
+        s for f in [*spec.filters, *chart.filters] if (s := filter_sql(f, cols, params))
+    ]  # fmt: skip
+    where_sql = f" WHERE {' AND '.join(where)}" if where else ""
+    yq = quote(chart.y.field)
+    color = chart.color.field if chart.type not in ("kpi", "map", "pie") else None
+
+    if chart.type == "kpi":
+        return f"SELECT {AGG_SQL[chart.y.agg].format(yq)} AS y FROM {source}{where_sql}", params
+
+    if chart.type == "scatter":
+        select = [f"{quote(chart.x.field)} AS x", f"{yq} AS y"]  # type: ignore[union-attr]
+        if color:
+            select.append(f"{quote(color)} AS color")
+        return f"SELECT {', '.join(select)} FROM {source}{where_sql}", params
+
+    select = [f"{x_sql(chart, cols)} AS x", f"{AGG_SQL[chart.y.agg].format(yq)} AS y"]
+    group = ["1"]
+    if color:
+        select.append(f"{quote(color)} AS color")
+        group.append("3")
+    return (
+        f"SELECT {', '.join(select)} FROM {source}{where_sql} GROUP BY {', '.join(group)}",
+        params,
+    )
+
+
+def _order(chart: Chart, has_color: bool) -> str:
+    if chart.type == "kpi":
+        return ""
+    if chart.sort is not None:
+        key = "y" if chart.sort.by == "y" else "x"
+        tail = ", color" if has_color else ""
+        return f" ORDER BY {key} {chart.sort.dir.upper()} NULLS LAST{tail}"
+    return " ORDER BY x NULLS LAST" + (", color NULLS LAST" if has_color else "")
+
+
+def parquet_source(path: Path) -> str:
+    return "read_parquet('" + str(path).replace("'", "''") + "')"
+
+
+def chart_rows(
+    con: duckdb.DuckDBPyConnection, spec: Spec, chart: Chart, profile: dict[str, Any], path: Path
+) -> dict[str, Any]:
+    sql, params = chart_sql(spec, chart, profile, parquet_source(path))
+    has_color = chart.color.field is not None and chart.type not in ("kpi", "map", "pie")
+    count = con.execute(f"SELECT count(*) FROM ({sql})", params).fetchone()[0]
+    truncated = count > MAX_ROWS
+    if truncated:
+        sql = f"SELECT * FROM ({sql}) ORDER BY y DESC NULLS LAST LIMIT {MAX_ROWS}"
+    result = con.execute(f"SELECT * FROM ({sql}){_order(chart, has_color)}", params)
+    names = [d[0] for d in result.description]
+    rows = [{k: plain(v) for k, v in zip(names, row, strict=True)} for row in result.fetchall()]
+    return {"rows": rows, "truncated": truncated}
+
+
+def dashboard_data(spec: Spec, profile: dict[str, Any], path: Path) -> dict[str, Any]:
+    con = duckdb.connect()
+    try:
+        return {c.id: chart_rows(con, spec, c, profile, path) for c in spec.charts}
+    finally:
+        con.close()
