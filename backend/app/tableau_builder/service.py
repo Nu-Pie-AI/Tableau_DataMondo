@@ -21,7 +21,7 @@ from app.auth import Viewer
 from app.core.ai_step import run_ai_step
 from app.core.config import Settings
 from app.core.exceptions import AppException
-from app.tableau_builder import ai, ingest, ops, query, rules
+from app.tableau_builder import ai, findings, ingest, ops, query, rules
 from app.tableau_builder.models import (
     ChatMessage,
     Dashboard,
@@ -376,6 +376,52 @@ async def dashboard_data(
         query.dashboard_data, spec, dataset.profile, parquet_path(storage, dataset)
     )
     return {"version": dashboard.current_version, "charts": charts}
+
+
+FROM_NUMBERS = "The findings come straight from the numbers."
+SUMMARY_UNAVAILABLE = "The AI isn't available right now. " + FROM_NUMBERS
+SUMMARY_FAILED = "The AI couldn't write a summary this time. " + FROM_NUMBERS
+SUMMARY_NOTHING = "There is nothing to summarize yet: add a chart that compares or tracks values."
+
+
+async def dashboard_findings(
+    session: AsyncSession, viewer: Viewer, storage: Storage, dashboard_id: uuid.UUID
+) -> dict[str, Any]:
+    """What stands out in each chart, from its own numbers (no AI)."""
+    dashboard, dataset = await load(session, viewer, dashboard_id)
+    spec = await spec_of(session, dashboard)
+    data = await asyncio.to_thread(
+        query.dashboard_data, spec, dataset.profile, parquet_path(storage, dataset)
+    )
+    return {"version": dashboard.current_version, "findings": findings.findings(spec, data)}
+
+
+async def dashboard_summary(
+    session: AsyncSession,
+    viewer: Viewer,
+    platform: Any,
+    settings: Settings,
+    storage: Storage,
+    dashboard_id: uuid.UUID,
+    model: str | None,
+) -> dict[str, Any]:
+    """The findings in two or three sentences by the AI, which may only repeat their numbers.
+    Without AI, no summary and a plain reason; the findings stand on their own."""
+    found = await dashboard_findings(session, viewer, storage, dashboard_id)
+    facts = [f["text"] for f in found["findings"]]
+    base = {"version": found["version"], "findings": found["findings"], "summary": None}
+    if not facts:
+        return {**base, "message": SUMMARY_NOTHING}
+    dashboard, _ = await load(session, viewer, dashboard_id)
+    if not await ai.can_ask(platform, viewer):
+        return {**base, "message": SUMMARY_UNAVAILABLE}
+    summary = await run_ai_step(
+        session, viewer, platform, ai.summary_step(facts),
+        ai.summary_text(dashboard.title, facts), model=model, settings=settings,
+    )  # fmt: skip
+    if summary is None:
+        return {**base, "message": SUMMARY_FAILED}
+    return {**base, "summary": summary, "message": None}
 
 
 # ---- Changing ------------------------------------------------------------------------------

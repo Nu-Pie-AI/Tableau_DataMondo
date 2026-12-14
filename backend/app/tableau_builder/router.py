@@ -129,6 +129,35 @@ async def dashboard_data(
     return await service.dashboard_data(session, viewer, request.app.state.storage, dashboard_id)
 
 
+class SummaryBody(BaseModel):
+    model: str | None = Field(default=None, max_length=120)
+
+
+@router.get("/dashboards/{dashboard_id}/findings")
+async def dashboard_findings(
+    dashboard_id: uuid.UUID,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    storage = request.app.state.storage
+    return await service.dashboard_findings(session, viewer, storage, dashboard_id)
+
+
+@router.post("/dashboards/{dashboard_id}/summary")
+async def dashboard_summary(
+    dashboard_id: uuid.UUID,
+    body: SummaryBody,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    state = request.app.state
+    return await service.dashboard_summary(
+        session, viewer, state.platform, state.settings, state.storage, dashboard_id, body.model
+    )
+
+
 @router.post("/dashboards/{dashboard_id}/ops")
 async def edit(
     dashboard_id: uuid.UUID,

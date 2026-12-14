@@ -6,7 +6,7 @@
 // JSON) and hands the kit an empty JSON answer in its place.
 
 import { AgentApiError, type AgentApi, type Method } from "@datamondo/agent-kit"
-import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Me, Member, Op, Version } from "./types"
+import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Finding, Me, Member, Op, Summary, Version } from "./types"
 
 export const SLUG = "tableau-builder"
 const PREFIX = `/api/v1/agents/${SLUG}`
@@ -123,6 +123,9 @@ export function createApi(api: AgentApi, failures: Capture) {
     dashboards: () => call<{ dashboards: DashboardSummary[] }>("GET", "/dashboards").then((r) => r.dashboards),
     dashboard: (id: string) => call<One>("GET", dash(id)).then((r) => r.dashboard),
     data: (id: string) => call<{ version: number; charts: ChartData }>("GET", `${dash(id)}/data`),
+    findings: (id: string) =>
+      call<{ version: number; findings: Finding[] }>("GET", `${dash(id)}/findings`),
+    summary: (id: string, model?: string | null) => call<Summary>("POST", `${dash(id)}/summary`, { model: model ?? null }),
     edit: (id: string, ops: Op[], base: number) =>
       call<One>("POST", `${dash(id)}/ops`, { ops, base_version: base }).then((r) => r.dashboard),
     chat: (id: string, message: string, chartId: string | null, base: number, model?: string | null) =>

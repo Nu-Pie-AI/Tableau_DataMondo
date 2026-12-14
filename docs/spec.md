@@ -46,6 +46,8 @@ All routes need DataMondo's signed pass. Errors are `{"error": {"code", "message
 | `GET /dashboards/{id}/versions` | Anyone who can see it: `{"versions": [{"version", "source", "by": {"user_id", "name"}, "created_at", "title", "charts", "current"}]}`, newest first. A name no longer known is "Former member" |
 | `POST /dashboards/{id}/restore` `{"version", "base_version"}` | Owner only. Saves that version's spec as a new version (`source` `restore`), so nothing is lost. 200 dashboard |
 | `GET /dashboards/{id}/data` | `{"version", "charts": {"<chart id>": {"rows": [...], "truncated": bool}}}` (section 5.3) |
+| `GET /dashboards/{id}/findings` | `{"version", "findings": [{"chart_id", "text"}]}`, at most 6 (section 5.4). Whoever can see the dashboard. |
+| `POST /dashboards/{id}/summary` `{"model"?}` | `{"version", "findings", "summary": str or null, "message": str or null}` (section 7). Whoever can see the dashboard. |
 | `POST /dashboards/{id}/ops` `{"ops", "base_version"}` | Click edits (section 6). 200 dashboard. `409 version_conflict` when `base_version` is not the current version. `422 invalid_edit` with the problems in the message |
 | `POST /dashboards/{id}/chat` `{"message", "chart_id"?, "base_version", "model"?}` | Chat edit (section 7). `{"reply", "changed": bool, "dashboard"}` |
 | `GET /dashboards/{id}/chat` | Owner only. `{"messages": [{"role", "text", "created_at"}]}`, oldest first, last 100 |
@@ -115,6 +117,10 @@ Version 1, checked by `app/tableau_builder/spec.py` (pydantic, `extra` fields re
 
 Each chart's rows come from one DuckDB query on the Parquet copy: columns `x`, `y`, and `color` where used (`kpi`: only `y`). Dates are ISO strings of the truncated date. Null groups are kept and shown as "Null". At most 5,000 rows per chart: when there are more, the 5,000 with the largest `y` and `truncated: true`.
 
+### 5.4 Key findings
+
+What stands out in each chart, read only from its rows (never from names), at most two per chart and six in all, in the dashboard's order. Bar, horizontal bar and pie: the highest value and its share of the total (when no value is negative), and the lowest when there are 3 or more. Line and area: the peak, and the change from the first to the last period in percent. Heatmap, stacked bar, or any chart with a color field: the biggest cell. KPI, table, scatter and map: none. Numbers are short like the charts ("5.41k", "1.25M"); dates at the chart's level ("Jul 2024", "Q3 2024").
+
 ## 6. Edit operations
 
 The only way a spec changes. `ops.apply(spec, ops, profile)` applies a list all or nothing and answers `(new spec, problems)`. Operations and checks: `docs/design.md` section 5. A successful list saves a new version.
@@ -124,6 +130,7 @@ The only way a spec changes. `ops.apply(spec, ops, profile)` applies a list all 
 Both through `run_ai_step`. The text sent is JSON: the profile (names, types, roles, ranges, top values; never rows) and, for edits, the current spec, the selected chart and the message.
 
 - **`dashboard_create`**, tool `submit_dashboard`: `title` (1 to 80 characters) and 3 to 6 `charts` (each an `add_chart` operation's chart). Check: `ops.apply` on an empty spec; problems go back for repair. **Without AI** or after failed repairs: the rule-based dashboard (section 9) and `source: "rules"`.
+- **`dashboard_summary`**, tool `submit_summary`: `summary` (at most 500 characters) from the dashboard title and its findings. Check: every number in the summary is a number in the findings (thousands commas ignored); an invented one goes back for repair. **Without AI** or after failed repairs: no summary and "The AI isn't available right now." or "The AI couldn't write a summary this time.", each followed by "The findings come straight from the numbers."; the findings still show. Only when the person asks (the "AI summary" button), so opening a dashboard costs no credits.
 - **`dashboard_edit`**, tool `submit_edit`: `reply` (one sentence, at most 300 characters) and `ops` (0 to 10). Zero operations with a question in `reply` is fine. Check: `ops.apply` on the current spec. **Without AI** or after failed repairs: the reply "I couldn't make that change. Try the chart menu." and no change. When the AI can't be asked at all: "Chat isn't available right now. You can still change charts with the chart menu."
 
 ## 8. Tableau file
@@ -145,7 +152,7 @@ Used when the AI is not available. Only measures worth charting count: at least 
 
 ## 11. Screen
 
-One page: title (click to rename), Undo, Redo, History, Share, "Download .twbx"; the chat on the left (with the chart menu, History or Share above it when open) and the dashboard grid on the right; the chat box has the model picker (the organization's enabled DataMondo models) and a round send button. Main buttons are plain dark-on-light (light-on-dark in dark mode). The start page lists "Your dashboards" and "Shared with you" (for admins, "In your organization"), each with its owner's name. A dashboard someone else owns opens read-only: no chart menu, chat, undo or redo; it says "Shared by <owner>. Make a copy to change it." with "Make a copy". History lists every version with who made it, when and how (Upload, AI, Click edit, Chat, Restored, Copied), and the owner can restore one. Share: "Everyone in your organization" or picked people from the member directory, with each person removable. Empty state: a drop zone "Drop a data file" with the accepted types and the 50 MB limit. Clicking a chart selects it and opens its menu (Type, X, Y with aggregation, Color, Sort, Filter, Title, Remove). With a chart selected, the chat says "Ask about: <title>". The grid says "Preview: Tableau may differ slightly in fonts and spacing." Loading, error ("Try again"), light and dark, phone width (chat under the grid).
+One page: title (click to rename), Undo, Redo, History, Share, "Download .twbx"; the chat on the left (with the chart menu, History or Share above it when open) and the dashboard grid on the right, under a "Key findings" strip (click one to select its chart; "AI summary" adds two or three sentences above them); the chat box has the model picker (the organization's enabled DataMondo models) and a round send button. Main buttons are plain dark-on-light (light-on-dark in dark mode). The start page lists "Your dashboards" and "Shared with you" (for admins, "In your organization"), each with its owner's name. A dashboard someone else owns opens read-only: no chart menu, chat, undo or redo; it says "Shared by <owner>. Make a copy to change it." with "Make a copy". History lists every version with who made it, when and how (Upload, AI, Click edit, Chat, Restored, Copied), and the owner can restore one. Share: "Everyone in your organization" or picked people from the member directory, with each person removable. Empty state: a drop zone "Drop a data file" with the accepted types and the 50 MB limit. Clicking a chart selects it and opens its menu (Type, X, Y with aggregation, Color, Sort, Filter, Title, Remove). With a chart selected, the chat says "Ask about: <title>". The grid says "Preview: Tableau may differ slightly in fonts and spacing." Loading, error ("Try again"), light and dark, phone width (chat under the grid).
 
 ## 12. Open points
 

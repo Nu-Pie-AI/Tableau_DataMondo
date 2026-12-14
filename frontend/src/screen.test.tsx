@@ -75,6 +75,23 @@ describe("api", () => {
     expect(new Uint8Array(await file.blob.arrayBuffer())).toEqual(zip)
   })
 
+  test("findings and the AI summary go to their own routes", async () => {
+    const seen: string[] = []
+    const kit: AgentApi = {
+      async request({ method, path, body }) {
+        seen.push(`${method} ${path} ${JSON.stringify(body ?? null)}`)
+        return { version: 2, findings: [{ chart_id: "c1", text: "West leads Sales with 50% of the total (500)." }], summary: null, message: "no AI" } as never
+      },
+      stream: async () => {
+        throw new Error("unused")
+      },
+    }
+    const api = createApi(kit, capturingFetch(fetch))
+    expect((await api.findings("d1")).findings[0].chart_id).toBe("c1")
+    expect((await api.summary("d1", "dm/a")).message).toBe("no AI")
+    expect(seen).toEqual(["GET /dashboards/d1/findings null", 'POST /dashboards/d1/summary {"model":"dm/a"}'])
+  })
+
   test("file names and plain errors", () => {
     expect(fileName('attachment; filename="a.twbx"')).toBe("a.twbx")
     expect(fileName(null)).toBe("dashboard.twbx")

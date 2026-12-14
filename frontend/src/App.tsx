@@ -9,6 +9,7 @@ import type { Api } from "./api"
 import { AgentError } from "./api"
 import { Avatar } from "./components/Avatar"
 import { ChartCard } from "./components/ChartCard"
+import { Findings } from "./components/Findings"
 import { ChartMenu } from "./components/ChartMenu"
 import { ChatPanel } from "./components/ChatPanel"
 import { DropZone } from "./components/DropZone"
@@ -406,6 +407,13 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
       <div className={editable || panel ? "workspace" : "workspace wide"}>
         <main className="canvas">
           <p className="muted small">Preview: Tableau may differ slightly in fonts and spacing.</p>
+          <Findings
+            api={api}
+            dashboardId={dashboard.id}
+            version={dashboard.version}
+            model={model}
+            onPick={editable ? (id) => (setClicked(undefined), setSelected(id)) : undefined}
+          />
           {dataError && (
             <p className="error" role="alert">
               {dataError}

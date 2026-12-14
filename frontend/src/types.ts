@@ -122,6 +122,10 @@ export type Version = {
 export type Row = { x?: unknown; y: number | null; color?: unknown }
 export type ChartData = Record<string, { rows: Row[]; truncated: boolean }>
 
+/** One thing that stands out in a chart, read from its numbers (docs/spec.md section 5.4). */
+export type Finding = { chart_id: string; text: string }
+export type Summary = { version: number; findings: Finding[]; summary: string | null; message: string | null }
+
 export type ChatMessage = { role: "person" | "agent"; text: string; created_at?: string }
 
 /** One edit operation (backend/app/tableau_builder/ops.py). */

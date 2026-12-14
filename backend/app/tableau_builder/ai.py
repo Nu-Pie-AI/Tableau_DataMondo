@@ -17,6 +17,7 @@ from datamondo_agent_kit import Tool
 
 from app.core.ai_step import AiStep
 from app.tableau_builder import ops
+from app.tableau_builder.findings import numbers_in
 from app.tableau_builder.spec import (
     AGGS,
     CHART_TYPES,
@@ -348,3 +349,58 @@ def edit_text(spec: Spec, profile: dict[str, Any], message: str, chart_id: str |
         },
         default=str,
     )
+
+
+# ---- Summary of the key findings (docs/spec.md section 7.3) -------------------------------
+
+MAX_SUMMARY = 500
+
+SUMMARY_TOOL = Tool(
+    name="submit_summary",
+    description="Submit a short summary of the dashboard's key findings for the person.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "summary": {
+                "type": "string",
+                "description": f"Two or three plain sentences, at most {MAX_SUMMARY} characters.",
+            },
+        },
+        "required": ["summary"],
+    },
+)
+
+
+def summary_step(facts: list[str]) -> AiStep[str]:
+    """The model writes the summary; code checks every number in it is one of the facts'."""
+    allowed = numbers_in(" ".join(facts))
+
+    def check(arguments: dict[str, Any], text: str) -> tuple[str | None, list[str]]:
+        summary = arguments.get("summary")
+        if not isinstance(summary, str) or not 1 <= len(summary.strip()) <= MAX_SUMMARY:
+            return None, [f"summary must be text of at most {MAX_SUMMARY} characters"]
+        invented = sorted(numbers_in(summary) - allowed)
+        if invented:
+            return None, [
+                "these numbers are not in the findings: "
+                + ", ".join(invented)
+                + ". Use only the numbers in the findings, written the same way."
+            ]
+        return summary.strip(), []
+
+    return AiStep(
+        name="dashboard_summary",
+        tool=SUMMARY_TOOL,
+        instructions=(
+            "You summarize a dashboard for a busy reader. You get its title and its key "
+            "findings, each computed from the data. Write two or three plain sentences: what "
+            "matters most and how the findings connect. Use only the numbers in the findings, "
+            "written exactly as they are; never compute or invent new ones. No headings, no "
+            "lists, no advice you can't back with a finding."
+        ),
+        check=check,
+    )
+
+
+def summary_text(title: str, facts: list[str]) -> str:
+    return json.dumps({"dashboard": title, "findings": facts})
