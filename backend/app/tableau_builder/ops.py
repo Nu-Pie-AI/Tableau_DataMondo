@@ -1,0 +1,476 @@
+"""Edit operations (docs/design.md section 5, docs/spec.md section 6): the only code that
+changes a dashboard spec.
+
+Chat, click and the first build all send operations. ``apply`` applies a list all or nothing
+and checks the result against the dataset profile, so a field that doesn't exist, an
+aggregation that doesn't fit, or a chart outside the grid never reaches the preview or the
+Tableau file. Problems are written for the model (repairs) and for the person (click edits).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from app.tableau_builder.spec import (
+    GRID_COLUMNS,
+    MAX_CHARTS,
+    PALETTES,
+    Chart,
+    ColorEncoding,
+    Filter,
+    Position,
+    Sort,
+    Spec,
+    Theme,
+    XEncoding,
+    YEncoding,
+)
+
+MAX_COLOR_VALUES = 20
+MAX_ROW_VALUES = 200
+MAX_OPS = 20
+
+
+class Op(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class AddChart(Op):
+    op: Literal["add_chart"]
+    chart: Chart
+
+
+class RemoveChart(Op):
+    op: Literal["remove_chart"]
+    chart_id: str
+
+
+class SetChartType(Op):
+    op: Literal["set_chart_type"]
+    chart_id: str
+    type: Chart.model_fields["type"].annotation  # type: ignore[valid-type]
+
+
+class SetField(Op):
+    op: Literal["set_field"]
+    chart_id: str
+    axis: Literal["x", "y"]
+    field: str | None = Field(max_length=200)
+    agg: YEncoding.model_fields["agg"].annotation | None = None  # type: ignore[valid-type]
+    date_part: XEncoding.model_fields["date_part"].annotation = None  # type: ignore[valid-type]
+
+
+class SetColor(Op):
+    op: Literal["set_color"]
+    chart_id: str
+    field: str | None = Field(default=None, max_length=200)
+    value: str | None = Field(default=None, max_length=20)
+
+
+class SetSort(Op):
+    op: Literal["set_sort"]
+    chart_id: str
+    sort: Sort | None
+
+
+class AddFilter(Op):
+    op: Literal["add_filter"]
+    scope: str = Field(description='"dashboard" or a chart id')
+    filter: Filter
+
+
+class RemoveFilter(Op):
+    op: Literal["remove_filter"]
+    scope: str
+    filter_id: str
+
+
+class SetTitle(Op):
+    op: Literal["set_title"]
+    chart_id: str | None = Field(default=None, description="null for the dashboard's title")
+    title: str = Field(max_length=200)
+
+
+class MoveChart(Op):
+    op: Literal["move_chart", "resize_chart"]
+    chart_id: str
+    position: Position
+
+
+class SetTheme(Op):
+    op: Literal["set_theme"]
+    theme: Theme
+
+
+AnyOp = Annotated[
+    AddChart | RemoveChart | SetChartType | SetField | SetColor | SetSort | AddFilter
+    | RemoveFilter | SetTitle | MoveChart | SetTheme,
+    Field(discriminator="op"),
+]
+OPS = TypeAdapter(list[AnyOp])
+
+
+def parse_ops(raw: Any) -> tuple[list[Any], list[str]]:
+    """Operations from JSON (the screen's or the model's), or the problems with their shape."""
+    if not isinstance(raw, list):
+        return [], ["ops must be a list of operations"]
+    if len(raw) > MAX_OPS:
+        return [], [f"at most {MAX_OPS} operations at once"]
+    try:
+        return OPS.validate_python(raw), []
+    except ValidationError as exc:
+        return [], [_pydantic_problem(e) for e in exc.errors()[:8]]
+
+
+def _pydantic_problem(error: dict[str, Any]) -> str:
+    where = ".".join(str(p) for p in error.get("loc", ()))
+    return f"{where}: {error.get('msg', 'invalid')}" if where else error.get("msg", "invalid")
+
+
+# ---- Checks against the profile -------------------------------------------------------------
+
+DIMENSION_TYPES = ("text", "date", "datetime", "boolean", "integer")
+NUMERIC = ("integer", "number")
+DATES = ("date", "datetime")
+
+
+def _is_dimension(col: dict[str, Any]) -> bool:
+    return col["role"] == "dimension"
+
+
+def _agg_fits(col: dict[str, Any], agg: str) -> bool:
+    if col["type"] in NUMERIC:
+        return True
+    return agg in ("count", "countd")
+
+
+def check_chart(chart: Chart, cols: dict[str, dict[str, Any]], where: str) -> list[str]:
+    problems: list[str] = []
+    t = chart.type
+
+    def field(name: str | None, label: str) -> dict[str, Any] | None:
+        if name is None:
+            return None
+        col = cols.get(name)
+        if col is None:
+            problems.append(f"{where}: {label} field {name!r} is not a column of the data")
+        return col
+
+    x = field(chart.x.field, "x") if chart.x else None
+    y = field(chart.y.field, "y")
+    color = field(chart.color.field, "color")
+
+    # x
+    if t == "kpi":
+        if chart.x is not None:
+            problems.append(f"{where}: a kpi chart has no x field")
+    elif chart.x is None:
+        problems.append(f"{where}: a {t} chart needs an x field")
+    elif x is not None:
+        if t == "scatter":
+            if x["type"] not in NUMERIC:
+                problems.append(f"{where}: a scatter chart needs a number field on x")
+        elif t == "map":
+            if not x.get("geo"):
+                problems.append(f"{where}: a map needs a country or state field on x")
+        elif x["role"] == "measure" and x["type"] not in DATES:
+            problems.append(
+                f"{where}: x field {x['name']!r} is a measure; use a dimension (a category or "
+                "a date) on x"
+            )
+        if chart.x.date_part is not None and x["type"] not in DATES:
+            problems.append(f"{where}: date_part only applies to a date field")
+        if x["type"] in DATES and chart.x.date_part is None and t != "scatter":
+            problems.append(f"{where}: pick a date_part (year, quarter, month, week, day) for x")
+
+    # y
+    if y is not None:
+        if t == "scatter":
+            if chart.y.agg != "none":
+                problems.append(f"{where}: a scatter chart uses agg 'none' on y")
+            if y["type"] not in NUMERIC:
+                problems.append(f"{where}: a scatter chart needs a number field on y")
+        else:
+            if chart.y.agg == "none":
+                problems.append(f"{where}: agg 'none' only works for scatter charts")
+            elif not _agg_fits(y, chart.y.agg):
+                problems.append(
+                    f"{where}: {y['name']!r} is {y['type']}; use count or countd for it"
+                )
+
+    # color
+    needs_color = t in ("bar_stacked", "heatmap")
+    no_color_field = t in ("kpi", "map")
+    if chart.color.field is not None and chart.color.value is not None:
+        problems.append(f"{where}: color is either a field or a fixed value, not both")
+    if needs_color and chart.color.field is None:
+        problems.append(f"{where}: a {t} chart needs a color field (the second category)")
+    if no_color_field and chart.color.field is not None:
+        problems.append(f"{where}: a {t} chart can't be colored by a field")
+    if color is not None:
+        limit = MAX_ROW_VALUES if t in ("heatmap", "table") else MAX_COLOR_VALUES
+        if not _is_dimension(color):
+            problems.append(f"{where}: color field {color['name']!r} must be a dimension")
+        elif color["type"] in DATES:
+            problems.append(f"{where}: color by a date isn't supported; use a category")
+        elif color["distinct"] > limit:
+            problems.append(
+                f"{where}: color field {color['name']!r} has {color['distinct']} values; "
+                f"at most {limit}"
+            )
+        if chart.x is not None and color["name"] == chart.x.field:
+            problems.append(f"{where}: color field is the same as x")
+    if chart.color.value is not None and chart.color.value.lower() not in PALETTES["tableau10"]:
+        problems.append(
+            f"{where}: color value must be one of {', '.join(PALETTES['tableau10'])}"
+        )
+
+    for index, f in enumerate(chart.filters):
+        problems += check_filter(f, cols, f"{where}.filters[{index}]")
+    return problems
+
+
+def _date(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        dt.date.fromisoformat(value[:10])
+        return True
+    except ValueError:
+        return False
+
+
+def check_filter(f: Filter, cols: dict[str, dict[str, Any]], where: str) -> list[str]:
+    col = cols.get(f.field)
+    if col is None:
+        return [f"{where}: field {f.field!r} is not a column of the data"]
+    problems: list[str] = []
+    if f.op in ("in", "not_in"):
+        if not f.values:
+            problems.append(f"{where}: {f.op} needs at least one value")
+        elif col.get("top_values") is not None and col["distinct"] <= len(col["top_values"]):
+            known = {str(v["value"]) for v in col["top_values"]}
+            missing = [str(v) for v in f.values if str(v) not in known]
+            if missing:
+                problems.append(
+                    f"{where}: {', '.join(repr(m) for m in missing[:5])} not found in "
+                    f"{f.field!r}"
+                )
+    elif f.op == "between":
+        if f.min is None and f.max is None:
+            problems.append(f"{where}: between needs min or max")
+        elif col["type"] in NUMERIC:
+            if any(v is not None and not isinstance(v, int | float) for v in (f.min, f.max)):
+                problems.append(f"{where}: min and max must be numbers")
+        elif col["type"] in DATES:
+            if any(v is not None and not _date(v) for v in (f.min, f.max)):
+                problems.append(f"{where}: min and max must be dates (YYYY-MM-DD)")
+        else:
+            problems.append(f"{where}: between works on numbers and dates")
+    elif f.op == "last_n":
+        if col["type"] not in DATES:
+            problems.append(f"{where}: last_n works on a date field")
+        if f.n is None or f.unit is None:
+            problems.append(f"{where}: last_n needs n and unit")
+    return problems
+
+
+def _overlap(a: Position, b: Position) -> bool:
+    return (
+        a.col < b.col + b.w and b.col < a.col + a.w and a.row < b.row + b.h and b.row < a.row + a.h
+    )
+
+
+def check_layout(charts: list[Chart]) -> list[str]:
+    problems: list[str] = []
+    for chart in charts:
+        p = chart.position
+        if p is None:
+            problems.append(f"{chart.id}: has no position")
+        elif p.col + p.w > GRID_COLUMNS:
+            problems.append(f"{chart.id}: col + w must be at most {GRID_COLUMNS}")
+    placed = [c for c in charts if c.position is not None]
+    for i, a in enumerate(placed):
+        for b in placed[i + 1 :]:
+            if _overlap(a.position, b.position):  # type: ignore[arg-type]
+                problems.append(f"{a.id} and {b.id} overlap")
+    return problems
+
+
+def check_spec(spec: Spec, profile: dict[str, Any]) -> list[str]:
+    cols = {c["name"]: c for c in profile["columns"]}
+    problems: list[str] = []
+    if not 1 <= len(spec.charts) <= MAX_CHARTS:
+        problems.append(f"a dashboard has 1 to {MAX_CHARTS} charts")
+    ids = [c.id for c in spec.charts]
+    if len(set(ids)) != len(ids):
+        problems.append("chart ids must be unique")
+    for chart in spec.charts:
+        problems += check_chart(chart, cols, chart.id)
+    for index, f in enumerate(spec.filters):
+        problems += check_filter(f, cols, f"filters[{index}]")
+    problems += check_layout(spec.charts)
+    return problems
+
+
+# ---- Applying ------------------------------------------------------------------------------
+
+
+def default_size(chart_type: str) -> tuple[int, int]:
+    if chart_type == "kpi":
+        return 3, 2
+    if chart_type in ("line", "area", "table", "heatmap", "map", "bar_stacked"):
+        return 6, 4
+    return 6, 4
+
+
+def place(charts: list[Chart], w: int, h: int) -> Position:
+    """The first free spot, top to bottom, left to right."""
+    taken = [c.position for c in charts if c.position is not None]
+    for row in range(0, 400):
+        for col in range(0, GRID_COLUMNS - w + 1):
+            spot = Position(col=col, row=row, w=w, h=h)
+            if not any(_overlap(spot, t) for t in taken):
+                return spot
+    raise ValueError("no room")  # pragma: no cover: 12 charts always fit
+
+
+def _next_id(prefix: str, existing: list[str]) -> str:
+    numbers = [int(i[1:]) for i in existing if i[:1] == prefix and i[1:].isdigit()]
+    return f"{prefix}{max(numbers, default=0) + 1}"
+
+
+def _all_filter_ids(spec: Spec) -> list[str]:
+    return [f.id for f in spec.filters] + [f.id for c in spec.charts for f in c.filters]
+
+
+def _adapt_to_type(chart: Chart, cols: dict[str, dict[str, Any]]) -> None:
+    """Make the obvious changes a new chart type needs, so one click is one change."""
+    t = chart.type
+    if t == "kpi":
+        chart.x = None
+        chart.color = ColorEncoding()
+        chart.sort = None
+    if t == "scatter":
+        chart.y.agg = "none"
+        if chart.x is not None:
+            chart.x.date_part = None
+    elif chart.y.agg == "none":
+        y = cols.get(chart.y.field)
+        chart.y.agg = "sum" if y and y["type"] in NUMERIC else "count"
+    if t == "map":
+        chart.color = ColorEncoding(value=chart.color.value)
+    if t not in ("scatter", "kpi") and chart.x is not None:
+        x = cols.get(chart.x.field)
+        if x and x["type"] in DATES and chart.x.date_part is None:
+            chart.x.date_part = "month"
+
+
+def _apply_one(spec: Spec, op: Any, cols: dict[str, dict[str, Any]], where: str) -> list[str]:
+    def chart_of(chart_id: str) -> Chart | None:
+        chart = spec.chart(chart_id)
+        if chart is None:
+            problems.append(f"{where}: there is no chart {chart_id!r}")
+        return chart
+
+    problems: list[str] = []
+    if isinstance(op, AddChart):
+        if len(spec.charts) >= MAX_CHARTS:
+            return [f"{where}: a dashboard has at most {MAX_CHARTS} charts"]
+        chart = op.chart.model_copy(deep=True)
+        chart.id = _next_id("c", [c.id for c in spec.charts])
+        for f in chart.filters:
+            f.id = _next_id("f", _all_filter_ids(spec) + [g.id for g in chart.filters if g.id])
+        if chart.position is None:
+            w, h = default_size(chart.type)
+            chart.position = place(spec.charts, w, h)
+        spec.charts.append(chart)
+    elif isinstance(op, RemoveChart):
+        if chart_of(op.chart_id):
+            spec.charts = [c for c in spec.charts if c.id != op.chart_id]
+    elif isinstance(op, SetChartType):
+        if chart := chart_of(op.chart_id):
+            chart.type = op.type
+            _adapt_to_type(chart, cols)
+    elif isinstance(op, SetField):
+        if chart := chart_of(op.chart_id):
+            col = cols.get(op.field or "")
+            if op.axis == "x":
+                if op.field is None:
+                    chart.x = None
+                else:
+                    part = op.date_part
+                    if part is None and col and col["type"] in DATES and chart.type != "scatter":
+                        part = "month"
+                    chart.x = XEncoding(field=op.field, date_part=part)
+            else:
+                if op.field is None:
+                    problems.append(f"{where}: every chart needs a y field")
+                else:
+                    agg = op.agg or chart.y.agg
+                    if col and op.agg is None and agg != "none" and not _agg_fits(col, agg):
+                        agg = "count"
+                    chart.y = YEncoding(field=op.field, agg=agg)
+    elif isinstance(op, SetColor):
+        if chart := chart_of(op.chart_id):
+            chart.color = ColorEncoding(
+                field=op.field, value=op.value.lower() if op.value else None
+            )
+    elif isinstance(op, SetSort):
+        if chart := chart_of(op.chart_id):
+            chart.sort = op.sort
+    elif isinstance(op, AddFilter):
+        f = op.filter.model_copy(deep=True)
+        f.id = _next_id("f", _all_filter_ids(spec))
+        if op.scope == "dashboard":
+            spec.filters = [g for g in spec.filters if g.field != f.field] + [f]
+        elif chart := chart_of(op.scope):
+            chart.filters = [g for g in chart.filters if g.field != f.field] + [f]
+    elif isinstance(op, RemoveFilter):
+        if op.scope == "dashboard":
+            before = len(spec.filters)
+            spec.filters = [f for f in spec.filters if f.id != op.filter_id]
+            if len(spec.filters) == before:
+                problems.append(f"{where}: there is no dashboard filter {op.filter_id!r}")
+        elif chart := chart_of(op.scope):
+            before = len(chart.filters)
+            chart.filters = [f for f in chart.filters if f.id != op.filter_id]
+            if len(chart.filters) == before:
+                problems.append(f"{where}: chart {chart.id} has no filter {op.filter_id!r}")
+    elif isinstance(op, SetTitle):
+        title = " ".join(op.title.split())
+        if not 1 <= len(title) <= 80:
+            problems.append(f"{where}: a title has 1 to 80 characters")
+        elif op.chart_id is None:
+            spec.title = title
+        elif chart := chart_of(op.chart_id):
+            chart.title = title
+    elif isinstance(op, MoveChart):
+        if chart := chart_of(op.chart_id):
+            chart.position = op.position
+    elif isinstance(op, SetTheme):
+        spec.theme = op.theme
+    return problems
+
+
+def apply(
+    spec: Spec, ops: list[Any], profile: dict[str, Any]
+) -> tuple[Spec | None, list[str]]:
+    """The spec after ``ops`` (all or nothing), or None and the problems."""
+    cols = {c["name"]: c for c in profile["columns"]}
+    new = spec.model_copy(deep=True)
+    problems: list[str] = []
+    for index, op in enumerate(ops):
+        problems += _apply_one(new, op, cols, f"ops[{index}]")
+    if problems:
+        return None, problems
+    # Round-trip through the model so field limits (title length, etc.) are checked again.
+    try:
+        new = Spec.model_validate(new.model_dump())
+    except ValidationError as exc:
+        return None, [_pydantic_problem(e) for e in exc.errors()[:8]]
+    problems = check_spec(new, profile)
+    return (None, problems) if problems else (new, [])
