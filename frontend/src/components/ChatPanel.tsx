@@ -14,8 +14,12 @@ type Props = {
 
 export function ChatPanel({ messages, selectedTitle, busy, onSend }: Props) {
   const [text, setText] = useState("")
-  const end = useRef<HTMLLIElement>(null)
-  useEffect(() => end.current?.scrollIntoView?.({ block: "nearest" }), [messages.length])
+  const log = useRef<HTMLOListElement>(null)
+  // Keep the newest message in view by scrolling the log itself, never the page.
+  useEffect(() => {
+    const el = log.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [messages.length, busy])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -27,7 +31,7 @@ export function ChatPanel({ messages, selectedTitle, busy, onSend }: Props) {
   return (
     <aside className="chat" aria-label="Chat">
       <h2>Chat</h2>
-      <ol className="chat-log">
+      <ol className="chat-log" ref={log}>
         {messages.length === 0 && (
           <li className="muted small">Ask for a change: "make the sales chart a line by month", "add a filter for the West region".</li>
         )}
@@ -37,7 +41,6 @@ export function ChatPanel({ messages, selectedTitle, busy, onSend }: Props) {
           </li>
         ))}
         {busy && <li className="bubble agent muted">Working on it…</li>}
-        <li ref={end} aria-hidden="true" />
       </ol>
       <form onSubmit={submit} className="chat-form">
         <textarea

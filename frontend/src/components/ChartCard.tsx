@@ -12,7 +12,8 @@ type Props = {
   dark: boolean
   selected: boolean
   onSelect: () => void
-  onMarkClick: (value: unknown) => void
+  /** A mark was clicked: selects the chart and remembers the value (for "Filter to ..."). */
+  onMarkClick: (chartId: string, value: unknown) => void
 }
 
 function useSize<T extends HTMLElement>() {
@@ -81,9 +82,12 @@ function VegaView({ chart, rows, columns, dark, onMarkClick }: Pick<Props, "char
       .then((result) => {
         if (!live) return result.finalize()
         finalize = () => result.finalize()
-        result.view.addEventListener("click", (_event, item) => {
+        result.view.addEventListener("click", (event, item) => {
           const datum = (item as { datum?: { x?: unknown } } | null | undefined)?.datum
-          if (datum && "x" in datum) onMarkClick(datum.x)
+          if (datum && "x" in datum) {
+            event.stopPropagation() // the card's own click would forget the value
+            onMarkClick(chart.id, datum.x)
+          }
         })
         setFailed(false)
       })
@@ -105,7 +109,7 @@ export function ChartCard(props: Props) {
   const { chart, rows, truncated, selected, onSelect } = props
   return (
     <section
-      className={`chart-card${selected ? " selected" : ""}`}
+      className={`chart-card type-${chart.type}${selected ? " selected" : ""}`}
       aria-label={chart.title}
       onClick={onSelect}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && onSelect()}

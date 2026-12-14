@@ -114,6 +114,16 @@ describe("preview", () => {
     expect(spec.data.values[1].x).toBe("Null")
   })
 
+  test("horizontal bars sort by value too; many bar names are slanted", () => {
+    const flat = toVegaLite(chart({ type: "bar_horizontal", sort: { by: "y", dir: "desc" } }), [], profile.columns, look) as never as {
+      encoding: { y: { sort: string } }
+    }
+    expect(flat.encoding.y.sort).toBe("-x")
+    const rows = "abcdefgh".split("").map((x, i) => ({ x, y: i }))
+    const tall = toVegaLite(chart(), rows, profile.columns, look) as never as { encoding: { x: { axis: { labelAngle: number } } } }
+    expect(tall.encoding.x.axis.labelAngle).toBe(-40)
+  })
+
   test("a monthly line is temporal; heat maps color by the value", () => {
     const line = toVegaLite(chart({ type: "line", x: { field: "Order Date", date_part: "month" } }), [], profile.columns, look) as never as {
       encoding: { x: { type: string; timeUnit: string } }

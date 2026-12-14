@@ -215,7 +215,10 @@ function Editor({ api, initial, onLeave }: { api: Api; initial: Dashboard; onLea
     }
   }
 
-  const onMarkClick = useCallback((value: unknown) => setClicked(value), [])
+  const onMarkClick = useCallback((chartId: string, value: unknown) => {
+    setSelected(chartId)
+    setClicked(value)
+  }, [])
   const rows = Math.max(1, ...spec.charts.map((c) => (c.position ? c.position.row + c.position.h : 1)))
 
   return (

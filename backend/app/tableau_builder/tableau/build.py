@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
@@ -28,12 +30,18 @@ def safe_stem(text: str, fallback: str = "Dashboard") -> str:
 
 
 def ensure_extract(parquet: Path, profile: dict[str, Any]) -> Path:
-    """The dataset's ``.hyper`` extract, written once next to its Parquet copy."""
+    """The dataset's ``.hyper`` extract, written once next to its Parquet copy.
+
+    Hyper writes on local disk first: storage may be a Cloud Storage mount, which handles one
+    plain copy well but not a database's random writes."""
     target = parquet.with_name("extract.hyper")
     if not target.exists():
-        partial = target.with_name(f"extract-{uuid.uuid4().hex}.partial")
-        hyper.write_hyper(parquet, profile, partial)
-        partial.replace(target)
+        with tempfile.TemporaryDirectory(prefix="extract-") as work:
+            local = Path(work) / "extract.hyper"
+            hyper.write_hyper(parquet, profile, local)
+            partial = target.with_name(f"extract-{uuid.uuid4().hex}.partial")
+            shutil.copyfile(local, partial)
+            partial.replace(target)
     return target
 
 

@@ -113,7 +113,29 @@ def check_service(service: dict, platform_url: str) -> list[Result]:
         )  # fmt: skip
     else:
         results.append((PASS, f"runs as its own account {account}"))
+    results.append(check_storage(spec, containers[0]))
     return results
+
+
+STORAGE_PATH = "/srv/data"
+
+
+def check_storage(spec: dict, container: dict) -> Result:
+    """Uploads and workbooks must outlive an instance: a Cloud Storage bucket at /srv/data."""
+    mounts = {m.get("name"): m.get("mountPath") for m in container.get("volumeMounts") or []}
+    for volume in spec.get("volumes") or []:
+        csi = volume.get("csi") or {}
+        if (
+            csi.get("driver") == "gcsfuse.run.googleapis.com"
+            and mounts.get(volume.get("name")) == STORAGE_PATH
+        ):
+            bucket = (csi.get("volumeAttributes") or {}).get("bucketName", "?")
+            return (PASS, f"files are kept in bucket {bucket}, mounted at {STORAGE_PATH}")
+    return (
+        FAIL,
+        f"no Cloud Storage bucket is mounted at {STORAGE_PATH}: uploads and workbooks would be "
+        "lost when the instance stops (deploy/README.md step 2b)",
+    )
 
 
 def check_policy(policy: dict, datamondo_account: str) -> list[Result]:

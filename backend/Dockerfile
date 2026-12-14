@@ -11,7 +11,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PORT=8080 \
-    APP_ENV=production
+    APP_ENV=production \
+    STORAGE_DIR=/srv/data \
+    TMPDIR=/tmp
 
 WORKDIR /srv
 RUN groupadd --system --gid 10001 agent \
@@ -27,7 +29,12 @@ COPY --chown=10001:10001 alembic.ini /srv/alembic.ini
 COPY --chown=10001:10001 migrations /srv/migrations
 COPY --chown=10001:10001 app /srv/app
 COPY --chown=10001:10001 docker-entrypoint.sh /srv/docker-entrypoint.sh
-RUN chmod 0555 /srv/docker-entrypoint.sh
+RUN chmod 0555 /srv/docker-entrypoint.sh \
+    && mkdir -p /srv/data && chown 10001:10001 /srv/data
+
+# Uploads, their Parquet copies and built workbooks live under $STORAGE_DIR. On Cloud Run, mount
+# the agent's data bucket there (Cloud Storage volume); without it files last only as long as the
+# instance.
 
 USER 10001:10001
 EXPOSE 8080

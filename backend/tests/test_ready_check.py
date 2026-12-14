@@ -20,8 +20,23 @@ def levels(results) -> list[str]:
     return [level for level, _ in results]
 
 
-def service(env: list[dict], account: str = "agent@p.iam.gserviceaccount.com") -> dict:
-    spec = {"serviceAccountName": account, "containers": [{"env": env}]}
+DATA_VOLUME = {
+    "name": "data",
+    "csi": {
+        "driver": "gcsfuse.run.googleapis.com",
+        "volumeAttributes": {"bucketName": "p-tableau-builder-data"},
+    },
+}
+
+
+def service(
+    env: list[dict], account: str = "agent@p.iam.gserviceaccount.com", bucket: bool = True
+) -> dict:
+    container: dict = {"env": env}
+    spec: dict = {"serviceAccountName": account, "containers": [container]}
+    if bucket:
+        container["volumeMounts"] = [{"name": "data", "mountPath": "/srv/data"}]
+        spec["volumes"] = [DATA_VOLUME]
     return {"spec": {"template": {"spec": spec}}}
 
 
@@ -35,6 +50,14 @@ GOOD_ENV = [
 
 def test_a_good_service_passes():
     assert set(levels(rc.check_service(service(GOOD_ENV), PLATFORM))) == {rc.PASS}
+
+
+def test_files_need_a_bucket_at_the_storage_path():
+    results = rc.check_service(service(GOOD_ENV, bucket=False), PLATFORM)
+    assert [text for level, text in results if level == rc.FAIL][0].startswith("no Cloud Storage")
+    elsewhere = service(GOOD_ENV)
+    elsewhere["spec"]["template"]["spec"]["containers"][0]["volumeMounts"][0]["mountPath"] = "/x"
+    assert rc.FAIL in levels(rc.check_service(elsewhere, PLATFORM))
 
 
 def test_settings_run_together_fail():

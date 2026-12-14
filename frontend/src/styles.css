@@ -145,6 +145,7 @@ input, select { font: inherit; color: inherit; height: 32px; padding: 0 8px; bac
   .side { position: static; }
   .grid { grid-template-columns: 1fr; grid-template-rows: none !important; }
   .chart-card { grid-column: auto !important; grid-row: auto !important; min-height: 260px; }
+  .chart-card.type-kpi { min-height: 110px; }
 }
 @media (max-width: 640px) {
   .topbar, .page { padding-left: 16px; padding-right: 16px; }

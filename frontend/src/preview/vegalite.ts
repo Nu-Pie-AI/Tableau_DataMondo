@@ -83,10 +83,17 @@ export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: L
     case "table":
       return null
     case "bar":
-    case "bar_stacked":
-      return { ...base, mark: { type: "bar", ...fixedColor(chart) }, encoding: { x: xEncoding(chart, cols, true), y, ...colorEncoding(chart), tooltip: tooltip(chart) } } as TopLevelSpec
+    case "bar_stacked": {
+      // Many category names under narrow bars: slant them and cut long ones, so none is clipped.
+      const x = xEncoding(chart, cols, true) as { type: string; axis?: object }
+      const many = new Set(rows.map((r) => r.x)).size > 6
+      if (x.type === "nominal" && many) x.axis = { labelAngle: -40, labelLimit: 90 }
+      return { ...base, mark: { type: "bar", ...fixedColor(chart) }, encoding: { x, y, ...colorEncoding(chart), tooltip: tooltip(chart) } } as TopLevelSpec
+    }
     case "bar_horizontal": {
-      const x = xEncoding(chart, cols, true)
+      // The category sits on y here, so "by value" means sorting by the x channel.
+      const x = xEncoding(chart, cols, true) as { sort?: unknown }
+      if (x.sort === "y" || x.sort === "-y") x.sort = x.sort === "y" ? "x" : "-x"
       return { ...base, mark: { type: "bar", ...fixedColor(chart) }, encoding: { y: x, x: y, ...colorEncoding(chart), tooltip: tooltip(chart) } } as TopLevelSpec
     }
     case "line":

@@ -7,11 +7,12 @@ The agent runs in its own Google Cloud project, with its own database, from its 
 | Backend | Docker image (`backend/Dockerfile`), Cloud Run service `agent-tableau-builder-api` | Your project. Private: only DataMondo's API account may call it |
 | Migrations | Same image with the `migrate` command, as Cloud Run job `agent-tableau-builder-migrate`, before each release | Schema `agent_tableau_builder` in your database |
 | Database | PostgreSQL: Cloud SQL in your project, or another hosted PostgreSQL (see "Database" below) | DataMondo never connects to it |
+| Files | Cloud Storage bucket, mounted into the service at `/srv/data` (`STORAGE_DIR`) | Your project. Only the runtime account can read or write it |
 | Screen | Static files from `frontend/` (`bun run build`) | DataMondo's shared screens bucket, folder `tableau-builder/`, served at `/agent-apps/tableau-builder/` |
 
 Use a Google Cloud project owned by your company's Google Cloud organization, not a personal account: the agent stores customers' data. A personal project is fine for trying things with test data.
 
-If the agent stores files, add a data bucket in your project. If it works after a request returns (background jobs), deploy with `--no-cpu-throttling`.
+Tableau Builder stores files (uploads, their Parquet copies, Tableau extracts and built workbooks), so it needs a data bucket in your project (step 2b). It does all its work inside the request, so no `--no-cpu-throttling`.
 
 ## Files
 
@@ -31,6 +32,14 @@ cd ..
 backend/.venv/Scripts/python deploy/contract_check.py --image agent-tableau-builder-api:local --standin ../datamondo-agent-kit/standin
 ```
 
+Without Docker, run the same checks against the backend started on this machine (`uvicorn` on port 18120 with `PLATFORM_BASE_URL=http://127.0.0.1:18091`, `APP_ENV=development` and its migrations applied):
+
+```bash
+backend/.venv/Scripts/python deploy/contract_check.py --agent-url http://127.0.0.1:18120 --standin ../datamondo-agent-kit/standin
+```
+
+The feature checks upload a small CSV, read the dashboard and its numbers, make one click edit, download the `.twbx`, check another organization sees nothing, and send an organization deletion.
+
 ## Setup (once per environment)
 
 You do steps 1 to 9 in your own project. Values for DataMondo's dev environment:
@@ -49,12 +58,13 @@ You do steps 1 to 9 in your own project. Values for DataMondo's dev environment:
    CREATE SCHEMA agent_tableau_builder AUTHORIZATION agent_tableau_builder_app;
    ALTER ROLE agent_tableau_builder_app SET search_path = agent_tableau_builder;
    ```
+2b. **Data bucket**: a Cloud Storage bucket in the same region, for example `<project>-tableau-builder-data`, with uniform access, public access prevention on, and no other readers. Give only the runtime account (step 4) `roles/storage.objectUser` on it. Set its name as the GitHub variable `DATA_BUCKET` (step 7). The recipe mounts it at `/srv/data`. Files are kept until the dashboard, the person or the organization is deleted; add a lifecycle rule if the company wants a fixed retention (the spec suggests 30 days, not decided).
 3. **Secret**: Secret Manager secret `agent-tableau-builder-database-url` holding the connection string. Cloud SQL: the socket form `postgresql://agent_tableau_builder_app:<password>@/<database>?host=/cloudsql/<project>:<region>:<instance>`. Another provider: its connection string with `sslmode=require`, or better `sslmode=verify-full`, which also checks the server's certificate. Never put it in the code, the repository, a plain Cloud Run setting or a chat.
-4. **Runtime service account** `agent-tableau-builder@<project>.iam.gserviceaccount.com`: can read that one secret (`roles/secretmanager.secretAccessor` on it), and with Cloud SQL connect to the database (`roles/cloudsql.client`). Nothing else. Never run the service as the project's default compute account: it can change most of the project.
+4. **Runtime service account** `agent-tableau-builder@<project>.iam.gserviceaccount.com`: can read that one secret (`roles/secretmanager.secretAccessor` on it), read and write the data bucket (`roles/storage.objectUser` on that bucket only), and with Cloud SQL connect to the database (`roles/cloudsql.client`). Nothing else. Never run the service as the project's default compute account: it can change most of the project.
 5. **Artifact Registry**: a Docker repository named `agents` in your region.
 6. **Deploy account for GitHub**: workload identity federation for your repository (no stored keys) and a deploy service account that can push images, deploy Cloud Run services and jobs, and act as the runtime account.
 7. **GitHub settings** in your repository (an environment per DataMondo environment, e.g. `dev`):
-   - variables `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `PLATFORM_BASE_URL`, `SCREENS_BUCKET`, and with Cloud SQL `CLOUDSQL_INSTANCE` (`<project>:<region>:<instance>`)
+   - variables `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `PLATFORM_BASE_URL`, `SCREENS_BUCKET`, `DATA_BUCKET`, and with Cloud SQL `CLOUDSQL_INSTANCE` (`<project>:<region>:<instance>`)
    - secret `KIT_READ_TOKEN`: a fine-grained GitHub token with read-only "Contents" access to `Nu-Pie-AI/datamondo-agent-kit` only, so the recipe can check out the kit
 8. **Deploy once** (push to `main`, or run the workflow by hand). Then let DataMondo call the service, and only DataMondo:
    ```bash

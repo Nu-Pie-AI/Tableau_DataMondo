@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from tests.conftest import ORG_B
@@ -65,6 +67,18 @@ async def test_click_edit_undo_and_redo(client, as_, made):
     dash = (await client.post(f"{url}/ops", json={"ops": title, "base_version": 1},
                               headers=as_("ana"))).json()["dashboard"]  # fmt: skip
     assert dash["version"] == 2 and dash["latest_version"] == 2 and dash["title"] == "Orders"
+
+
+async def test_two_edits_at_once_save_one_version(client, as_, made):
+    url = f"/dashboards/{made['id']}/ops"
+    bodies = [
+        {"ops": [{"op": "set_title", "chart_id": None, "title": t}], "base_version": 1}
+        for t in ("First", "Second")
+    ]
+    answers = await asyncio.gather(*(client.post(url, json=b, headers=as_("ana")) for b in bodies))
+    assert sorted(a.status_code for a in answers) == [200, 409]
+    dash = (await client.get(f"/dashboards/{made['id']}", headers=as_("ana"))).json()["dashboard"]
+    assert dash["version"] == 2 and dash["latest_version"] == 2
 
 
 async def test_invalid_click_edit_is_explained(client, as_, made):

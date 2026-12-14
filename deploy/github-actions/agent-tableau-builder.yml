@@ -131,6 +131,7 @@ jobs:
       SCREENS_BUCKET: ${{ vars.SCREENS_BUCKET }}
       # Only for a Cloud SQL database (<project>:<region>:<instance>); leave unset for another.
       CLOUDSQL_INSTANCE: ${{ vars.CLOUDSQL_INSTANCE }}
+      DATA_BUCKET: ${{ vars.DATA_BUCKET }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -178,14 +179,20 @@ jobs:
           case "$ENVIRONMENT" in prod) APP_ENV=production ;; *) APP_ENV=staging ;; esac
           CLOUDSQL=()
           if [ -n "$CLOUDSQL_INSTANCE" ]; then CLOUDSQL=(--add-cloudsql-instances "$CLOUDSQL_INSTANCE"); fi
-          # The example does all its work inside the request (one short AI call), so
-          # CPU is only needed while a request runs: the default request-based billing is right.
+          # Uploads (up to 50 MB), Excel reading, DuckDB and the Hyper extract all run inside the
+          # request, so request-based billing is right. They need more memory than the example:
+          # 2 GiB, and fewer requests per instance. Files live in the agent's data bucket,
+          # mounted at /srv/data (STORAGE_DIR in the image); Cloud Storage mounts need gen2.
+          if [ -z "$DATA_BUCKET" ]; then echo "Set the DATA_BUCKET variable (deploy/README.md step 2b)"; exit 1; fi
           gcloud run deploy "$SERVICE" --project "$GCP_PROJECT" --region "$GCP_REGION" \
             --image "$IMAGE:$GITHUB_SHA" \
             --service-account "$RUNTIME_SA" \
             --ingress all --no-allow-unauthenticated \
             "${CLOUDSQL[@]}" \
-            --cpu 1 --memory 512Mi --concurrency 40 --timeout 120 \
+            --execution-environment gen2 \
+            --add-volume name=data,type=cloud-storage,bucket="$DATA_BUCKET" \
+            --add-volume-mount volume=data,mount-path=/srv/data \
+            --cpu 2 --memory 2Gi --concurrency 8 --timeout 300 \
             --min-instances 0 --max-instances 5 \
             --set-env-vars "APP_ENV=$APP_ENV,AGENT_SLUG=$SLUG,PLATFORM_BASE_URL=${{ vars.PLATFORM_BASE_URL }}" \
             --set-secrets DATABASE_URL=agent-tableau-builder-database-url:latest \

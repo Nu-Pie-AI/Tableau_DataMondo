@@ -10,10 +10,10 @@ Each step ends with tests passing and a local commit. Nothing is pushed until as
 | 1. Spec | Write `docs/spec.md` for this agent: who uses it, data, routes and rules, AI steps (what the model decides and what code checks), deletion events, screens. Same sections, as concretely as the example. Fill in `agent.json` (name, description, icon, capabilities) | **Done** (14 Dec 2026) |
 | 2. Data | Replace `app/tableau_builder/models.py` with the spec's tables (each with `org_id`). Replace the initial migration in `backend/migrations/versions/` (nothing is deployed yet), or add one chained on it. List every table in `events.py` | **Done** (14 Dec 2026) |
 | 3. Rules and routes | `service.py` (rules, organization-scoped queries), `router.py` (routes, `get_viewer` / `get_admin`), with tests in `backend/tests/`. Keep `test_platform.py`, updating its event tests to the new tables | **Done** for upload, profile, DuckDB data, rule-based dashboard, click edits, undo and redo (14 Dec 2026). Chat and export come with phases 2 to 4 |
-| 4. AI steps | One `AiStep` per decision in `ai.py`: a tool, instructions, and a `check` that verifies the answer against evidence. Test the checks, a repair, and the no-AI path. Try it through the stand-in with a real model | Not started |
-| 5. Screen | Replace `frontend/src/App.tsx` and `types.ts`, add calls to `api.ts`. Loading, error and empty states; light and dark; phone width. Check it in `/dev-host` | Not started |
-| 6. Ready for dev | Update the feature checks in `deploy/contract_check.py` (one write, one read, another organization, deletion). Build the image and run the check (`deploy/README.md`) | Not started |
-| 7. Self-review | Review the whole agent against the list below and fix what you find, with tests. Write what you checked in the open points | Not started |
+| 4. AI steps | One `AiStep` per decision in `ai.py`: a tool, instructions, and a `check` that verifies the answer against evidence. Test the checks, a repair, and the no-AI path. Try it through the stand-in with a real model | **Done** (14 Dec 2026): `dashboard_create` (3 to 6 charts, checked against the profile, rules dashboard when AI is off or fails) and `dashboard_edit` (reply + up to 10 edit operations, checked by the same code as click edits) |
+| 5. Screen | Replace `frontend/src/App.tsx` and `types.ts`, add calls to `api.ts`. Loading, error and empty states; light and dark; phone width. Check it in `/dev-host` | **Done** (14 Dec 2026): upload, Vega-Lite preview, chart menu with click-to-filter, chat, undo/redo, download. Checked in `/dev-host` in Chromium: light, dark, 390 px phone width, no console errors |
+| 6. Ready for dev | Update the feature checks in `deploy/contract_check.py` (one write, one read, another organization, deletion). Build the image and run the check (`deploy/README.md`) | **Done** (14 Dec 2026): 11 of 11 checks pass with `--agent-url` against the local backend (no Docker daemon here). Image run with `--image` still to do on a machine with Docker |
+| 7. Self-review | Review the whole agent against the list below and fix what you find, with tests. Write what you checked in the open points | **Done** (14 Dec 2026), see below |
 | 8. Deploy and ready check | Deploy with the recipe (`deploy/README.md`). Run `deploy/ready_check.py` until it says "Ready for registration". Hand over: its summary, `agent.json`, the backend address, the owner and a test organization | Not started |
 
 ## Self-review list
@@ -28,4 +28,22 @@ Each step ends with tests passing and a local commit. Nothing is pushed until as
 
 ## Open points
 
-- (none yet)
+Self-review, 14 Dec 2026:
+
+- **Organizations:** every dashboard query filters by `org_id` and `owner_user_id` (`service.load`); `test_dashboards_are_private` shows another person and another organization get 404 and an empty list. The contract check repeats it through the stand-in.
+- **Access:** no admin routes in v1 (spec: admins have no extra rights). Dashboards are private to their owner.
+- **Two requests at once:** edits lock the dashboard row and check `base_version`; `test_two_edits_at_once_save_one_version` sends two together and gets one 200 and one 409.
+- **Deletion:** `organization.deleted` and `user.deleted` remove rows and files, tested twice in a row; the contract check confirms the files are gone.
+- **Input:** upload 50 MB, 1M rows, 200 columns; chat 1 to 1000 characters; up to 20 operations per edit, 10 per AI answer; titles, field names, filter values (50) and filters (10) are limited by the spec models. The screen renders text as text (no raw HTML).
+- **Secrets:** none in the code or history (checked with grep); `DATABASE_URL` only through Secret Manager in the recipe.
+- Fixed during review: the chat panel crashed the editor in current Chromium (`scrollIntoView` now returns a Promise, which an effect returned); clicking a bar did not offer "Filter to"; horizontal bars sorted upside down; long bar names were clipped; KPI cards were too tall on phones; the chat scrolled the whole page.
+
+Still open:
+
+- **Tableau Desktop test:** the sample workbooks have not been opened in real Tableau yet (no golden workbooks). Toheed to open `samples/*.twbx` in Tableau 2026.1+.
+- **Tableau version:** the workbook says version 26.1; older Desktop versions may refuse it.
+- **Download inside DataMondo:** the screen saves the file with a link click; DataMondo's frame needs `allow-downloads` in its sandbox (works in `/dev-host`).
+- **Proxy upload size:** DataMondo's proxy limit for request bodies is unknown; uploads near 50 MB may be refused there first.
+- **Retention:** files stay until deleted; no 30-day expiry (the platform has no timers). A bucket lifecycle rule can do it (deploy/README.md step 2b).
+- **Maps:** country and state only; city and postal code not supported.
+- **Image:** the Docker build and `contract_check.py --image` not run here (no Docker daemon). Hyper was checked as a non-root user from a read-only folder, as in the image.
