@@ -10,9 +10,9 @@ The same meanings as the preview's DuckDB queries: SUM, AVG, COUNT (non-null), C
 MAX; dates truncated; nulls kept; filters as worksheet filters (not extract filters), so people
 can change them in Tableau.
 
-Assumption (docs/spec.md section 12): no golden workbooks from Tableau Desktop exist yet. The
-XML shapes follow Tableau-saved workbooks and the official 2026.1 XSD; each chart type still
-needs the manual check in Tableau Desktop before it ships.
+Checked in Tableau Desktop 2026.3 (14 Dec 2026): a workbook with every chart type opens, and
+each sheet's mark count and total match DuckDB. The header, layout, map country and background
+map follow the Superstore sample that ships with Tableau (see WORKBOOK_VERSION).
 """
 
 from __future__ import annotations
@@ -28,9 +28,17 @@ from app.tableau_builder import query
 from app.tableau_builder.spec import Chart, Filter, Spec
 
 USER_NS = "http://www.tableausoftware.com/xml/user"
-# Tableau 2026.1's format, as tableau-document-schemas asks for hand-written workbooks: version
-# 26.1 with <ManifestByVersion/> opens in Tableau 2026.1 and later.
-WORKBOOK_VERSION = "26.1"
+# Written the way Tableau writes its own workbooks (checked against the Superstore sample that
+# ships with Tableau 2026.3): format version 18.1, no original-version, and the format features
+# used listed one by one. Version 26.1 with <ManifestByVersion/> turns on every newer feature,
+# each with required attributes we don't write, and Tableau 2026.3 refuses to open it
+# (error D2E8DA72). Checked by opening the result in Tableau Desktop 2026.3, 14 Dec 2026.
+WORKBOOK_VERSION = "18.1"
+FORMAT_FEATURES = (
+    "SheetIdentifierTracking",  # <simple-id> on sheets
+    "SortTagCleanup",  # <computed-sort>
+    "WindowsPersistSimpleIdentifiers",
+)
 SOURCE_BUILD = "0.0.0 (0000.0.0.0)"
 DASHBOARD_WIDTH = 1200
 MIN_DASHBOARD_HEIGHT = 400
@@ -183,8 +191,14 @@ def _datasource(root: etree._Element, spec: Spec, profile: dict[str, Any], capti
     _sub(source, "aliases", {"enabled": "yes"})
     for col in profile["columns"]:
         _column_xml(source, col)
-    _sub(source, "layout", {"dim-ordering": "alphabetic", "measure-ordering": "alphabetic",
+    _sub(source, "layout", {"dim-percentage": "0.5", "measure-percentage": "0.4",
+                            "dim-ordering": "alphabetic", "measure-ordering": "alphabetic",
                             "show-structure": "true"})  # fmt: skip
+    if any(col.get("geo") == "state" for col in profile["columns"]):
+        # States are US states (docs/spec.md section 5.1). Without a country Tableau can't place
+        # them and the map draws no marks; Tableau's own Superstore sets it the same way.
+        values = _sub(source, "semantic-values")
+        _sub(values, "semantic-value", {"key": "[Country].[Name]", "value": '"United States"'})
     return ds
 
 
@@ -312,6 +326,10 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     table = _sub(ws, "table")
     view = _sub(table, "view")
     _sub(_sub(view, "datasources"), "datasource", {"caption": caption, "name": ds})
+    if chart.type == "map":
+        # Tableau's background map, as its own map sheets ask for it; without it the marks sit on
+        # empty latitude and longitude axes.
+        _sub(_sub(view, "mapsources"), "mapsource", {"name": "Tableau"})
     deps = _sub(view, "datasource-dependencies", {"datasource": ds})
 
     rows, columns, enc, _ = _shelves(chart, sheet)
@@ -349,9 +367,10 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
         _sub(deps, "column-instance", {"column": bracket(inst.field),
                                        "derivation": inst.derivation, "name": inst.name,
                                        "pivot": "key", "type": inst.kind})  # fmt: skip
-    # The view's children must follow the schema's order: move dependencies up front.
+    # The view's children must follow the schema's order: dependencies right after the
+    # datasources (and the map source, on a map).
     view.remove(deps)
-    view.insert(1, deps)
+    view.insert(2 if view.find("mapsources") is not None else 1, deps)
 
     style = _sub(table, "style")
     if chart.type == "kpi":
@@ -431,14 +450,15 @@ def build_twb(
     root = etree.Element(
         "workbook",
         {
-            "original-version": WORKBOOK_VERSION,
             "source-build": SOURCE_BUILD,
             "source-platform": "win",
             "version": WORKBOOK_VERSION,
         },  # fmt: skip
         nsmap={"user": USER_NS},
     )
-    _sub(_sub(root, "document-format-change-manifest"), "ManifestByVersion")
+    manifest = _sub(root, "document-format-change-manifest")
+    for feature in FORMAT_FEATURES:
+        _sub(manifest, feature)
     _sub(root, "preferences")
     ds = _datasource(root, spec, profile, caption, hyper_path)
 

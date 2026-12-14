@@ -68,17 +68,57 @@ def spec_with(profile, chart_type):
 
 
 @pytest.mark.parametrize("chart_type", list(CHARTS))
-def test_every_chart_type_passes_the_xsd_and_reference_checks(sample, chart_type):
+def test_every_chart_type_passes_the_format_xsd_and_reference_checks(sample, chart_type):
     _, profile = sample
     spec = spec_with(profile, chart_type)
     xml, names, dashboard = twb.build_twb(spec, profile, caption="orders",
                                           hyper_path="Data/Extracts/orders.hyper")  # fmt: skip
+    assert validate.format_problems(xml) == []
     assert validate.xsd_problems(xml) == []
     assert validate.reference_problems(xml) == []
     root = etree.fromstring(xml)
-    assert root.get("version") == "26.1"
-    assert root.find("document-format-change-manifest/ManifestByVersion") is not None
+    # The format Tableau writes its own workbooks in; 26.1 + ManifestByVersion is refused by
+    # Tableau Desktop 2026.3 (checked by opening every chart type there, 14 Dec 2026).
+    assert root.get("version") == "18.1" and root.get("original-version") is None
+    features = {e.tag for e in root.find("document-format-change-manifest")}
+    assert "ManifestByVersion" not in features
+    assert {"SheetIdentifierTracking", "SortTagCleanup"} <= features
+    layout = root.find("datasources/datasource/layout")
+    assert layout.get("dim-percentage") and layout.get("measure-percentage")
     assert [z.get("name") for z in root.iter("zone") if z.get("name")] == list(names.values())
+
+
+def test_a_map_has_its_country_and_background_map(sample):
+    _, profile = sample
+    xml, _, _ = twb.build_twb(spec_with(profile, "map"), profile, caption="o",
+                              hyper_path="Data/Extracts/o.hyper")  # fmt: skip
+    root = etree.fromstring(xml)
+    value = root.find("datasources/datasource/semantic-values/semantic-value")
+    assert (value.get("key"), value.get("value")) == ("[Country].[Name]", '"United States"')
+    view = next(v for v in root.iterfind("worksheets/worksheet/table/view")
+                if v.find("mapsources") is not None)  # fmt: skip
+    assert [c.tag for c in view][:3] == ["datasources", "mapsources", "datasource-dependencies"]
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (lambda r: r.set("version", "26.1"), "workbook version must be 18.1"),
+        (lambda r: r.set("original-version", "26.1"), "without original-version"),
+        (lambda r: etree.SubElement(r.find("document-format-change-manifest"),
+                                    "ManifestByVersion"), "ManifestByVersion"),  # fmt: skip
+        (lambda r: r.find("datasources/datasource/layout").attrib.pop("dim-percentage"),
+         "dim-percentage and measure-percentage"),  # fmt: skip
+    ],
+)
+def test_format_check_catches_what_tableau_refuses(sample, change, expected):
+    _, profile = sample
+    xml, _, _ = twb.build_twb(rules.build(profile, "ds", "o.csv"), profile, caption="o",
+                              hyper_path="Data/Extracts/o.hyper")  # fmt: skip
+    root = etree.fromstring(xml)
+    change(root)
+    problems = validate.problems(etree.tostring(root))
+    assert any(expected in p for p in problems), problems
 
 
 def test_the_rules_dashboard_passes(sample):

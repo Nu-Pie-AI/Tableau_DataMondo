@@ -112,7 +112,7 @@ Both through `run_ai_step`. The text sent is JSON: the profile (names, types, ro
 
 ## 8. Tableau file
 
-`app/tableau_builder/tableau/`. The current spec and the Parquet copy become `<title>.twb` (XML) and `Data/Extracts/<dataset>.hyper`, zipped as `<title>.twbx`. Every build is checked before it is answered: the `.twb` against Tableau's official XSD for 2026.1, then every field, sheet and zone reference. A failed check is `500 export_failed` "We couldn't build the Tableau file. Try again, or remove the last change." and is logged.
+`app/tableau_builder/tableau/`. The current spec and the Parquet copy become `<title>.twb` (XML) and `Data/Extracts/<dataset>.hyper`, zipped as `<title>.twbx`. The `.twb` is written in the format Tableau writes its own workbooks in (version 18.1 with a list of format features), not the 26.1 format the published XSD describes: Tableau Desktop refuses our workbooks in that one. Every build is checked before it is answered: the format Tableau needs to open it, the official 2026.1 XSD (on a copy with the header mapped to that format), then every field, sheet and zone reference. A failed check is `500 export_failed` "We couldn't build the Tableau file. Try again, or remove the last change." and is logged.
 
 ## 9. Rule-based dashboard
 
@@ -134,7 +134,7 @@ One page: title (click to rename), Undo, Redo, "Download .twbx"; the dashboard g
 ## 12. Open points
 
 - Users' Tableau version: we target 2026.1 and later (assumption, not confirmed).
-- Golden workbooks: none exist yet (no Tableau Desktop here). The XML templates are written by hand to the official 2026.1 XSD and pass it; each chart type still needs the manual check in Tableau Desktop (opens, totals match) before it ships.
+- Tableau Desktop check, 14 Dec 2026: a workbook with all 11 chart types and the rule-based dashboard open in Tableau Desktop 2026.3, and each sheet's mark count and total match DuckDB. Before this fix the workbooks did not open at all (error D2E8DA72), although they passed the XSD. Not yet opened in Tableau 2026.1 itself (the copy here wasn't activated). Repeat the check after any change to `tableau/twb.py`.
 - Upload size the DataMondo proxy accepts (we assume 50 MB).
 - Download from the sandboxed screen: the screen fetches the file through the API and saves it with a download link; this needs `allow-downloads` on DataMondo's frame, or a bridge message (none today).
 - Tableau Cloud or Server for CI validation.

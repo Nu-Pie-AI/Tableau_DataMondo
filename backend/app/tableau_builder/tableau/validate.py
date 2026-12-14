@@ -1,5 +1,11 @@
-"""Checks on every built workbook (docs/spec.md section 8): the official 2026.1 XSD, then the
-references the XSD can't see (fields, sheets, zones, windows)."""
+"""Checks on every built workbook (docs/spec.md section 8): the format Tableau Desktop needs to
+open it, the official 2026.1 XSD, then the references the XSD can't see (fields, sheets, zones,
+windows).
+
+The XSD describes the 2026.1 format (version 26.1, every format feature on). Tableau refuses our
+workbooks in that format, so they are written in the format Tableau writes its own files in
+(version 18.1 and a list of features; see twb.py). The XSD still checks element names, order and
+nesting: it runs on a copy whose header is mapped back to the 2026.1 format."""
 
 from __future__ import annotations
 
@@ -27,8 +33,59 @@ def schema() -> etree.XMLSchema:
     return etree.XMLSchema(tree)
 
 
-def xsd_problems(xml: bytes) -> list[str]:
+OPEN_VERSION = "18.1"
+LAYOUT_NEEDS = ("dim-percentage", "measure-percentage")
+FEATURES_NEEDED = {"simple-id": "SheetIdentifierTracking", "computed-sort": "SortTagCleanup"}
+
+
+def format_problems(xml: bytes) -> list[str]:
+    """What Tableau Desktop needs to open the workbook, learned by opening ours in 2026.3."""
+    root = etree.fromstring(xml)
+    problems: list[str] = []
+    if root.get("version") != OPEN_VERSION or root.get("original-version") is not None:
+        problems.append(f"workbook version must be {OPEN_VERSION}, without original-version")
+    manifest = root.find("document-format-change-manifest")
+    features = {e.tag for e in manifest} if manifest is not None else set()
+    if "ManifestByVersion" in features:
+        problems.append("ManifestByVersion turns on features Tableau then requires")
+    for tag, feature in FEATURES_NEEDED.items():
+        if next(root.iter(tag), None) is not None and feature not in features:
+            problems.append(f"<{tag}> needs the {feature} format feature")
+    for ds in root.iterfind("datasources/datasource"):
+        if ds.get("version") not in (None, OPEN_VERSION):
+            problems.append(f"datasource version must be {OPEN_VERSION}")
+        layout = ds.find("layout")
+        if layout is not None and any(layout.get(a) is None for a in LAYOUT_NEEDS):
+            problems.append("datasource layout needs dim-percentage and measure-percentage")
+    return problems
+
+
+def as_xsd_format(xml: bytes) -> etree._Element:
+    """A copy with the header in the 2026.1 format the XSD describes."""
     doc = etree.fromstring(xml)
+    doc.set("version", "26.1")
+    doc.set("original-version", "26.1")
+    manifest = doc.find("document-format-change-manifest")
+    if manifest is not None:
+        for child in list(manifest):
+            manifest.remove(child)
+        etree.SubElement(manifest, "ManifestByVersion")
+    for ds in doc.iterfind("datasources/datasource"):
+        if ds.get("version") is not None:
+            ds.set("version", "26.1")
+        layout = ds.find("layout")
+        if layout is not None:
+            for attr in LAYOUT_NEEDS:
+                layout.attrib.pop(attr, None)
+    # The background map of map sheets: Tableau's schema allows it after the view's datasources
+    # (as its own error messages list), the 2026.1 XSD doesn't.
+    for sources in doc.iterfind("worksheets/worksheet/table/view/mapsources"):
+        sources.getparent().remove(sources)
+    return doc
+
+
+def xsd_problems(xml: bytes) -> list[str]:
+    doc = as_xsd_format(xml)
     checker = schema()
     if checker.validate(doc):
         return []
@@ -94,4 +151,4 @@ def reference_problems(xml: bytes) -> list[str]:
 
 
 def problems(xml: bytes) -> list[str]:
-    return xsd_problems(xml) or reference_problems(xml)
+    return format_problems(xml) or xsd_problems(xml) or reference_problems(xml)
