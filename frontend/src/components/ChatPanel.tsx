@@ -36,9 +36,10 @@ export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], 
   return (
     <aside className="chat" aria-label="Chat">
       <h2>Chat</h2>
+      <p className="muted small">Ask for changes in plain words, or click a chart to edit it.</p>
       <ol className="chat-log" ref={log}>
         {messages.length === 0 && (
-          <li className="muted small">Ask for a change: "make the sales chart a line by month", "add a filter for the West region".</li>
+          <li className="muted small">Try "make the sales chart a line by month" or "add a filter for the West region".</li>
         )}
         {messages.map((m, i) => (
           <li key={i} className={`bubble ${m.role}`}>
@@ -59,8 +60,10 @@ export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], 
         />
         <div className="chat-foot">
           {models.length > 0 && onModel ? <ModelPicker models={models} model={model} onModel={onModel} /> : <span />}
-          <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>
-            Send
+          <button type="submit" className="send" aria-label="Send" title="Send" disabled={busy || !text.trim()}>
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
           </button>
         </div>
       </form>
