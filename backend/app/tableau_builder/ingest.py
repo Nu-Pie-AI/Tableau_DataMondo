@@ -8,6 +8,7 @@ way for both, so the profile, the preview and the Tableau file all use the same 
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import io
 import re
@@ -37,9 +38,7 @@ class Ingested:
 def extension_of(file_name: str) -> str:
     ext = Path(file_name).suffix.lower()
     if ext not in EXTENSIONS:
-        raise AppException(
-            "file_type", "Upload a CSV or Excel file (.csv, .xlsx, .xls).", 415
-        )
+        raise AppException("file_type", "Upload a CSV or Excel file (.csv, .xlsx, .xls).", 415)
     return ext
 
 
@@ -69,9 +68,7 @@ def _limits(rows: int, columns: int) -> None:
     if rows == 0 or columns == 0:
         raise AppException("file_empty", "The file has no rows we could read.", 422)
     if rows > MAX_ROWS:
-        raise AppException(
-            "too_many_rows", f"The file has more than {MAX_ROWS:,} rows.", 422
-        )
+        raise AppException("too_many_rows", f"The file has more than {MAX_ROWS:,} rows.", 422)
     if columns > MAX_COLUMNS:
         raise AppException(
             "too_many_columns", f"The file has more than {MAX_COLUMNS} columns.", 422
@@ -112,7 +109,7 @@ def csv_to_parquet(data: bytes, target: Path) -> Ingested:
             )
             described = con.execute(f"DESCRIBE SELECT * FROM {reader}").fetchall()
             raw_names = [row[0] for row in described]
-            names = clean_headers(raw_names)
+            names = clean_headers(_header_line(con, source, len(raw_names)) or raw_names)
             _limits(1, len(names))  # columns first: cheap
             select = ", ".join(
                 f"{quote(raw)} AS {quote(name)}" for raw, name in zip(raw_names, names, strict=True)
@@ -131,6 +128,21 @@ def csv_to_parquet(data: bytes, target: Path) -> Ingested:
         finally:
             con.close()
     return Ingested(rows=rows, columns=names)
+
+
+def _header_line(con: duckdb.DuckDBPyConnection, source: Path, width: int) -> list[str] | None:
+    """The header as written: DuckDB renames blank headers ``column1``; we want ``Column 2``."""
+    delimiter, quote_char = con.execute(
+        f"SELECT Delimiter, Quote FROM sniff_csv({_sql_string(str(source))})"
+    ).fetchone()
+    with source.open(newline="", encoding="utf-8", errors="replace") as f:
+        reader = csv.reader(
+            f,
+            delimiter=delimiter if len(delimiter) == 1 else ",",
+            quotechar=quote_char if len(quote_char) == 1 else '"',
+        )
+        header = next(reader, None)
+    return header if header is not None and len(header) == width else None
 
 
 def _sql_string(value: str) -> str:

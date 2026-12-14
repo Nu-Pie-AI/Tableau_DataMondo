@@ -1,14 +1,16 @@
 {
   "slug": "tableau-builder",
   "name": "Tableau Builder",
-  "description": "One sentence: what people do with it.",
-  "icon": "sparkles",
+  "description": "Drop a CSV or Excel file, shape a dashboard by chat or by clicking, and download it as a Tableau workbook.",
+  "icon": "chart",
   "contract_version": 1,
   "frontend_url": "/agent-apps/tableau-builder/",
   "backend_url": "set per environment by the deploy recipe",
   "health_path": "/health",
-  "capabilities": ["ai.invoke"],
+  "capabilities": [
+    "ai.invoke"
+  ],
   "status": "draft",
   "organizations": "all",
-  "owner": "Team name"
+  "owner": "Nu-Pie AI"
 }

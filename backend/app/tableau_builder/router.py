@@ -1,14 +1,15 @@
-"""HTTP routes (docs/spec.md section 4). DataMondo forwards ``/api/v1/agents/tableau-builder/<path>``
-here as ``/<path>``. Every route depends on ``get_viewer`` (or ``get_admin``), so a request
-without a valid DataMondo pass never reaches the code below."""
+"""HTTP routes (docs/spec.md section 4). DataMondo forwards
+``/api/v1/agents/tableau-builder/<path>`` here as ``/<path>``. Every route depends on
+``get_viewer``, so a request without a valid DataMondo pass never reaches the code below."""
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
 from datamondo_agent_kit import GatewayError
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +19,8 @@ from app.tableau_builder import service
 
 router = APIRouter()
 
+CHUNK = 1024 * 1024
+
 
 async def db(request: Request) -> AsyncIterator[AsyncSession]:
     """One transaction per request: committed when the route returns, rolled back on error."""
@@ -25,9 +28,9 @@ async def db(request: Request) -> AsyncIterator[AsyncSession]:
         yield session
 
 
-class NoteBody(BaseModel):
-    text: str = Field(max_length=4000)
-    model: str | None = Field(default=None, max_length=120)
+class OpsBody(BaseModel):
+    ops: list[dict[str, Any]] = Field(max_length=20)
+    base_version: int = Field(ge=1)
 
 
 @router.get("/me")
@@ -49,32 +52,99 @@ async def models(request: Request, viewer: Viewer = Depends(get_viewer)) -> dict
     return {"models": [{"id": m.id} for m in items]}
 
 
-@router.get("/notes")
-async def notes(
-    limit: int = Query(default=100, ge=1, le=500),
+async def read_upload(file: UploadFile, limit: int) -> bytes:
+    parts: list[bytes] = []
+    size = 0
+    while chunk := await file.read(CHUNK):
+        size += len(chunk)
+        if size > limit:
+            raise AppException(
+                "file_too_large", f"The file is larger than {limit // (1024 * 1024)} MB.", 413
+            )
+        parts.append(chunk)
+    return b"".join(parts)
+
+
+@router.post("/datasets", status_code=201)
+async def upload(
+    request: Request,
+    file: UploadFile = File(...),
+    sheet: str | None = Form(default=None, max_length=255),
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
-    return {"notes": await service.list_notes(session, viewer, limit)}
+    state = request.app.state
+    service.ingest.extension_of(file.filename or "")  # refuse other types before reading
+    data = await read_upload(file, state.settings.max_upload_bytes)
+    return await service.create_dataset(
+        session, viewer, state.storage, data, file.filename or "", sheet or None
+    )
 
 
-@router.post("/notes", status_code=201)
-async def add_note(
-    body: NoteBody,
+@router.get("/dashboards")
+async def dashboards(
+    viewer: Viewer = Depends(get_viewer), session: AsyncSession = Depends(db)
+) -> dict[str, Any]:
+    return {"dashboards": await service.list_dashboards(session, viewer)}
+
+
+@router.get("/dashboards/{dashboard_id}")
+async def dashboard(
+    dashboard_id: uuid.UUID,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return {"dashboard": await service.get_dashboard(session, viewer, dashboard_id)}
+
+
+@router.get("/dashboards/{dashboard_id}/data")
+async def dashboard_data(
+    dashboard_id: uuid.UUID,
     request: Request,
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
-    note = await service.add_note(
-        session, viewer, request.app.state.platform, body.text, body.model,
-        request.app.state.settings,
-    )
-    return {"note": note}
+    return await service.dashboard_data(session, viewer, request.app.state.storage, dashboard_id)
 
 
-@router.delete("/notes/{note_id}", status_code=204)
-async def delete_note(
-    note_id: int, viewer: Viewer = Depends(get_viewer), session: AsyncSession = Depends(db)
+@router.post("/dashboards/{dashboard_id}/ops")
+async def edit(
+    dashboard_id: uuid.UUID,
+    body: OpsBody,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return {
+        "dashboard": await service.apply_ops(
+            session, viewer, dashboard_id, body.ops, body.base_version
+        )
+    }
+
+
+@router.post("/dashboards/{dashboard_id}/undo")
+async def undo(
+    dashboard_id: uuid.UUID,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return {"dashboard": await service.move_version(session, viewer, dashboard_id, -1)}
+
+
+@router.post("/dashboards/{dashboard_id}/redo")
+async def redo(
+    dashboard_id: uuid.UUID,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return {"dashboard": await service.move_version(session, viewer, dashboard_id, 1)}
+
+
+@router.delete("/dashboards/{dashboard_id}", status_code=204)
+async def delete_dashboard(
+    dashboard_id: uuid.UUID,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
 ) -> Response:
-    await service.delete_note(session, viewer, note_id)
+    await service.delete_dashboard(session, viewer, request.app.state.storage, dashboard_id)
     return Response(status_code=204)

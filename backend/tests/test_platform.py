@@ -13,8 +13,9 @@ from sqlalchemy import select
 
 from app.core.config import Settings
 from app.main import create_app
-from app.tableau_builder.models import Note
+from app.tableau_builder.models import Dashboard, DashboardVersion, Dataset
 from tests.conftest import JWKS_URL, ORG_A, ORG_B, PEOPLE
+from tests.helpers import SAMPLE_CSV
 
 
 async def test_health_reports_contract_version(client):
@@ -125,24 +126,37 @@ async def _send_event(client, signer, event_type: str, subject: uuid.UUID):
     )
 
 
+async def _upload(client, headers) -> dict:
+    files = {"file": ("orders.csv", SAMPLE_CSV.read_bytes(), "text/csv")}
+    response = await client.post("/datasets", files=files, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
 async def test_organization_deleted_removes_only_that_organization(client, as_, signer, db):
-    await client.post("/notes", json={"text": "Org A keeps this note"}, headers=as_("ana"))
-    await client.post(
-        "/notes", json={"text": "Org B keeps this note"}, headers=as_("cat", org=ORG_B)
-    )
+    await _upload(client, as_("ana"))
+    await _upload(client, as_("cat", org=ORG_B))
+    storage = client.app.state.storage
     response = await _send_event(client, signer, "organization.deleted", ORG_A)
     assert response.status_code == 200
     async with db() as session:
-        assert (await session.scalars(select(Note.org_id))).all() == [ORG_B]
+        for table in (Dataset, Dashboard, DashboardVersion):
+            assert (await session.scalars(select(table.org_id))).all() == [ORG_B]
+    assert not storage.org_dir(ORG_A).exists()
+    assert storage.org_dir(ORG_B).exists()
+    # Safe to receive twice.
+    assert (await _send_event(client, signer, "organization.deleted", ORG_A)).status_code == 200
 
 
-async def test_user_deleted_keeps_notes_without_the_name(client, as_, signer, db):
-    await client.post("/notes", json={"text": "Ana wrote this note"}, headers=as_("ana"))
+async def test_user_deleted_removes_their_private_dashboards(client, as_, signer, db):
+    await _upload(client, as_("ana"))
+    await _upload(client, as_("bea"))
     response = await _send_event(client, signer, "user.deleted", PEOPLE["ana"])
     assert response.status_code == 200
     async with db() as session:
-        note = await session.scalar(select(Note))
-        assert note.author_name == "Deleted user"
+        owners = (await session.scalars(select(Dashboard.owner_user_id))).all()
+        assert owners == [PEOPLE["bea"]]
+        assert len((await session.scalars(select(Dataset))).all()) == 1
 
 
 async def test_an_unsigned_event_is_refused(client):

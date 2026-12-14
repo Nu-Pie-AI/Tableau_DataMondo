@@ -18,8 +18,11 @@ from app.tableau_builder.spec import (
     GRID_COLUMNS,
     MAX_CHARTS,
     PALETTES,
+    Agg,
     Chart,
+    ChartType,
     ColorEncoding,
+    DatePart,
     Filter,
     Position,
     Sort,
@@ -51,7 +54,7 @@ class RemoveChart(Op):
 class SetChartType(Op):
     op: Literal["set_chart_type"]
     chart_id: str
-    type: Chart.model_fields["type"].annotation  # type: ignore[valid-type]
+    type: ChartType
 
 
 class SetField(Op):
@@ -59,8 +62,8 @@ class SetField(Op):
     chart_id: str
     axis: Literal["x", "y"]
     field: str | None = Field(max_length=200)
-    agg: YEncoding.model_fields["agg"].annotation | None = None  # type: ignore[valid-type]
-    date_part: XEncoding.model_fields["date_part"].annotation = None  # type: ignore[valid-type]
+    agg: Agg | None = None
+    date_part: DatePart | None = None
 
 
 class SetColor(Op):
@@ -106,8 +109,17 @@ class SetTheme(Op):
 
 
 AnyOp = Annotated[
-    AddChart | RemoveChart | SetChartType | SetField | SetColor | SetSort | AddFilter
-    | RemoveFilter | SetTitle | MoveChart | SetTheme,
+    AddChart
+    | RemoveChart
+    | SetChartType
+    | SetField
+    | SetColor
+    | SetSort
+    | AddFilter
+    | RemoveFilter
+    | SetTitle
+    | MoveChart
+    | SetTheme,
     Field(discriminator="op"),
 ]
 OPS = TypeAdapter(list[AnyOp])
@@ -224,9 +236,7 @@ def check_chart(chart: Chart, cols: dict[str, dict[str, Any]], where: str) -> li
         if chart.x is not None and color["name"] == chart.x.field:
             problems.append(f"{where}: color field is the same as x")
     if chart.color.value is not None and chart.color.value.lower() not in PALETTES["tableau10"]:
-        problems.append(
-            f"{where}: color value must be one of {', '.join(PALETTES['tableau10'])}"
-        )
+        problems.append(f"{where}: color value must be one of {', '.join(PALETTES['tableau10'])}")
 
     for index, f in enumerate(chart.filters):
         problems += check_filter(f, cols, f"{where}.filters[{index}]")
@@ -256,8 +266,7 @@ def check_filter(f: Filter, cols: dict[str, dict[str, Any]], where: str) -> list
             missing = [str(v) for v in f.values if str(v) not in known]
             if missing:
                 problems.append(
-                    f"{where}: {', '.join(repr(m) for m in missing[:5])} not found in "
-                    f"{f.field!r}"
+                    f"{where}: {', '.join(repr(m) for m in missing[:5])} not found in {f.field!r}"
                 )
     elif f.op == "between":
         if f.min is None and f.max is None:
@@ -456,9 +465,7 @@ def _apply_one(spec: Spec, op: Any, cols: dict[str, dict[str, Any]], where: str)
     return problems
 
 
-def apply(
-    spec: Spec, ops: list[Any], profile: dict[str, Any]
-) -> tuple[Spec | None, list[str]]:
+def apply(spec: Spec, ops: list[Any], profile: dict[str, Any]) -> tuple[Spec | None, list[str]]:
     """The spec after ``ops`` (all or nothing), or None and the problems."""
     cols = {c["name"]: c for c in profile["columns"]}
     new = spec.model_copy(deep=True)

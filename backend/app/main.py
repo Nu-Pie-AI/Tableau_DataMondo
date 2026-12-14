@@ -30,6 +30,7 @@ from app.core.config import Settings
 from app.core.exceptions import error_response, register_exception_handlers
 from app.tableau_builder import events
 from app.tableau_builder.router import router as feature_router
+from app.tableau_builder.storage import Storage
 
 SessionFactory = async_sessionmaker[AsyncSession]
 
@@ -77,6 +78,7 @@ def create_app(
         app.state.session_factory = factory
         app.state.platform = client
         app.state.key_set = key_set
+        app.state.storage = Storage(settings.storage_root)
         app.state.pass_verifier = PassVerifier(key_set, settings.agent_slug)
         app.state.event_verifier = EventVerifier(key_set, settings.agent_slug)
         try:
@@ -154,9 +156,9 @@ def create_app(
         factory = request.app.state.session_factory
         subject = event.subject_id
         if event.type == "organization.deleted" and subject is not None:
-            await events.delete_organization(factory, subject)
+            await events.delete_organization(factory, request.app.state.storage, subject)
         elif event.type == "user.deleted" and subject is not None:
-            await events.forget_user(factory, subject)
+            await events.forget_user(factory, request.app.state.storage, subject)
         return JSONResponse({"ok": True, "event_id": event.id})
 
     app.include_router(feature_router)

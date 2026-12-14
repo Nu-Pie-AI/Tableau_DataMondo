@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
@@ -27,6 +28,15 @@ class Settings(BaseSettings):
     # How much a thinking model may think before answering ("" sends none).
     ai_thinking_level: Literal["", "minimal", "low", "medium", "high"] = "low"
     port: int = 8120
+    # Uploaded files and built workbooks, under org/<org_id>/. Deployed: a Cloud Storage bucket
+    # mounted into Cloud Run as a volume; locally: a folder.
+    storage_dir: str = "data"
+    # Largest upload accepted, in bytes.
+    max_upload_bytes: int = Field(default=50 * 1024 * 1024, ge=1024)
+
+    @property
+    def storage_root(self) -> Path:
+        return Path(self.storage_dir).resolve()
 
     @property
     def jwks_url(self) -> str:

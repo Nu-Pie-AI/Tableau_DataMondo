@@ -1,88 +1,317 @@
-"""The example feature's rules (docs/spec.md section 4). Every query is scoped to the
-viewer's organization."""
+"""Tableau Builder rules (docs/spec.md section 4). Every query is scoped to the viewer's
+organization and, since dashboards are private in v1, to the viewer."""
 
 from __future__ import annotations
 
+import asyncio
+import datetime as dt
+import logging
+import uuid
+from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import Viewer
-from app.core.ai_step import run_ai_step
-from app.core.config import Settings
 from app.core.exceptions import AppException
-from app.tableau_builder.ai import MAX_TITLE, SUMMARY
-from app.tableau_builder.models import Note
+from app.tableau_builder import ingest, ops, query, rules
+from app.tableau_builder.models import ChatMessage, Dashboard, DashboardVersion, Dataset
+from app.tableau_builder.profile import profile_parquet
+from app.tableau_builder.spec import Spec
+from app.tableau_builder.storage import Storage
 
-MIN_TEXT = 10
-MAX_TEXT = 2000
+log = logging.getLogger(__name__)
+
+KEEP_UPLOADS = dt.timedelta(days=30)
+PARQUET = "data.parquet"
 
 
-def note_view(note: Note, viewer: Viewer) -> dict[str, Any]:
+# ---- Views ---------------------------------------------------------------------------------
+
+
+def dataset_view(dataset: Dataset) -> dict[str, Any]:
     return {
-        "id": note.id,
-        "author": {"user_id": str(note.author_user_id), "display_name": note.author_name},
-        "text": note.text,
-        "title": note.title,
-        "tags": note.tags,
-        "ai_checked": note.ai_checked,
-        "created_at": note.created_at.isoformat(),
-        "can_delete": viewer.is_admin or note.author_user_id == viewer.user_id,
+        "id": str(dataset.id),
+        "file_name": dataset.file_name,
+        "sheet": dataset.sheet,
+        "sheets": dataset.sheets,
+        "row_count": dataset.row_count,
+        "profile": dataset.profile,
     }
 
 
-def _first_words(text: str) -> str:
-    title = " ".join(text.split()[:8])
-    return title if len(title) <= MAX_TITLE else title[: MAX_TITLE - 1] + "…"
+def dashboard_view(dashboard: Dashboard, dataset: Dataset, spec: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(dashboard.id),
+        "title": dashboard.title,
+        "version": dashboard.current_version,
+        "latest_version": dashboard.latest_version,
+        "can_undo": dashboard.current_version > 1,
+        "can_redo": dashboard.current_version < dashboard.latest_version,
+        "spec": spec,
+        "dataset": dataset_view(dataset),
+        "updated_at": dashboard.updated_at.isoformat() if dashboard.updated_at else None,
+    }
 
 
-async def list_notes(session: AsyncSession, viewer: Viewer, limit: int) -> list[dict[str, Any]]:
-    notes = await session.scalars(
-        select(Note)
-        .where(Note.org_id == viewer.org_id)
-        .order_by(Note.created_at.desc(), Note.id.desc())
-        .limit(limit)
+# ---- Loading -------------------------------------------------------------------------------
+
+
+async def load(
+    session: AsyncSession, viewer: Viewer, dashboard_id: uuid.UUID, *, lock: bool = False
+) -> tuple[Dashboard, Dataset]:
+    stmt = select(Dashboard).where(
+        Dashboard.id == dashboard_id,
+        Dashboard.org_id == viewer.org_id,
+        Dashboard.owner_user_id == viewer.user_id,
     )
-    return [note_view(n, viewer) for n in notes]
+    if lock:
+        stmt = stmt.with_for_update()
+    dashboard = await session.scalar(stmt)
+    if dashboard is None:
+        raise AppException("dashboard_not_found", "This dashboard doesn't exist.", 404)
+    dataset = await session.scalar(
+        select(Dataset).where(Dataset.id == dashboard.dataset_id, Dataset.org_id == viewer.org_id)
+    )
+    if dataset is None:  # pragma: no cover: foreign key
+        raise AppException("dataset_not_found", "This file doesn't exist any more.", 404)
+    return dashboard, dataset
 
 
-async def add_note(
+async def spec_of(session: AsyncSession, dashboard: Dashboard, version: int | None = None) -> Spec:
+    row = await session.scalar(
+        select(DashboardVersion).where(
+            DashboardVersion.dashboard_id == dashboard.id,
+            DashboardVersion.org_id == dashboard.org_id,
+            DashboardVersion.version == (version or dashboard.current_version),
+        )
+    )
+    if row is None:  # pragma: no cover
+        raise AppException("dashboard_not_found", "This dashboard version doesn't exist.", 404)
+    return Spec.model_validate(row.spec)
+
+
+def parquet_path(storage: Storage, dataset: Dataset) -> Path:
+    return storage.absolute(dataset.storage_path) / PARQUET
+
+
+# ---- Upload --------------------------------------------------------------------------------
+
+
+async def create_dataset(
     session: AsyncSession,
     viewer: Viewer,
-    platform: Any,
-    text: str,
-    model: str | None,
-    settings: Settings,
+    storage: Storage,
+    data: bytes,
+    file_name: str,
+    sheet: str | None,
+    first_spec: Any = None,
 ) -> dict[str, Any]:
-    text = text.strip()
-    if not MIN_TEXT <= len(text) <= MAX_TEXT:
-        raise AppException(
-            "note_length", f"Write between {MIN_TEXT} and {MAX_TEXT} characters.", 422
-        )
-    summary = await run_ai_step(
-        session, viewer, platform, SUMMARY, text, model=model, settings=settings
-    )
-    note = Note(
+    """Read, profile and store an upload, then build its first dashboard.
+
+    ``first_spec(profile, dataset_id, file_name)`` answers ``(spec, source)``; by default the
+    rule-based dashboard.
+    """
+    name = (file_name or "").strip().replace("\\", "/").rsplit("/", 1)[-1][:255] or "upload.csv"
+    ext = ingest.extension_of(name)
+    dataset_id = uuid.uuid4()
+    folder = storage.dataset_dir(viewer.org_id, dataset_id)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"source{ext}").write_bytes(data)
+        read = await asyncio.to_thread(ingest.to_parquet, data, name, folder / PARQUET, sheet)
+        profile = await asyncio.to_thread(profile_parquet, folder / PARQUET)
+        if first_spec is None:
+            spec, source = rules.build(profile, str(dataset_id), name), "rules"
+        else:
+            spec, source = await first_spec(profile, str(dataset_id), name)
+    except BaseException:
+        storage.remove(folder)
+        raise
+
+    now = dt.datetime.now(dt.UTC)
+    dataset = Dataset(
+        id=dataset_id,
         org_id=viewer.org_id,
-        author_user_id=viewer.user_id,
-        author_name=(viewer.name or "Unknown colleague")[:200],
-        text=text,
-        title=summary.title if summary else _first_words(text),
-        tags=summary.tags if summary else [],
-        ai_checked=summary is not None,
+        owner_user_id=viewer.user_id,
+        file_name=name,
+        sheet=read.sheet,
+        sheets=read.sheets,
+        size_bytes=len(data),
+        row_count=read.rows,
+        profile=profile,
+        storage_path=storage.relative(folder),
+        expires_at=now + KEEP_UPLOADS,
     )
-    session.add(note)
+    dashboard = Dashboard(
+        id=uuid.uuid4(),
+        org_id=viewer.org_id,
+        owner_user_id=viewer.user_id,
+        dataset_id=dataset_id,
+        title=spec.title,
+        current_version=1,
+        latest_version=1,
+        updated_at=now,
+    )
+    session.add(dataset)
     await session.flush()
-    await session.refresh(note)
-    return note_view(note, viewer)
+    session.add(dashboard)
+    await session.flush()
+    spec_json = spec.model_dump(mode="json")
+    session.add(
+        DashboardVersion(
+            org_id=viewer.org_id,
+            dashboard_id=dashboard.id,
+            version=1,
+            spec=spec_json,
+            source=source,
+            user_id=viewer.user_id,
+        )
+    )
+    await session.flush()
+    return {
+        "dataset": dataset_view(dataset),
+        "dashboard": dashboard_view(dashboard, dataset, spec_json),
+    }
 
 
-async def delete_note(session: AsyncSession, viewer: Viewer, note_id: int) -> None:
-    note = await session.get(Note, note_id)
-    # Another organization's note is "not found", never "forbidden": it doesn't exist here.
-    if note is None or note.org_id != viewer.org_id:
-        raise AppException("note_not_found", "This note doesn't exist.", 404)
-    if not (viewer.is_admin or note.author_user_id == viewer.user_id):
-        raise AppException("not_your_note", "Only the author or an admin can delete it.", 403)
-    await session.delete(note)
+# ---- Reading -------------------------------------------------------------------------------
+
+
+async def list_dashboards(session: AsyncSession, viewer: Viewer) -> list[dict[str, Any]]:
+    rows = await session.execute(
+        select(Dashboard, Dataset.file_name)
+        .join(Dataset, Dataset.id == Dashboard.dataset_id)
+        .where(Dashboard.org_id == viewer.org_id, Dashboard.owner_user_id == viewer.user_id)
+        .order_by(Dashboard.updated_at.desc())
+        .limit(200)
+    )
+    return [
+        {
+            "id": str(d.id),
+            "title": d.title,
+            "file_name": file_name,
+            "updated_at": d.updated_at.isoformat(),
+        }
+        for d, file_name in rows
+    ]
+
+
+async def get_dashboard(
+    session: AsyncSession, viewer: Viewer, dashboard_id: uuid.UUID
+) -> dict[str, Any]:
+    dashboard, dataset = await load(session, viewer, dashboard_id)
+    spec = await spec_of(session, dashboard)
+    return dashboard_view(dashboard, dataset, spec.model_dump(mode="json"))
+
+
+async def dashboard_data(
+    session: AsyncSession, viewer: Viewer, storage: Storage, dashboard_id: uuid.UUID
+) -> dict[str, Any]:
+    dashboard, dataset = await load(session, viewer, dashboard_id)
+    spec = await spec_of(session, dashboard)
+    charts = await asyncio.to_thread(
+        query.dashboard_data, spec, dataset.profile, parquet_path(storage, dataset)
+    )
+    return {"version": dashboard.current_version, "charts": charts}
+
+
+# ---- Changing ------------------------------------------------------------------------------
+
+
+async def save_version(
+    session: AsyncSession, viewer: Viewer, dashboard: Dashboard, spec: Spec, source: str
+) -> None:
+    """A new version after the current one; versions above it (undone edits) are dropped."""
+    await session.execute(
+        delete(DashboardVersion).where(
+            DashboardVersion.dashboard_id == dashboard.id,
+            DashboardVersion.version > dashboard.current_version,
+        )
+    )
+    version = dashboard.current_version + 1
+    session.add(
+        DashboardVersion(
+            org_id=viewer.org_id,
+            dashboard_id=dashboard.id,
+            version=version,
+            spec=spec.model_dump(mode="json"),
+            source=source,
+            user_id=viewer.user_id,
+        )
+    )
+    dashboard.current_version = version
+    dashboard.latest_version = version
+    dashboard.title = spec.title
+    dashboard.updated_at = dt.datetime.now(dt.UTC)
+    await session.flush()
+
+
+def check_base(dashboard: Dashboard, base_version: int) -> None:
+    if base_version != dashboard.current_version:
+        raise AppException(
+            "version_conflict",
+            "This dashboard changed in another window. Reload to see the latest version.",
+            409,
+        )
+
+
+async def apply_ops(
+    session: AsyncSession,
+    viewer: Viewer,
+    dashboard_id: uuid.UUID,
+    raw_ops: Any,
+    base_version: int,
+) -> dict[str, Any]:
+    """Click edits: operations from the screen, no AI."""
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True)
+    check_base(dashboard, base_version)
+    parsed, problems = ops.parse_ops(raw_ops)
+    if not problems:
+        current = await spec_of(session, dashboard)
+        new, problems = ops.apply(current, parsed, dataset.profile)
+    if problems:
+        raise AppException(
+            "invalid_edit", "That change doesn't fit this chart: " + "; ".join(problems[:3]), 422
+        )
+    assert new is not None
+    await save_version(session, viewer, dashboard, new, "click")
+    return dashboard_view(dashboard, dataset, new.model_dump(mode="json"))
+
+
+async def move_version(
+    session: AsyncSession, viewer: Viewer, dashboard_id: uuid.UUID, step: int
+) -> dict[str, Any]:
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True)
+    target = dashboard.current_version + step
+    if target < 1:
+        raise AppException("nothing_to_undo", "There is nothing to undo.", 409)
+    if target > dashboard.latest_version:
+        raise AppException("nothing_to_redo", "There is nothing to redo.", 409)
+    dashboard.current_version = target
+    spec = await spec_of(session, dashboard)
+    dashboard.title = spec.title
+    dashboard.updated_at = dt.datetime.now(dt.UTC)
+    await session.flush()
+    return dashboard_view(dashboard, dataset, spec.model_dump(mode="json"))
+
+
+async def delete_dashboard(
+    session: AsyncSession, viewer: Viewer, storage: Storage, dashboard_id: uuid.UUID
+) -> None:
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True)
+    await session.execute(delete(ChatMessage).where(ChatMessage.dashboard_id == dashboard.id))
+    await session.execute(
+        delete(DashboardVersion).where(DashboardVersion.dashboard_id == dashboard.id)
+    )
+    await session.delete(dashboard)
+    await session.flush()
+    storage.remove(storage.export_dir(viewer.org_id, dashboard.id))
+    others = await session.scalar(
+        select(func.count()).select_from(Dashboard).where(Dashboard.dataset_id == dataset.id)
+    )
+    if not others:
+        await session.delete(dataset)
+        await session.flush()
+        storage.remove(storage.absolute(dataset.storage_path))

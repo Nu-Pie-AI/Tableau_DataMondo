@@ -1,13 +1,15 @@
 # Tableau Builder: plan
 
+The template's steps, cut into the five phases of the plan doc (https://claude.ai/artifact/HXqDjh7WCtVamTyyctJgdn): 1 foundation (steps 1 to 3 without AI), 2 Tableau writer, 3 preview and AI first dashboard (steps 4 and 5), 4 editing, 5 full chart set and release (steps 6 to 8).
+
 Each step ends with tests passing and a local commit. Nothing is pushed until asked. Mark a step done here when it is.
 
 | Step | What | State |
 |---|---|---|
 | 0. Start | Created from the agent template. The example feature (team notes) runs: backend tests, screen tests, the contract check | **Done** |
-| 1. Spec | Write `docs/spec.md` for this agent: who uses it, data, routes and rules, AI steps (what the model decides and what code checks), deletion events, screens. Same sections, as concretely as the example. Fill in `agent.json` (name, description, icon, capabilities) | Not started |
-| 2. Data | Replace `app/tableau_builder/models.py` with the spec's tables (each with `org_id`). Replace the initial migration in `backend/migrations/versions/` (nothing is deployed yet), or add one chained on it. List every table in `events.py` | Not started |
-| 3. Rules and routes | `service.py` (rules, organization-scoped queries), `router.py` (routes, `get_viewer` / `get_admin`), with tests in `backend/tests/`. Keep `test_platform.py`, updating its event tests to the new tables | Not started |
+| 1. Spec | Write `docs/spec.md` for this agent: who uses it, data, routes and rules, AI steps (what the model decides and what code checks), deletion events, screens. Same sections, as concretely as the example. Fill in `agent.json` (name, description, icon, capabilities) | **Done** (14 Dec 2026) |
+| 2. Data | Replace `app/tableau_builder/models.py` with the spec's tables (each with `org_id`). Replace the initial migration in `backend/migrations/versions/` (nothing is deployed yet), or add one chained on it. List every table in `events.py` | **Done** (14 Dec 2026) |
+| 3. Rules and routes | `service.py` (rules, organization-scoped queries), `router.py` (routes, `get_viewer` / `get_admin`), with tests in `backend/tests/`. Keep `test_platform.py`, updating its event tests to the new tables | **Done** for upload, profile, DuckDB data, rule-based dashboard, click edits, undo and redo (14 Dec 2026). Chat and export come with phases 2 to 4 |
 | 4. AI steps | One `AiStep` per decision in `ai.py`: a tool, instructions, and a `check` that verifies the answer against evidence. Test the checks, a repair, and the no-AI path. Try it through the stand-in with a real model | Not started |
 | 5. Screen | Replace `frontend/src/App.tsx` and `types.ts`, add calls to `api.ts`. Loading, error and empty states; light and dark; phone width. Check it in `/dev-host` | Not started |
 | 6. Ready for dev | Update the feature checks in `deploy/contract_check.py` (one write, one read, another organization, deletion). Build the image and run the check (`deploy/README.md`) | Not started |

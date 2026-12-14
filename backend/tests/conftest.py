@@ -161,12 +161,18 @@ def platform() -> FakePlatform:
 
 
 @pytest.fixture
-async def client(db, platform, signer) -> AsyncIterator[AsyncClient]:
+async def client(db, platform, signer, tmp_path) -> AsyncIterator[AsyncClient]:
     jwks = httpx.AsyncClient(
         transport=httpx.MockTransport(lambda _: httpx.Response(200, json=signer.jwks()))
     )
     app = create_app(
-        Settings(_env_file=None, app_env="test", database_url=None, agent_slug=SLUG),
+        Settings(
+            _env_file=None,
+            app_env="test",
+            database_url=None,
+            agent_slug=SLUG,
+            storage_dir=str(tmp_path / "storage"),
+        ),
         session_factory=db,
         platform=platform,
         keys=KeySet(JWKS_URL, http=jwks),

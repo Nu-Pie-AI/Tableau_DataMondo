@@ -1,0 +1,601 @@
+Order ID,Order Date,Region,State,Category,Sales,Profit,Quantity,Discount
+ORD-10000,2025-03-19,Central,Texas,Furniture,1895.99,521.19,2,
+ORD-10001,2025-11-05,Central,Texas,Furniture,1167.66,-280.05,7,0
+ORD-10002,2025-05-19,East,New York,Technology,185.97,-39.67,4,0.2
+ORD-10003,2025-03-23,West,California,Furniture,1156.32,-309.19,14,0
+ORD-10004,2023-08-30,Central,Illinois,Technology,841.18,228.2,3,0
+ORD-10005,2023-05-09,East,New York,Technology,747.93,-116.55,11,0.2
+ORD-10006,2025-08-11,South,Georgia,Office Supplies,1555.57,-140.26,13,0
+ORD-10007,2024-09-06,East,Ohio,Office Supplies,168.3,35.45,5,0.2
+ORD-10008,2025-05-06,West,California,Office Supplies,240.54,-46.57,8,0.1
+ORD-10009,2023-06-08,West,Washington,Technology,1924.23,485.61,14,0.1
+ORD-10010,2025-10-14,Central,Illinois,Furniture,1392.11,400.9,5,0.1
+ORD-10011,2024-09-26,West,Washington,Technology,126.04,49.81,14,0.1
+ORD-10012,2024-12-11,Central,Texas,Office Supplies,1434.67,-73.42,10,0
+ORD-10013,2024-08-11,South,Florida,Technology,122.61,-15.53,7,0.1
+ORD-10014,2025-04-02,West,Washington,Office Supplies,336.9,107.26,14,0.1
+ORD-10015,2025-01-04,Central,Illinois,Furniture,1414.26,-274.87,3,0
+ORD-10016,2023-01-25,East,Ohio,Technology,1318.74,-227.3,5,0
+ORD-10017,2025-01-26,East,Ohio,Furniture,840.8,154.16,9,0.2
+ORD-10018,2025-03-14,West,Oregon,Office Supplies,916.0,-22.09,8,0.2
+ORD-10019,2023-05-18,South,Florida,Office Supplies,129.18,-24.08,6,0.2
+ORD-10020,2023-11-06,West,Washington,Furniture,209.25,76.22,10,0
+ORD-10021,2025-02-09,West,California,Technology,1749.29,-215.9,6,0.2
+ORD-10022,2023-08-25,Central,Illinois,Office Supplies,950.93,34.5,5,0
+ORD-10023,2024-12-02,East,Ohio,Office Supplies,208.86,58.52,3,0.2
+ORD-10024,2025-12-17,West,Oregon,Furniture,414.4,75.85,1,0.2
+ORD-10025,2023-07-06,Central,Illinois,Technology,1957.11,-84.76,3,0.1
+ORD-10026,2025-10-26,East,Ohio,Technology,1067.52,-153.58,13,0
+ORD-10027,2024-04-09,East,New York,Technology,1637.57,73.6,12,0
+ORD-10028,2025-08-25,West,Oregon,Furniture,1581.28,292.17,6,0.1
+ORD-10029,2025-01-16,Central,Texas,Furniture,1910.23,-436.47,8,0
+ORD-10030,2023-01-04,Central,Illinois,Technology,412.72,-24.43,11,0
+ORD-10031,2024-02-13,West,Oregon,Furniture,1820.01,6.82,11,0.1
+ORD-10032,2025-03-21,West,Oregon,Office Supplies,1602.64,353.14,2,0.2
+ORD-10033,2023-09-18,East,New York,Furniture,344.16,39.09,8,0.2
+ORD-10034,2025-08-29,East,Ohio,Furniture,1225.09,102.98,3,0
+ORD-10035,2023-07-30,West,Washington,Technology,1599.72,565.56,7,0
+ORD-10036,2024-03-11,East,Ohio,Technology,60.85,-8.01,10,0.1
+ORD-10037,2023-09-26,Central,Texas,Technology,1090.98,-57.11,8,0.2
+ORD-10038,2025-10-24,South,Florida,Technology,1655.14,-320.62,9,0
+ORD-10039,2023-01-09,South,Florida,Furniture,1554.13,-312.24,10,0.2
+ORD-10040,2024-10-29,West,Washington,Technology,1115.17,79.74,8,0
+ORD-10041,2024-07-21,West,California,Furniture,500.75,27.74,9,0
+ORD-10042,2025-11-01,West,Washington,Technology,889.28,-142.66,5,0.1
+ORD-10043,2024-05-22,South,Georgia,Technology,1017.96,330.76,4,0.1
+ORD-10044,2025-03-14,East,Ohio,Office Supplies,836.19,-208.39,4,0.1
+ORD-10045,2024-09-12,West,California,Furniture,429.32,153.55,11,0.2
+ORD-10046,2023-10-09,Central,Illinois,Furniture,290.24,64.63,2,0.1
+ORD-10047,2024-04-03,South,Florida,Technology,329.78,0.68,9,0.1
+ORD-10048,2024-12-31,Central,Illinois,Furniture,845.45,173.74,1,0.1
+ORD-10049,2023-02-07,South,Georgia,Office Supplies,883.71,54.97,5,0.2
+ORD-10050,2024-04-13,West,California,Furniture,230.14,-26.26,1,
+ORD-10051,2023-09-23,East,Ohio,Technology,544.54,148.81,5,0.1
+ORD-10052,2025-11-20,East,Ohio,Technology,1075.51,-76.43,5,0
+ORD-10053,2023-05-29,East,Ohio,Furniture,853.51,123.0,13,0.1
+ORD-10054,2024-03-31,West,California,Office Supplies,1218.31,370.3,8,0
+ORD-10055,2025-05-05,Central,Illinois,Technology,1988.64,-416.7,9,0.2
+ORD-10056,2023-11-27,East,Ohio,Furniture,1876.56,-325.02,5,0.2
+ORD-10057,2024-02-26,Central,Illinois,Office Supplies,1064.52,53.29,3,0.1
+ORD-10058,2024-05-27,Central,Texas,Furniture,1608.34,-461.75,9,0.2
+ORD-10059,2024-05-18,East,Ohio,Furniture,1030.9,165.79,11,0.1
+ORD-10060,2025-03-16,South,Georgia,Technology,1094.08,-163.43,4,0.1
+ORD-10061,2023-10-14,East,Ohio,Office Supplies,1665.41,645.04,14,0
+ORD-10062,2024-06-07,West,Oregon,Furniture,146.09,-38.16,11,0.1
+ORD-10063,2024-08-23,Central,Texas,Office Supplies,1199.56,-204.23,5,0.1
+ORD-10064,2024-11-04,West,Washington,Office Supplies,530.17,-68.33,5,0
+ORD-10065,2024-11-17,Central,Illinois,Furniture,370.0,11.93,9,0.2
+ORD-10066,2023-01-11,East,New York,Office Supplies,500.12,136.0,3,0.1
+ORD-10067,2024-09-05,West,Oregon,Technology,790.99,-108.39,10,0.2
+ORD-10068,2025-03-08,East,Ohio,Technology,1316.8,512.64,3,0.1
+ORD-10069,2025-11-16,East,Ohio,Technology,92.36,17.62,9,0
+ORD-10070,2024-04-15,West,California,Furniture,1653.69,-447.65,11,0.1
+ORD-10071,2025-07-13,West,Washington,Furniture,756.35,105.46,11,0.2
+ORD-10072,2023-01-07,East,Ohio,Furniture,981.14,219.57,9,0.2
+ORD-10073,2023-05-16,West,Washington,Technology,1320.3,41.85,13,0
+ORD-10074,2024-02-25,Central,Texas,Technology,473.4,73.35,8,0.1
+ORD-10075,2024-08-11,South,Florida,Technology,158.1,22.6,4,0
+ORD-10076,2024-09-15,East,New York,Furniture,666.89,25.14,8,0.1
+ORD-10077,2025-09-29,West,Oregon,Technology,1385.91,85.34,8,0.1
+ORD-10078,2024-02-13,South,Georgia,Furniture,1535.5,545.68,1,0.1
+ORD-10079,2025-11-03,South,Georgia,Office Supplies,157.55,-4.6,4,0
+ORD-10080,2025-12-09,West,Oregon,Office Supplies,287.77,-59.62,14,0.2
+ORD-10081,2025-01-17,Central,Texas,Office Supplies,1774.29,582.67,8,0.1
+ORD-10082,2025-10-03,West,Washington,Office Supplies,322.34,-5.22,12,0
+ORD-10083,2024-10-09,South,Florida,Office Supplies,691.2,-206.52,13,0.1
+ORD-10084,2024-02-05,South,Florida,Technology,244.48,-23.74,6,0
+ORD-10085,2023-06-06,South,Georgia,Office Supplies,783.37,179.36,14,0
+ORD-10086,2024-08-07,Central,Texas,Furniture,207.91,78.95,7,0.2
+ORD-10087,2025-02-03,Central,Illinois,Furniture,383.75,102.99,11,0.1
+ORD-10088,2023-04-12,East,Ohio,Office Supplies,1440.55,187.91,3,0.2
+ORD-10089,2023-09-18,Central,Texas,Office Supplies,973.72,-9.34,5,0.1
+ORD-10090,2024-06-16,Central,Illinois,Technology,1479.37,-196.66,8,0.2
+ORD-10091,2023-11-28,South,Florida,Furniture,243.89,12.3,13,0.1
+ORD-10092,2024-11-12,East,Ohio,Office Supplies,908.71,-183.82,4,0
+ORD-10093,2023-07-06,West,Oregon,Furniture,353.52,-14.91,13,0.2
+ORD-10094,2025-04-25,East,Ohio,Office Supplies,1775.07,394.22,4,0.1
+ORD-10095,2023-05-08,Central,Illinois,Office Supplies,679.72,69.33,6,0
+ORD-10096,2024-05-23,East,Ohio,Office Supplies,189.73,28.85,7,0.1
+ORD-10097,2025-05-20,West,Washington,Office Supplies,258.86,97.8,8,0
+ORD-10098,2025-12-17,West,Oregon,Office Supplies,786.08,-99.1,2,0
+ORD-10099,2023-08-12,East,Ohio,Furniture,308.38,26.54,1,0
+ORD-10100,2023-03-18,East,Ohio,Furniture,468.99,64.97,9,
+ORD-10101,2023-08-18,South,Florida,Furniture,1398.67,-125.54,10,0
+ORD-10102,2023-01-03,South,Florida,Technology,525.46,-46.73,8,0.1
+ORD-10103,2024-05-11,Central,Illinois,Technology,1290.93,-175.13,4,0
+ORD-10104,2024-09-21,South,Florida,Furniture,1410.78,-231.54,11,0.2
+ORD-10105,2024-04-11,South,Georgia,Office Supplies,166.78,-23.56,1,0.2
+ORD-10106,2025-01-12,Central,Illinois,Furniture,1438.07,-424.62,5,0.2
+ORD-10107,2024-02-15,West,Oregon,Furniture,414.41,-57.37,4,0.1
+ORD-10108,2025-10-12,Central,Texas,Furniture,222.47,8.8,11,0
+ORD-10109,2023-04-22,East,New York,Furniture,1844.24,704.29,3,0.1
+ORD-10110,2024-01-13,West,Oregon,Office Supplies,1421.17,467.16,6,0.2
+ORD-10111,2023-12-06,West,Oregon,Furniture,1995.07,-339.44,9,0.2
+ORD-10112,2025-02-14,South,Georgia,Office Supplies,68.63,0.67,2,0
+ORD-10113,2024-12-20,West,Oregon,Furniture,563.21,52.26,13,0
+ORD-10114,2024-09-24,South,Georgia,Furniture,716.48,-190.24,8,0
+ORD-10115,2025-07-03,Central,Texas,Office Supplies,1085.35,-48.87,8,0
+ORD-10116,2025-04-08,South,Florida,Office Supplies,499.79,-137.74,2,0
+ORD-10117,2023-05-09,Central,Illinois,Office Supplies,393.91,-43.09,10,0
+ORD-10118,2024-10-10,Central,Illinois,Office Supplies,1494.14,-444.3,13,0.2
+ORD-10119,2024-04-23,West,California,Office Supplies,53.39,10.73,8,0.1
+ORD-10120,2025-10-07,Central,Texas,Office Supplies,1827.52,-314.23,13,0.2
+ORD-10121,2023-11-06,Central,Texas,Office Supplies,1646.4,498.64,8,0.1
+ORD-10122,2025-03-13,West,California,Furniture,1026.21,-14.95,11,0
+ORD-10123,2024-10-29,South,Florida,Office Supplies,1107.43,352.64,2,0.1
+ORD-10124,2025-05-12,West,Oregon,Technology,420.64,160.05,3,0
+ORD-10125,2024-04-26,East,New York,Office Supplies,836.6,-78.94,10,0.1
+ORD-10126,2024-06-17,Central,Texas,Office Supplies,511.84,-64.9,4,0
+ORD-10127,2024-01-21,East,Ohio,Furniture,566.3,-12.88,4,0.2
+ORD-10128,2023-07-25,East,Ohio,Furniture,1301.03,-297.11,8,0
+ORD-10129,2023-03-24,South,Georgia,Furniture,1829.18,-396.11,4,0.2
+ORD-10130,2025-02-01,East,New York,Office Supplies,1860.7,227.25,13,0.2
+ORD-10131,2024-12-17,West,California,Furniture,216.03,-9.05,3,0
+ORD-10132,2023-03-20,East,New York,Furniture,1999.75,546.3,7,0.2
+ORD-10133,2024-10-01,Central,Texas,Furniture,374.36,-104.06,8,0.2
+ORD-10134,2023-07-27,South,Georgia,Technology,131.23,11.17,11,0.2
+ORD-10135,2025-03-25,West,Washington,Office Supplies,1307.85,-17.2,5,0.2
+ORD-10136,2023-04-16,Central,Illinois,Technology,838.6,80.98,6,0.1
+ORD-10137,2025-01-15,South,Florida,Office Supplies,41.34,8.67,4,0
+ORD-10138,2025-05-17,South,Florida,Furniture,1803.75,-28.22,6,0.1
+ORD-10139,2023-04-16,East,New York,Technology,264.3,69.91,7,0
+ORD-10140,2023-12-18,Central,Texas,Office Supplies,1475.81,-150.08,9,0
+ORD-10141,2025-10-01,West,California,Office Supplies,222.04,-46.93,1,0.1
+ORD-10142,2025-03-05,Central,Texas,Technology,111.48,14.97,14,0
+ORD-10143,2024-02-06,East,Ohio,Furniture,1244.0,119.17,1,0.1
+ORD-10144,2023-09-10,East,New York,Furniture,770.23,292.29,14,0
+ORD-10145,2023-03-20,West,Washington,Office Supplies,1768.31,-384.76,10,0.1
+ORD-10146,2024-09-23,Central,Texas,Office Supplies,1299.81,-35.81,6,0.1
+ORD-10147,2023-01-08,South,Georgia,Office Supplies,361.63,-48.94,13,0.2
+ORD-10148,2025-08-27,South,Georgia,Furniture,1673.91,-423.53,6,0.1
+ORD-10149,2025-06-24,Central,Texas,Furniture,187.97,27.35,2,0.2
+ORD-10150,2025-11-13,Central,Texas,Furniture,1556.38,352.43,7,
+ORD-10151,2023-05-16,East,New York,Furniture,56.58,-11.76,8,0.1
+ORD-10152,2024-03-28,East,New York,Office Supplies,1373.84,174.91,5,0
+ORD-10153,2024-07-17,Central,Illinois,Furniture,1793.59,-218.97,8,0
+ORD-10154,2024-05-01,Central,Illinois,Office Supplies,1233.65,-338.29,3,0.1
+ORD-10155,2024-07-23,East,Ohio,Office Supplies,1274.96,-231.89,13,0.1
+ORD-10156,2023-04-10,West,Washington,Office Supplies,1537.69,578.65,8,0.2
+ORD-10157,2025-03-18,West,Washington,Office Supplies,507.8,-58.23,6,0.2
+ORD-10158,2023-06-16,East,Ohio,Furniture,723.7,-127.57,12,0
+ORD-10159,2024-06-03,Central,Illinois,Technology,1640.55,617.13,14,0.2
+ORD-10160,2023-03-11,Central,Texas,Furniture,1467.41,-141.34,11,0.1
+ORD-10161,2023-04-08,South,Florida,Office Supplies,1027.79,-144.83,11,0
+ORD-10162,2024-12-27,West,Oregon,Furniture,113.51,7.51,9,0
+ORD-10163,2023-10-01,South,Florida,Office Supplies,1169.26,159.9,8,0
+ORD-10164,2024-05-13,East,New York,Office Supplies,33.15,-7.72,11,0
+ORD-10165,2024-06-25,Central,Texas,Furniture,806.9,122.22,9,0.1
+ORD-10166,2025-11-26,South,Georgia,Furniture,1205.75,-222.38,1,0
+ORD-10167,2025-04-11,West,California,Furniture,1065.4,-200.88,13,0
+ORD-10168,2024-02-08,West,California,Office Supplies,1227.22,-196.77,10,0.2
+ORD-10169,2023-12-24,South,Georgia,Furniture,1627.69,-146.19,1,0.2
+ORD-10170,2023-01-14,South,Georgia,Office Supplies,1432.22,317.42,8,0
+ORD-10171,2023-08-04,South,Georgia,Furniture,354.91,53.53,2,0.1
+ORD-10172,2024-06-28,Central,Illinois,Technology,1424.81,358.93,9,0.1
+ORD-10173,2024-03-20,Central,Texas,Technology,1285.8,-372.03,5,0
+ORD-10174,2024-10-31,East,New York,Office Supplies,1889.67,-132.3,4,0.1
+ORD-10175,2025-12-22,South,Florida,Furniture,946.92,5.73,12,0
+ORD-10176,2025-03-12,Central,Texas,Technology,1579.46,533.15,3,0
+ORD-10177,2023-11-28,West,Oregon,Furniture,228.23,43.48,1,0
+ORD-10178,2023-03-29,East,New York,Technology,1386.79,-370.71,14,0.2
+ORD-10179,2025-12-29,Central,Texas,Technology,402.63,145.36,2,0
+ORD-10180,2023-03-11,East,New York,Technology,410.31,-97.97,13,0.2
+ORD-10181,2023-09-29,Central,Texas,Technology,956.85,-149.75,6,0.1
+ORD-10182,2024-12-19,South,Georgia,Office Supplies,526.01,-139.98,13,0.1
+ORD-10183,2025-10-28,Central,Illinois,Office Supplies,1539.63,204.45,1,0.1
+ORD-10184,2023-07-21,West,Oregon,Office Supplies,875.72,169.24,9,0.2
+ORD-10185,2023-07-06,East,Ohio,Furniture,1430.21,7.49,9,0
+ORD-10186,2023-04-21,Central,Texas,Office Supplies,1525.55,66.48,8,0.2
+ORD-10187,2024-12-12,East,Ohio,Technology,1934.48,697.78,5,0
+ORD-10188,2023-08-14,East,New York,Office Supplies,999.14,251.32,12,0.2
+ORD-10189,2024-12-29,West,California,Office Supplies,1257.72,440.14,12,0
+ORD-10190,2023-02-21,South,Georgia,Furniture,1777.46,-156.06,7,0.2
+ORD-10191,2024-04-23,East,Ohio,Furniture,761.71,54.9,13,0.2
+ORD-10192,2024-10-31,West,Washington,Furniture,700.23,215.39,8,0.2
+ORD-10193,2025-06-17,Central,Illinois,Technology,343.25,-47.47,6,0.1
+ORD-10194,2024-07-01,East,Ohio,Technology,1017.87,283.54,10,0
+ORD-10195,2024-10-30,East,Ohio,Furniture,1949.66,-262.52,4,0.1
+ORD-10196,2023-07-28,West,California,Office Supplies,333.38,-64.79,3,0.1
+ORD-10197,2024-02-06,Central,Texas,Technology,872.67,294.95,5,0
+ORD-10198,2023-01-26,South,Georgia,Office Supplies,930.51,172.52,9,0.2
+ORD-10199,2023-10-18,Central,Illinois,Technology,929.24,201.43,1,0.2
+ORD-10200,2025-05-30,East,Ohio,Furniture,1816.47,304.31,11,
+ORD-10201,2023-09-12,East,Ohio,Office Supplies,1360.8,-110.08,11,0.2
+ORD-10202,2024-05-11,West,Oregon,Technology,1790.01,355.93,3,0.1
+ORD-10203,2023-02-10,South,Georgia,Technology,968.07,167.16,14,0
+ORD-10204,2025-03-07,Central,Illinois,Furniture,1557.47,-425.65,9,0
+ORD-10205,2024-02-14,East,Ohio,Furniture,1433.85,420.13,8,0.2
+ORD-10206,2025-11-14,East,New York,Technology,1436.01,365.89,6,0.2
+ORD-10207,2025-07-24,Central,Texas,Technology,823.65,-141.12,9,0
+ORD-10208,2024-06-01,Central,Illinois,Office Supplies,1276.95,-25.82,1,0
+ORD-10209,2024-12-22,South,Georgia,Furniture,1831.29,-261.69,12,0.1
+ORD-10210,2025-03-13,East,Ohio,Furniture,1988.49,-367.53,13,0
+ORD-10211,2024-04-07,East,New York,Office Supplies,940.97,156.41,14,0.1
+ORD-10212,2023-09-14,South,Georgia,Office Supplies,1992.3,495.12,4,0.1
+ORD-10213,2025-05-22,South,Florida,Office Supplies,1376.47,-410.34,12,0.1
+ORD-10214,2024-09-10,Central,Illinois,Office Supplies,493.71,19.47,10,0.2
+ORD-10215,2025-01-12,West,California,Office Supplies,1320.23,393.58,1,0
+ORD-10216,2023-10-15,Central,Illinois,Technology,1569.16,169.03,11,0
+ORD-10217,2024-08-23,East,Ohio,Technology,1903.78,-435.85,3,0
+ORD-10218,2024-12-10,East,New York,Furniture,1553.73,517.18,13,0.2
+ORD-10219,2023-07-05,East,Ohio,Furniture,1220.98,56.32,4,0.2
+ORD-10220,2025-06-17,West,Washington,Furniture,1485.11,131.5,5,0.1
+ORD-10221,2025-08-27,East,Ohio,Technology,1654.97,-428.77,8,0
+ORD-10222,2023-12-04,South,Florida,Furniture,496.9,143.37,8,0.2
+ORD-10223,2025-08-11,South,Georgia,Office Supplies,1332.27,-9.1,11,0
+ORD-10224,2023-02-28,East,New York,Technology,1275.9,-341.8,12,0.1
+ORD-10225,2025-09-19,West,California,Furniture,1023.7,-154.22,7,0.2
+ORD-10226,2025-01-19,East,Ohio,Office Supplies,680.52,166.7,9,0
+ORD-10227,2025-05-15,Central,Illinois,Technology,873.2,-229.74,5,0.1
+ORD-10228,2025-04-06,Central,Illinois,Technology,1656.33,644.31,14,0.2
+ORD-10229,2025-10-05,Central,Texas,Office Supplies,1950.12,-322.52,12,0.1
+ORD-10230,2023-06-29,East,New York,Office Supplies,1174.97,241.9,7,0.2
+ORD-10231,2023-08-11,West,California,Furniture,799.97,-133.63,8,0.2
+ORD-10232,2025-02-09,West,Washington,Furniture,1579.11,219.13,12,0.2
+ORD-10233,2025-07-26,West,Washington,Furniture,428.94,-98.25,3,0
+ORD-10234,2023-01-28,South,Georgia,Furniture,1550.2,388.45,9,0.2
+ORD-10235,2024-01-14,Central,Illinois,Furniture,1725.59,-132.98,7,0.2
+ORD-10236,2025-12-05,West,California,Furniture,998.04,241.17,7,0.2
+ORD-10237,2023-01-29,South,Georgia,Technology,895.71,102.45,11,0
+ORD-10238,2023-07-28,South,Florida,Technology,1540.92,47.05,3,0.2
+ORD-10239,2023-01-20,West,Washington,Technology,856.86,-184.08,14,0
+ORD-10240,2023-09-22,East,Ohio,Furniture,1739.75,-186.48,10,0
+ORD-10241,2024-01-19,South,Florida,Office Supplies,1468.45,355.09,12,0.2
+ORD-10242,2023-06-22,East,Ohio,Technology,1460.79,131.82,8,0.1
+ORD-10243,2023-04-18,Central,Texas,Furniture,1827.47,-470.78,11,0.2
+ORD-10244,2024-10-01,West,Washington,Technology,780.95,-143.54,14,0.1
+ORD-10245,2025-06-17,West,Oregon,Technology,635.98,-116.68,13,0
+ORD-10246,2023-12-02,Central,Illinois,Office Supplies,1908.02,-57.21,13,0.1
+ORD-10247,2024-11-14,Central,Illinois,Office Supplies,1570.33,-404.44,11,0.2
+ORD-10248,2023-02-01,Central,Texas,Technology,1739.77,492.07,10,0.1
+ORD-10249,2025-02-09,East,New York,Office Supplies,756.47,-76.92,1,0.1
+ORD-10250,2023-11-19,Central,Texas,Office Supplies,539.71,152.88,13,
+ORD-10251,2025-10-20,East,Ohio,Technology,551.33,-132.57,9,0.1
+ORD-10252,2024-04-24,South,Georgia,Technology,404.86,-105.15,7,0.1
+ORD-10253,2023-01-20,East,Ohio,Office Supplies,1852.37,145.21,9,0.1
+ORD-10254,2025-12-03,West,Oregon,Technology,469.57,-35.36,9,0.2
+ORD-10255,2024-01-29,East,New York,Furniture,382.36,100.98,5,0.1
+ORD-10256,2025-11-25,Central,Texas,Furniture,807.97,-217.17,8,0.1
+ORD-10257,2025-08-07,West,California,Furniture,746.48,-58.93,1,0.1
+ORD-10258,2023-02-12,Central,Texas,Furniture,1041.32,-163.23,14,0.2
+ORD-10259,2024-03-13,South,Georgia,Office Supplies,1175.49,-2.16,8,0.2
+ORD-10260,2023-03-19,East,Ohio,Furniture,511.72,202.76,7,0
+ORD-10261,2025-01-27,West,Washington,Office Supplies,106.74,4.35,14,0
+ORD-10262,2023-07-04,South,Georgia,Office Supplies,1844.7,175.49,11,0
+ORD-10263,2023-11-24,South,Georgia,Furniture,369.43,145.63,4,0
+ORD-10264,2024-12-21,West,California,Technology,1883.72,627.66,14,0
+ORD-10265,2025-09-17,Central,Texas,Furniture,1573.81,-312.62,13,0
+ORD-10266,2024-09-03,East,Ohio,Technology,1355.39,-306.6,6,0.1
+ORD-10267,2025-02-06,Central,Illinois,Office Supplies,783.15,-142.53,4,0
+ORD-10268,2024-02-04,West,California,Furniture,938.46,327.87,4,0
+ORD-10269,2023-10-14,Central,Illinois,Furniture,1777.97,619.01,7,0
+ORD-10270,2024-11-26,West,Oregon,Furniture,907.41,31.1,11,0.1
+ORD-10271,2023-04-27,East,New York,Technology,667.3,10.65,3,0.1
+ORD-10272,2025-04-23,East,New York,Furniture,536.46,-151.39,10,0.1
+ORD-10273,2024-06-17,Central,Illinois,Furniture,1609.27,-124.48,8,0
+ORD-10274,2023-04-27,East,New York,Technology,1957.35,66.98,5,0
+ORD-10275,2025-01-16,Central,Illinois,Office Supplies,1510.93,602.35,4,0
+ORD-10276,2023-11-29,South,Florida,Technology,582.41,224.21,3,0.2
+ORD-10277,2025-11-05,West,Oregon,Technology,887.01,-179.09,1,0.2
+ORD-10278,2025-06-10,Central,Texas,Office Supplies,375.71,-55.31,10,0
+ORD-10279,2025-12-04,East,New York,Technology,1687.53,-298.8,10,0
+ORD-10280,2025-10-11,West,Oregon,Furniture,1779.2,-277.16,10,0.2
+ORD-10281,2024-02-19,East,New York,Furniture,1167.95,215.57,9,0.1
+ORD-10282,2024-12-12,West,Oregon,Office Supplies,1039.33,300.72,14,0.1
+ORD-10283,2025-09-03,West,California,Technology,35.81,-4.07,3,0.2
+ORD-10284,2025-01-30,Central,Texas,Office Supplies,78.16,4.99,8,0.2
+ORD-10285,2024-05-16,West,Oregon,Technology,245.94,75.67,10,0
+ORD-10286,2025-10-10,Central,Illinois,Technology,1746.24,-492.53,13,0.2
+ORD-10287,2023-07-01,East,New York,Technology,46.27,-7.97,2,0.1
+ORD-10288,2023-03-03,Central,Texas,Furniture,1112.94,387.77,12,0
+ORD-10289,2025-08-08,Central,Texas,Technology,40.29,0.44,6,0
+ORD-10290,2023-09-10,East,Ohio,Office Supplies,95.12,10.48,13,0.1
+ORD-10291,2025-04-10,West,California,Technology,248.46,28.39,14,0
+ORD-10292,2025-08-04,East,Ohio,Furniture,1339.21,487.12,1,0.2
+ORD-10293,2025-12-12,South,Florida,Office Supplies,1389.27,527.01,1,0.1
+ORD-10294,2024-11-17,Central,Illinois,Technology,804.41,211.61,6,0.1
+ORD-10295,2023-10-28,West,Washington,Office Supplies,653.14,-81.97,7,0.2
+ORD-10296,2025-12-23,West,California,Furniture,732.04,-53.41,4,0.2
+ORD-10297,2025-05-11,West,Oregon,Office Supplies,454.83,65.15,13,0
+ORD-10298,2024-06-28,West,Washington,Technology,1731.89,-188.08,9,0
+ORD-10299,2025-12-01,West,California,Office Supplies,504.91,-67.83,1,0.1
+ORD-10300,2023-12-08,West,California,Furniture,614.3,71.26,9,
+ORD-10301,2025-12-29,Central,Texas,Office Supplies,173.53,-37.01,3,0.1
+ORD-10302,2024-07-15,South,Florida,Technology,1156.8,-275.9,9,0.1
+ORD-10303,2024-03-29,South,Georgia,Furniture,1221.86,102.64,6,0.1
+ORD-10304,2025-08-18,Central,Illinois,Furniture,1227.54,-160.1,4,0
+ORD-10305,2025-03-22,South,Florida,Office Supplies,1939.36,-361.48,4,0.1
+ORD-10306,2024-08-06,Central,Texas,Office Supplies,985.36,-256.36,1,0
+ORD-10307,2024-12-13,West,Oregon,Technology,1213.82,-311.45,7,0.1
+ORD-10308,2023-08-12,Central,Texas,Technology,1472.15,319.52,3,0.1
+ORD-10309,2023-10-15,Central,Texas,Technology,1338.14,170.65,5,0.2
+ORD-10310,2025-08-31,West,Oregon,Technology,1478.84,289.83,12,0
+ORD-10311,2023-01-09,South,Georgia,Technology,1742.3,191.8,8,0.1
+ORD-10312,2024-07-26,East,New York,Office Supplies,838.73,248.41,12,0.1
+ORD-10313,2024-08-22,Central,Illinois,Office Supplies,1447.51,98.84,10,0.1
+ORD-10314,2025-10-20,Central,Illinois,Office Supplies,18.49,-1.66,9,0.1
+ORD-10315,2025-02-11,East,New York,Furniture,874.11,240.51,6,0.1
+ORD-10316,2024-02-23,East,Ohio,Furniture,1917.73,-540.99,5,0.2
+ORD-10317,2024-10-01,South,Georgia,Technology,603.14,167.66,12,0.2
+ORD-10318,2025-01-02,South,Florida,Technology,782.09,135.58,8,0
+ORD-10319,2023-07-22,West,Oregon,Office Supplies,1052.87,53.31,11,0.2
+ORD-10320,2025-05-12,East,Ohio,Office Supplies,1760.27,14.28,10,0.2
+ORD-10321,2023-07-08,Central,Texas,Office Supplies,1384.7,-107.1,2,0.1
+ORD-10322,2024-08-26,East,Ohio,Technology,225.47,72.53,7,0.2
+ORD-10323,2025-11-13,East,New York,Technology,1050.49,341.62,7,0
+ORD-10324,2023-08-07,West,Oregon,Technology,1262.05,499.3,11,0.2
+ORD-10325,2023-01-22,West,California,Office Supplies,1385.02,273.47,9,0
+ORD-10326,2023-07-21,Central,Texas,Technology,798.14,-222.94,3,0.1
+ORD-10327,2025-12-24,Central,Texas,Technology,1742.92,-280.64,10,0
+ORD-10328,2025-11-09,East,New York,Furniture,317.76,-73.06,3,0.2
+ORD-10329,2025-05-31,South,Florida,Technology,1647.17,-479.75,13,0.2
+ORD-10330,2024-05-02,Central,Illinois,Office Supplies,292.13,-53.0,5,0.2
+ORD-10331,2023-05-10,West,Oregon,Furniture,1719.36,25.6,7,0
+ORD-10332,2025-03-21,West,Washington,Furniture,444.0,3.44,10,0
+ORD-10333,2023-11-23,East,New York,Office Supplies,449.68,-132.96,14,0.1
+ORD-10334,2024-05-31,Central,Illinois,Furniture,839.66,-109.11,7,0.2
+ORD-10335,2025-03-27,East,Ohio,Furniture,829.92,211.57,4,0
+ORD-10336,2025-02-15,East,New York,Furniture,344.0,130.75,5,0.1
+ORD-10337,2025-12-29,Central,Illinois,Office Supplies,234.2,-4.16,2,0
+ORD-10338,2024-12-20,South,Florida,Office Supplies,1652.52,-274.59,5,0.1
+ORD-10339,2024-07-25,East,New York,Office Supplies,873.97,230.21,4,0.2
+ORD-10340,2024-07-06,East,New York,Technology,189.8,1.96,14,0
+ORD-10341,2024-03-19,East,Ohio,Office Supplies,738.99,103.86,10,0
+ORD-10342,2025-10-30,Central,Texas,Furniture,1902.12,572.3,11,0
+ORD-10343,2025-06-20,Central,Illinois,Technology,1193.93,-152.37,10,0.2
+ORD-10344,2023-09-09,East,New York,Technology,255.41,75.68,12,0.1
+ORD-10345,2023-10-25,West,Oregon,Furniture,1316.76,-35.61,2,0.2
+ORD-10346,2024-04-19,East,Ohio,Furniture,1553.4,254.64,2,0
+ORD-10347,2024-08-31,Central,Texas,Furniture,1611.33,327.27,2,0
+ORD-10348,2025-03-28,Central,Illinois,Office Supplies,256.63,-4.53,8,0.2
+ORD-10349,2023-12-28,East,New York,Office Supplies,1873.8,329.3,11,0.2
+ORD-10350,2023-02-21,Central,Illinois,Furniture,1794.4,717.68,7,
+ORD-10351,2023-07-20,Central,Texas,Office Supplies,1812.56,-397.56,10,0.2
+ORD-10352,2023-03-24,East,Ohio,Furniture,1426.61,179.71,7,0
+ORD-10353,2023-03-22,Central,Illinois,Technology,316.6,46.48,3,0.2
+ORD-10354,2025-12-02,East,Ohio,Office Supplies,1142.48,193.19,10,0.1
+ORD-10355,2024-08-09,West,California,Technology,228.18,28.56,1,0
+ORD-10356,2024-10-14,West,California,Office Supplies,79.08,17.77,2,0.1
+ORD-10357,2024-03-28,South,Georgia,Technology,1996.23,-473.2,7,0.1
+ORD-10358,2025-07-16,Central,Texas,Technology,1384.78,261.42,7,0.2
+ORD-10359,2024-01-23,East,New York,Technology,981.57,272.51,9,0.1
+ORD-10360,2024-04-28,East,Ohio,Furniture,1095.07,410.13,3,0.1
+ORD-10361,2024-02-17,Central,Illinois,Furniture,826.22,-168.89,12,0.1
+ORD-10362,2024-05-10,South,Florida,Technology,479.56,88.27,3,0.2
+ORD-10363,2023-10-01,Central,Texas,Technology,1397.61,131.78,6,0.2
+ORD-10364,2023-12-13,West,Washington,Technology,1098.78,-210.58,8,0.1
+ORD-10365,2024-08-15,East,New York,Office Supplies,233.38,9.48,1,0
+ORD-10366,2023-08-15,Central,Illinois,Office Supplies,611.29,228.63,3,0.1
+ORD-10367,2025-01-13,South,Georgia,Furniture,939.98,84.85,1,0
+ORD-10368,2025-09-21,South,Florida,Technology,1984.3,400.83,12,0.2
+ORD-10369,2025-09-28,Central,Illinois,Office Supplies,222.06,-37.11,9,0.1
+ORD-10370,2023-07-06,West,Washington,Office Supplies,721.79,100.63,12,0.2
+ORD-10371,2023-06-10,Central,Texas,Technology,1307.88,-367.03,13,0.1
+ORD-10372,2024-01-16,East,New York,Furniture,596.15,148.58,14,0.1
+ORD-10373,2024-12-30,Central,Illinois,Furniture,761.85,-32.02,9,0.1
+ORD-10374,2023-03-26,Central,Texas,Technology,482.56,126.41,14,0.2
+ORD-10375,2024-03-19,South,Georgia,Office Supplies,1810.87,89.95,3,0.1
+ORD-10376,2024-04-10,West,California,Furniture,288.07,2.95,7,0
+ORD-10377,2025-09-08,West,California,Furniture,1702.09,350.74,1,0
+ORD-10378,2023-05-28,South,Florida,Technology,290.61,57.41,6,0
+ORD-10379,2023-12-28,South,Florida,Office Supplies,22.55,-2.1,8,0.2
+ORD-10380,2025-08-18,Central,Texas,Technology,1137.19,-83.49,8,0.1
+ORD-10381,2023-06-16,East,New York,Technology,1948.87,338.15,10,0.2
+ORD-10382,2025-05-12,Central,Illinois,Office Supplies,1132.22,180.64,3,0.1
+ORD-10383,2023-02-27,Central,Texas,Furniture,1063.16,186.14,8,0.2
+ORD-10384,2025-01-31,West,Washington,Technology,298.1,107.38,6,0.2
+ORD-10385,2025-03-22,East,Ohio,Furniture,1131.81,-159.5,4,0.2
+ORD-10386,2024-06-03,West,Washington,Furniture,446.41,-75.32,11,0.1
+ORD-10387,2025-07-27,South,Florida,Technology,457.85,46.19,2,0.2
+ORD-10388,2023-05-31,West,Oregon,Furniture,1703.82,518.7,9,0.2
+ORD-10389,2025-11-21,West,California,Office Supplies,1255.06,352.86,7,0.2
+ORD-10390,2024-01-28,East,Ohio,Furniture,1936.08,-395.42,13,0.2
+ORD-10391,2023-04-07,West,Oregon,Furniture,811.69,-234.89,10,0
+ORD-10392,2023-10-05,South,Georgia,Furniture,603.36,81.34,14,0
+ORD-10393,2024-12-27,West,California,Office Supplies,1835.42,407.1,6,0.2
+ORD-10394,2023-09-09,West,California,Office Supplies,1652.13,97.85,9,0.1
+ORD-10395,2024-12-24,South,Florida,Office Supplies,91.79,7.73,13,0.2
+ORD-10396,2024-05-11,West,Oregon,Office Supplies,73.12,-12.05,8,0
+ORD-10397,2023-02-12,South,Georgia,Furniture,231.58,-57.52,5,0
+ORD-10398,2024-08-16,East,Ohio,Furniture,1110.72,124.2,5,0.2
+ORD-10399,2023-01-29,Central,Texas,Office Supplies,1897.79,751.79,8,0.2
+ORD-10400,2023-03-14,South,Florida,Furniture,1746.75,234.58,11,
+ORD-10401,2023-11-21,South,Georgia,Office Supplies,1686.7,-235.39,10,0.2
+ORD-10402,2025-12-17,West,California,Office Supplies,725.06,236.22,10,0.2
+ORD-10403,2025-01-09,West,Washington,Office Supplies,426.7,-29.03,8,0.1
+ORD-10404,2024-11-18,Central,Illinois,Office Supplies,632.15,-89.37,4,0.1
+ORD-10405,2023-10-22,West,Oregon,Office Supplies,1263.59,-137.31,9,0.1
+ORD-10406,2025-12-17,Central,Texas,Technology,1140.08,-314.8,9,0
+ORD-10407,2023-07-22,East,Ohio,Office Supplies,1549.73,395.38,4,0
+ORD-10408,2024-11-30,West,Washington,Office Supplies,611.47,34.39,11,0
+ORD-10409,2025-04-11,Central,Illinois,Furniture,1746.36,336.97,11,0.1
+ORD-10410,2024-05-13,South,Florida,Office Supplies,1009.95,-196.37,4,0
+ORD-10411,2025-03-22,South,Georgia,Furniture,812.94,90.04,3,0.1
+ORD-10412,2024-11-28,Central,Texas,Furniture,507.97,55.03,2,0.2
+ORD-10413,2024-12-24,East,Ohio,Office Supplies,611.95,232.17,12,0.1
+ORD-10414,2024-10-15,West,California,Office Supplies,1677.98,551.07,9,0
+ORD-10415,2024-04-30,East,New York,Furniture,1254.77,-334.54,8,0
+ORD-10416,2023-07-23,Central,Texas,Furniture,1728.82,369.49,3,0.2
+ORD-10417,2024-11-29,West,Washington,Furniture,163.22,-48.39,5,0.2
+ORD-10418,2023-02-26,West,California,Office Supplies,1281.59,-91.35,12,0
+ORD-10419,2024-11-22,South,Florida,Furniture,813.61,247.59,13,0
+ORD-10420,2024-11-16,West,Oregon,Technology,1254.49,-25.48,8,0
+ORD-10421,2024-10-03,West,California,Office Supplies,1850.95,240.21,12,0.1
+ORD-10422,2023-11-16,East,New York,Furniture,191.43,13.52,14,0
+ORD-10423,2025-05-16,Central,Illinois,Technology,1628.96,286.87,14,0.2
+ORD-10424,2024-11-08,East,New York,Technology,1316.43,175.18,14,0.2
+ORD-10425,2024-09-25,South,Georgia,Technology,1527.8,-160.75,9,0.2
+ORD-10426,2023-01-19,Central,Illinois,Furniture,268.07,42.56,13,0.1
+ORD-10427,2024-04-12,East,Ohio,Furniture,1979.1,704.29,10,0
+ORD-10428,2025-10-24,West,California,Technology,125.03,30.53,5,0.2
+ORD-10429,2023-12-30,Central,Texas,Technology,1476.51,-412.94,13,0.2
+ORD-10430,2025-10-18,East,New York,Technology,885.91,300.01,13,0.1
+ORD-10431,2023-02-24,South,Florida,Technology,428.12,91.35,2,0.2
+ORD-10432,2024-12-19,South,Florida,Furniture,1350.05,128.17,7,0.1
+ORD-10433,2023-02-12,East,Ohio,Technology,66.26,0.24,4,0.1
+ORD-10434,2025-05-21,East,Ohio,Office Supplies,655.46,206.86,8,0
+ORD-10435,2024-07-01,East,New York,Office Supplies,957.36,-97.85,6,0
+ORD-10436,2024-05-26,South,Florida,Office Supplies,1744.84,310.48,10,0.1
+ORD-10437,2024-03-05,East,Ohio,Furniture,1160.55,285.34,14,0.1
+ORD-10438,2023-10-14,East,Ohio,Technology,872.44,-246.82,2,0
+ORD-10439,2024-09-11,West,California,Technology,271.1,58.34,2,0
+ORD-10440,2023-07-04,South,Georgia,Office Supplies,1367.13,204.4,11,0.2
+ORD-10441,2023-03-09,South,Florida,Furniture,1764.49,449.02,12,0
+ORD-10442,2024-04-19,West,Washington,Office Supplies,273.99,51.76,12,0
+ORD-10443,2024-10-10,West,California,Furniture,1981.61,-427.38,8,0
+ORD-10444,2024-04-03,South,Florida,Technology,10.13,2.2,9,0
+ORD-10445,2023-06-08,Central,Illinois,Furniture,1679.95,499.32,4,0.2
+ORD-10446,2023-12-29,West,California,Office Supplies,549.58,-61.39,1,0
+ORD-10447,2025-01-12,West,Oregon,Furniture,819.2,-58.98,1,0.2
+ORD-10448,2024-11-08,South,Georgia,Technology,1090.22,220.7,7,0.1
+ORD-10449,2025-02-23,Central,Texas,Office Supplies,1082.29,251.82,7,0
+ORD-10450,2025-10-23,West,Oregon,Technology,481.99,61.52,7,
+ORD-10451,2023-08-26,East,New York,Technology,1651.98,410.97,12,0
+ORD-10452,2024-10-26,South,Georgia,Technology,1389.91,232.96,8,0.2
+ORD-10453,2025-08-21,West,Washington,Office Supplies,949.57,108.83,7,0
+ORD-10454,2023-05-12,South,Georgia,Technology,713.63,-81.01,11,0.2
+ORD-10455,2024-04-02,Central,Illinois,Office Supplies,148.63,49.96,8,0.2
+ORD-10456,2025-09-03,Central,Texas,Furniture,1046.48,-265.71,13,0.2
+ORD-10457,2025-12-16,Central,Texas,Office Supplies,1050.24,-139.63,3,0
+ORD-10458,2023-03-30,South,Georgia,Office Supplies,359.54,-16.81,14,0.1
+ORD-10459,2024-05-30,West,Oregon,Furniture,823.0,-36.75,11,0.2
+ORD-10460,2023-06-30,Central,Illinois,Office Supplies,908.35,-87.79,8,0.2
+ORD-10461,2025-09-06,West,Washington,Furniture,901.38,208.36,3,0
+ORD-10462,2025-12-02,East,New York,Technology,737.02,-29.82,6,0.1
+ORD-10463,2024-02-16,Central,Texas,Technology,40.44,-4.78,10,0
+ORD-10464,2024-07-16,Central,Illinois,Office Supplies,1437.77,-187.94,14,0.1
+ORD-10465,2025-10-07,West,California,Furniture,1052.73,-221.27,13,0.1
+ORD-10466,2025-06-25,Central,Illinois,Office Supplies,1841.44,-498.61,13,0.1
+ORD-10467,2024-06-09,South,Georgia,Furniture,864.78,-26.16,10,0
+ORD-10468,2025-02-01,East,New York,Technology,1955.49,-308.6,14,0
+ORD-10469,2025-02-16,West,Oregon,Technology,1513.3,-14.68,11,0
+ORD-10470,2025-08-05,West,Oregon,Technology,1187.59,341.68,7,0.1
+ORD-10471,2025-06-19,East,Ohio,Office Supplies,1781.25,-365.7,13,0
+ORD-10472,2025-04-02,East,New York,Technology,1482.19,-139.64,6,0.1
+ORD-10473,2024-03-28,South,Florida,Technology,240.65,65.51,2,0.1
+ORD-10474,2024-03-17,West,Washington,Office Supplies,1697.07,-443.78,11,0
+ORD-10475,2023-04-23,Central,Illinois,Technology,968.17,-195.42,7,0
+ORD-10476,2024-01-25,East,New York,Furniture,644.37,252.64,5,0.2
+ORD-10477,2025-02-24,Central,Illinois,Technology,177.8,53.56,9,0.1
+ORD-10478,2024-09-20,South,Georgia,Furniture,1363.72,418.31,13,0.1
+ORD-10479,2023-09-27,Central,Texas,Furniture,613.41,46.49,6,0.1
+ORD-10480,2023-10-17,South,Georgia,Office Supplies,1421.2,-227.13,12,0.2
+ORD-10481,2023-01-18,West,Washington,Furniture,1459.87,-20.07,10,0.1
+ORD-10482,2025-06-18,West,Oregon,Furniture,550.75,108.71,13,0.2
+ORD-10483,2025-06-30,South,Florida,Furniture,814.98,-211.57,7,0.2
+ORD-10484,2023-05-28,West,Washington,Office Supplies,102.68,-17.85,12,0.2
+ORD-10485,2024-08-26,East,New York,Technology,998.94,286.51,3,0.2
+ORD-10486,2025-08-11,East,New York,Furniture,1034.88,257.66,1,0.1
+ORD-10487,2024-06-11,East,Ohio,Technology,1319.47,-3.69,14,0
+ORD-10488,2025-07-03,East,Ohio,Furniture,88.3,27.58,13,0.1
+ORD-10489,2024-06-12,East,Ohio,Technology,622.59,179.87,3,0.2
+ORD-10490,2023-03-09,East,Ohio,Office Supplies,786.04,-149.99,5,0
+ORD-10491,2023-11-01,West,Washington,Furniture,400.32,0.36,11,0.1
+ORD-10492,2024-12-21,West,California,Technology,82.43,28.55,11,0.2
+ORD-10493,2024-12-13,West,California,Office Supplies,585.06,188.73,2,0
+ORD-10494,2024-09-12,South,Florida,Furniture,563.6,-113.96,5,0
+ORD-10495,2023-07-26,Central,Texas,Office Supplies,69.65,-11.42,3,0.2
+ORD-10496,2024-11-13,Central,Illinois,Office Supplies,104.86,3.85,6,0.2
+ORD-10497,2024-09-02,Central,Texas,Technology,361.82,33.08,2,0.2
+ORD-10498,2025-03-16,West,Oregon,Furniture,1577.04,-435.88,9,0.2
+ORD-10499,2023-09-28,West,Oregon,Technology,828.95,237.11,2,0.1
+ORD-10500,2023-07-04,East,Ohio,Furniture,722.08,209.12,14,
+ORD-10501,2024-06-19,South,Florida,Furniture,610.25,192.44,2,0
+ORD-10502,2023-08-29,South,Georgia,Office Supplies,544.59,-69.61,10,0.2
+ORD-10503,2025-01-21,West,California,Office Supplies,1016.03,-17.68,4,0
+ORD-10504,2025-10-24,East,New York,Furniture,1454.53,-420.97,1,0.1
+ORD-10505,2024-04-14,East,New York,Furniture,1379.47,-265.47,5,0
+ORD-10506,2025-11-27,South,Florida,Office Supplies,789.57,78.06,2,0
+ORD-10507,2025-11-16,East,New York,Furniture,471.67,-117.38,6,0
+ORD-10508,2023-12-24,West,Oregon,Office Supplies,433.73,-104.61,13,0.1
+ORD-10509,2025-04-23,East,Ohio,Furniture,26.48,-6.31,4,0
+ORD-10510,2024-12-06,East,New York,Furniture,306.71,-49.46,4,0.2
+ORD-10511,2023-05-17,Central,Texas,Office Supplies,1418.65,-388.13,9,0.1
+ORD-10512,2023-05-09,West,California,Technology,1504.17,-398.26,6,0.1
+ORD-10513,2024-12-16,West,Washington,Furniture,1303.64,342.0,8,0.2
+ORD-10514,2024-09-12,South,Florida,Technology,274.21,7.21,13,0.2
+ORD-10515,2025-11-16,East,Ohio,Technology,873.47,325.5,9,0.2
+ORD-10516,2024-05-31,West,California,Furniture,140.72,-22.71,8,0.2
+ORD-10517,2023-04-13,East,Ohio,Technology,1755.73,436.63,13,0.2
+ORD-10518,2025-04-11,Central,Texas,Furniture,1652.41,258.99,14,0.1
+ORD-10519,2023-01-10,South,Georgia,Office Supplies,1586.93,194.69,2,0.1
+ORD-10520,2024-09-05,South,Georgia,Furniture,824.56,-53.77,4,0
+ORD-10521,2025-08-12,Central,Texas,Office Supplies,790.77,-51.34,5,0
+ORD-10522,2024-05-10,South,Florida,Furniture,817.85,145.63,1,0.1
+ORD-10523,2024-11-12,East,New York,Office Supplies,782.39,-143.03,6,0.2
+ORD-10524,2024-10-14,South,Florida,Furniture,620.59,-16.35,1,0
+ORD-10525,2024-05-18,East,Ohio,Technology,211.96,56.5,5,0.2
+ORD-10526,2025-11-18,Central,Illinois,Furniture,1354.1,473.97,5,0.2
+ORD-10527,2024-11-09,South,Georgia,Office Supplies,156.43,57.96,6,0.1
+ORD-10528,2023-05-03,South,Georgia,Office Supplies,1875.94,-85.16,1,0
+ORD-10529,2025-07-05,West,Oregon,Technology,1117.04,361.67,12,0.2
+ORD-10530,2024-10-28,South,Georgia,Furniture,75.04,-22.14,5,0
+ORD-10531,2025-11-06,East,New York,Office Supplies,1177.16,-210.11,10,0.2
+ORD-10532,2024-05-10,Central,Illinois,Technology,1256.45,-354.24,9,0.1
+ORD-10533,2025-02-18,West,Oregon,Technology,1610.78,-77.05,5,0.1
+ORD-10534,2025-10-12,East,New York,Technology,1667.83,-94.95,3,0
+ORD-10535,2025-12-02,West,California,Technology,328.49,-26.81,1,0.2
+ORD-10536,2025-01-07,Central,Texas,Office Supplies,1943.1,-162.09,8,0
+ORD-10537,2025-04-05,Central,Texas,Technology,1856.45,-218.79,7,0.1
+ORD-10538,2025-08-25,South,Georgia,Furniture,1587.58,-249.6,10,0.1
+ORD-10539,2024-10-06,South,Florida,Furniture,1276.04,-133.69,9,0.1
+ORD-10540,2024-07-17,South,Georgia,Office Supplies,1506.5,304.48,7,0.2
+ORD-10541,2023-09-06,Central,Illinois,Office Supplies,1703.57,408.78,1,0.2
+ORD-10542,2025-01-06,Central,Illinois,Furniture,710.54,227.46,9,0
+ORD-10543,2023-08-16,South,Georgia,Furniture,1669.63,252.68,12,0.2
+ORD-10544,2025-03-18,West,Washington,Office Supplies,1550.35,-31.03,8,0.1
+ORD-10545,2023-10-21,Central,Illinois,Technology,1730.71,604.15,5,0
+ORD-10546,2023-05-16,East,Ohio,Furniture,680.76,35.06,14,0.2
+ORD-10547,2025-04-06,East,New York,Technology,1157.76,243.28,13,0.2
+ORD-10548,2024-05-03,East,New York,Office Supplies,306.56,100.91,12,0.2
+ORD-10549,2023-09-26,South,Georgia,Technology,1757.94,575.52,12,0
+ORD-10550,2024-04-03,Central,Illinois,Furniture,1217.32,-58.65,10,
+ORD-10551,2025-11-25,West,California,Furniture,722.63,207.41,6,0
+ORD-10552,2023-10-12,West,Oregon,Office Supplies,918.19,48.08,8,0.2
+ORD-10553,2025-08-15,West,California,Office Supplies,84.01,-12.0,11,0.1
+ORD-10554,2024-04-16,Central,Texas,Technology,1063.73,271.71,4,0.1
+ORD-10555,2023-12-21,West,California,Technology,449.86,-50.55,6,0
+ORD-10556,2023-08-19,Central,Illinois,Office Supplies,1450.44,84.79,10,0.1
+ORD-10557,2023-04-23,East,Ohio,Technology,1335.09,-92.66,5,0
+ORD-10558,2025-06-02,South,Georgia,Technology,1153.33,364.77,10,0.1
+ORD-10559,2024-01-24,East,New York,Office Supplies,686.65,-126.41,13,0
+ORD-10560,2025-11-23,West,California,Office Supplies,1473.31,359.78,13,0.2
+ORD-10561,2024-02-17,East,Ohio,Technology,1547.77,387.41,1,0.2
+ORD-10562,2024-02-26,West,Oregon,Furniture,130.15,37.07,11,0.2
+ORD-10563,2023-12-02,Central,Illinois,Office Supplies,1117.72,-96.1,1,0.2
+ORD-10564,2025-05-12,East,New York,Technology,1384.18,25.66,2,0.1
+ORD-10565,2025-01-15,West,Oregon,Office Supplies,1716.96,675.45,6,0.1
+ORD-10566,2023-09-20,South,Florida,Technology,1795.12,169.44,9,0.1
+ORD-10567,2023-02-13,East,New York,Technology,710.86,-74.77,14,0.2
+ORD-10568,2025-02-25,South,Florida,Office Supplies,1549.96,-319.79,1,0
+ORD-10569,2025-12-24,East,Ohio,Furniture,1457.13,-427.83,14,0
+ORD-10570,2024-02-22,South,Florida,Office Supplies,1561.84,-98.53,9,0.1
+ORD-10571,2024-02-26,South,Florida,Furniture,1539.02,-241.46,6,0.1
+ORD-10572,2023-09-16,West,California,Office Supplies,200.63,3.91,10,0.2
+ORD-10573,2023-04-21,South,Georgia,Furniture,1524.57,-30.26,11,0.2
+ORD-10574,2025-08-19,East,Ohio,Technology,1435.07,-288.1,8,0.2
+ORD-10575,2024-05-03,South,Florida,Furniture,130.17,-3.3,13,0.2
+ORD-10576,2023-03-20,East,New York,Furniture,1269.63,426.08,4,0
+ORD-10577,2025-04-03,West,California,Furniture,935.74,227.14,1,0.2
+ORD-10578,2023-11-11,South,Georgia,Furniture,529.6,18.64,2,0.2
+ORD-10579,2025-12-19,West,California,Technology,377.94,22.11,2,0.2
+ORD-10580,2023-01-05,South,Florida,Furniture,1833.12,163.38,14,0
+ORD-10581,2024-08-18,West,Oregon,Office Supplies,1413.33,239.55,9,0.2
+ORD-10582,2025-11-04,East,Ohio,Furniture,53.02,-11.37,11,0.2
+ORD-10583,2023-08-15,East,New York,Technology,1345.1,85.78,11,0
+ORD-10584,2023-07-27,West,California,Office Supplies,1461.7,-158.16,5,0.1
+ORD-10585,2024-11-16,East,New York,Furniture,990.8,-242.55,1,0
+ORD-10586,2025-07-22,East,Ohio,Technology,1042.65,106.52,4,0.2
+ORD-10587,2023-05-01,West,Washington,Technology,1826.18,-508.71,11,0
+ORD-10588,2023-04-23,South,Florida,Technology,1603.25,577.05,8,0.1
+ORD-10589,2024-09-07,East,Ohio,Furniture,509.03,-37.11,2,0
+ORD-10590,2025-08-27,South,Georgia,Office Supplies,330.06,86.65,1,0.1
+ORD-10591,2024-12-31,West,Oregon,Furniture,684.72,163.85,13,0
+ORD-10592,2025-12-25,Central,Texas,Furniture,1590.23,-437.68,14,0.1
+ORD-10593,2025-01-21,South,Florida,Technology,1255.82,-269.62,8,0
+ORD-10594,2024-05-16,East,Ohio,Technology,1064.18,194.59,11,0
+ORD-10595,2023-01-28,East,Ohio,Office Supplies,440.03,88.47,3,0.2
+ORD-10596,2023-12-07,South,Georgia,Office Supplies,1230.47,-155.11,5,0
+ORD-10597,2024-03-04,West,Washington,Office Supplies,1383.84,183.77,11,0.2
+ORD-10598,2023-05-20,East,Ohio,Office Supplies,1313.95,-322.5,12,0
+ORD-10599,2023-06-02,West,California,Technology,151.53,-33.49,8,0.2

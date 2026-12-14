@@ -61,9 +61,7 @@ def last_n_range(f: Filter, col: dict[str, Any]) -> tuple[dt.date, dt.date] | No
     return start, end
 
 
-def filter_sql(
-    f: Filter, cols: dict[str, dict[str, Any]], params: list[Any]
-) -> str | None:
+def filter_sql(f: Filter, cols: dict[str, dict[str, Any]], params: list[Any]) -> str | None:
     col = cols[f.field]
     q = quote(f.field)
     if f.op in ("in", "not_in"):

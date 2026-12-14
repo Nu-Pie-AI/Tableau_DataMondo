@@ -1,28 +1,56 @@
-"""DataMondo deletion events (docs/spec.md section 6)."""
+"""DataMondo deletion events (docs/spec.md section 10)."""
 
 from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.models import AiUsage
-from app.tableau_builder.models import Note
+from app.tableau_builder.models import ChatMessage, Dashboard, DashboardVersion, Dataset
+from app.tableau_builder.storage import Storage
 
 # Every table with org_id. Children before parents, so foreign keys never block the delete.
-ORG_TABLES = [Note, AiUsage]
+ORG_TABLES = [ChatMessage, DashboardVersion, Dashboard, Dataset, AiUsage]
 
 
-async def delete_organization(factory: async_sessionmaker[AsyncSession], org_id: uuid.UUID) -> None:
+async def delete_organization(
+    factory: async_sessionmaker[AsyncSession], storage: Storage, org_id: uuid.UUID
+) -> None:
     async with factory() as session, session.begin():
         for table in ORG_TABLES:
             await session.execute(delete(table).where(table.org_id == org_id))
+    storage.remove(storage.org_dir(org_id))
 
 
-async def forget_user(factory: async_sessionmaker[AsyncSession], user_id: uuid.UUID) -> None:
-    """Keep the person's notes for their team, without their name."""
+async def forget_user(
+    factory: async_sessionmaker[AsyncSession], storage: Storage, user_id: uuid.UUID
+) -> None:
+    """Dashboards and datasets are private to their maker: delete them and their files."""
     async with factory() as session, session.begin():
+        datasets = (
+            await session.execute(
+                select(Dataset.id, Dataset.org_id).where(Dataset.owner_user_id == user_id)
+            )
+        ).all()
+        dashboards = (
+            await session.execute(
+                select(Dashboard.id, Dashboard.org_id).where(Dashboard.owner_user_id == user_id)
+            )
+        ).all()
+        ids = [d.id for d in dashboards]
+        if ids:
+            await session.execute(delete(ChatMessage).where(ChatMessage.dashboard_id.in_(ids)))
+            await session.execute(
+                delete(DashboardVersion).where(DashboardVersion.dashboard_id.in_(ids))
+            )
+            await session.execute(delete(Dashboard).where(Dashboard.id.in_(ids)))
+        await session.execute(delete(Dataset).where(Dataset.owner_user_id == user_id))
         await session.execute(
-            update(Note).where(Note.author_user_id == user_id).values(author_name="Deleted user")
+            update(AiUsage).where(AiUsage.user_id == user_id).values(user_id=None)
         )
+    for dashboard in dashboards:
+        storage.remove(storage.export_dir(dashboard.org_id, dashboard.id))
+    for dataset in datasets:
+        storage.remove(storage.dataset_dir(dataset.org_id, dataset.id))
