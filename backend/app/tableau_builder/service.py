@@ -20,6 +20,7 @@ from app.auth import Viewer
 from app.core.ai_step import run_ai_step
 from app.core.config import Settings
 from app.core.exceptions import AppException
+from app.core.models import AiUsage
 from app.tableau_builder import ai, findings, ingest, ops, query, rules
 from app.tableau_builder.models import (
     ChatMessage,
@@ -51,6 +52,64 @@ def dataset_view(dataset: Dataset) -> dict[str, Any]:
         "sheets": dataset.sheets,
         "row_count": dataset.row_count,
         "profile": dataset.profile,
+    }
+
+
+# ---- AI usage ------------------------------------------------------------------------------
+
+RECENT_USAGE = 20
+
+
+def new_usage(session: AsyncSession) -> set[AiUsage]:
+    """The usage rows ``run_ai_step`` added and not yet saved."""
+    return {o for o in session.new if isinstance(o, AiUsage)}
+
+
+def spent(rows: set[AiUsage] | list[AiUsage], item_id: uuid.UUID | None = None) -> dict[str, Any]:
+    """Tags the rows with the dashboard they were for; what they used, in total."""
+    for row in rows:
+        if item_id is not None:
+            row.item_id = item_id
+    models = sorted({r.model for r in rows})
+    return {
+        "calls": len(rows),
+        "input_tokens": sum(r.input_tokens or 0 for r in rows),
+        "output_tokens": sum(r.output_tokens or 0 for r in rows),
+        "models": models,
+    }
+
+
+STEP_LABELS = {"dashboard_create": "First dashboard", "dashboard_edit": "Chat edit",
+               "dashboard_summary": "AI summary"}  # fmt: skip
+
+
+async def dashboard_usage(
+    session: AsyncSession, viewer: Viewer, dashboard_id: uuid.UUID
+) -> dict[str, Any]:
+    """The AI tokens a dashboard used: totals and the latest calls. The owner and admins."""
+    dashboard, _ = await load(session, viewer, dashboard_id)
+    if dashboard.owner_user_id != viewer.user_id and not viewer.is_admin:
+        raise AppException("dashboard_not_found", "This dashboard doesn't exist.", 404)
+    rows = (
+        await session.scalars(
+            select(AiUsage)
+            .where(AiUsage.org_id == viewer.org_id, AiUsage.item_id == dashboard.id)
+            .order_by(AiUsage.created_at.desc(), AiUsage.id.desc())
+        )
+    ).all()
+    return {
+        "total": spent(list(rows)),
+        "recent": [
+            {
+                "step": STEP_LABELS.get(r.step, r.step),
+                "model": r.model,
+                "input_tokens": r.input_tokens,
+                "output_tokens": r.output_tokens,
+                "ok": r.ok,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows[:RECENT_USAGE]
+        ],
     }
 
 
@@ -252,10 +311,12 @@ async def create_dataset(
         (folder / f"source{ext}").write_bytes(data)
         read = await asyncio.to_thread(ingest.to_parquet, data, name, folder / PARQUET, sheet)
         profile = await asyncio.to_thread(profile_parquet, folder / PARQUET)
+        before = new_usage(session)
         if first_spec is None:
             spec, source = rules.build(profile, str(dataset_id), name), "rules"
         else:
             spec, source, profile = await first_spec(profile, str(dataset_id), name)
+        ai_rows = new_usage(session) - before  # before the flushes below save them
     except BaseException:
         storage.remove(folder)
         raise
@@ -299,11 +360,13 @@ async def create_dataset(
             user_id=viewer.user_id,
         )
     )
+    usage = spent(ai_rows, dashboard.id)
     await remember(session, viewer.org_id, {viewer.user_id: viewer.name})
     await session.flush()
     return {
         "dataset": dataset_view(dataset),
         "dashboard": await view(session, viewer, dashboard, dataset, spec_json),
+        "usage": usage,
     }
 
 
@@ -432,13 +495,15 @@ async def dashboard_summary(
     dashboard, _ = await load(session, viewer, dashboard_id)
     if not await ai.can_ask(platform, viewer):
         return {**base, "message": SUMMARY_UNAVAILABLE}
+    before = new_usage(session)
     summary = await run_ai_step(
         session, viewer, platform, ai.summary_step(facts),
         ai.summary_text(dashboard.title, facts), model=model, settings=settings,
     )  # fmt: skip
+    usage = spent(new_usage(session) - before, dashboard.id)
     if summary is None:
-        return {**base, "message": SUMMARY_FAILED}
-    return {**base, "summary": summary, "message": None}
+        return {**base, "message": SUMMARY_FAILED, "usage": usage}
+    return {**base, "summary": summary, "message": None, "usage": usage}
 
 
 # ---- Changing ------------------------------------------------------------------------------
@@ -536,12 +601,14 @@ async def chat(
                             user_id=viewer.user_id, role="person", text=message))  # fmt: skip
     can_ask = await ai.can_ask(platform, viewer)
     answer = None
+    before = new_usage(session)
     if can_ask:
         answer = await run_ai_step(
             session, viewer, platform, ai.edit_step(current, dataset.profile),
             ai.edit_text(current, dataset.profile, message, chart_id),
             model=model, settings=settings,
         )  # fmt: skip
+    ai_rows = new_usage(session) - before  # before save_version's flush saves them
     changed = answer is not None and answer.spec is not None
     if answer is None:
         reply = CHAT_FAILED if can_ask else CHAT_UNAVAILABLE
@@ -555,9 +622,11 @@ async def chat(
     session.add(ChatMessage(org_id=viewer.org_id, dashboard_id=dashboard.id, user_id=None,
                             role="agent", text=reply,
                             version_after=dashboard.current_version))  # fmt: skip
+    usage = spent(ai_rows, dashboard.id)
     await session.flush()
     return {
         "reply": reply,
+        "usage": usage,
         "changed": changed,
         "dashboard": await view(session, viewer, dashboard, dataset, spec),
     }

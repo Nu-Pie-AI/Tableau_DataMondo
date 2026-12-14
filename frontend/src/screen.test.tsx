@@ -327,3 +327,17 @@ describe("start", () => {
     expect(renderToStaticMarkup(<PersonRow member={bare} added={false} onToggle={() => {}} />).split("x@example.com").length).toBe(2)
   })
 })
+
+describe("AI usage", () => {
+  test("tokens read short and each AI action says what it used", async () => {
+    const { formatTokens, describeUsage } = await import("./components/UsagePanel")
+    expect([formatTokens(850), formatTokens(1234), formatTokens(10_000), formatTokens(54_321), formatTokens(1_250_000)]).toEqual([
+      "850", "1.2k", "10k", "54k", "1.3M",
+    ])
+    expect(formatTokens(2000)).toBe("2k")
+    expect(describeUsage({ calls: 1, input_tokens: 1000, output_tokens: 200, models: ["anthropic/claude-haiku-5-5"] })).toBe("1.2k tokens · claude-haiku-5-5")
+    expect(describeUsage({ calls: 2, input_tokens: 100, output_tokens: 20, models: ["m"] })).toBe("120 tokens · m · 2 tries")
+    expect(describeUsage({ calls: 0, input_tokens: 0, output_tokens: 0, models: [] })).toBeNull()
+    expect(describeUsage(undefined)).toBeNull()
+  })
+})

@@ -43,4 +43,6 @@ class AiUsage(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     ok: Mapped[bool] = mapped_column(Boolean, nullable=False)
     error_code: Mapped[str | None] = mapped_column(String(60))
+    # What the call was for, set by the feature (Tableau Builder: the dashboard).
+    item_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True)
     created_at: Mapped[datetime] = created_column()

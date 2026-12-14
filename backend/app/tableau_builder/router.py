@@ -144,6 +144,15 @@ async def dashboard_findings(
     return await service.dashboard_findings(session, viewer, storage, dashboard_id)
 
 
+@router.get("/dashboards/{dashboard_id}/usage")
+async def dashboard_usage(
+    dashboard_id: uuid.UUID,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return await service.dashboard_usage(session, viewer, dashboard_id)
+
+
 @router.post("/dashboards/{dashboard_id}/summary")
 async def dashboard_summary(
     dashboard_id: uuid.UUID,

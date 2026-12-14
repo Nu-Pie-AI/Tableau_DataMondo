@@ -6,7 +6,7 @@
 // JSON) and hands the kit an empty JSON answer in its place.
 
 import { AgentApiError, type AgentApi, type Method } from "@datamondo/agent-kit"
-import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Finding, Me, Member, Op, Summary, Version } from "./types"
+import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Finding, Me, Member, Op, Summary, Usage, UsageReport, Version } from "./types"
 
 export const SLUG = "tableau-builder"
 const PREFIX = `/api/v1/agents/${SLUG}`
@@ -133,11 +133,13 @@ export function createApi(api: AgentApi, failures: Capture) {
     data: (id: string) => call<{ version: number; charts: ChartData }>("GET", `${dash(id)}/data`),
     findings: (id: string) =>
       call<{ version: number; findings: Finding[] }>("GET", `${dash(id)}/findings`),
+    /** The AI tokens this dashboard used: totals and the latest calls (owner and admins). */
+    usage: (id: string) => call<UsageReport>("GET", `${dash(id)}/usage`),
     summary: (id: string, model?: string | null) => call<Summary>("POST", `${dash(id)}/summary`, { model: model ?? null }),
     edit: (id: string, ops: Op[], base: number) =>
       call<One>("POST", `${dash(id)}/ops`, { ops, base_version: base }).then((r) => r.dashboard),
     chat: (id: string, message: string, chartId: string | null, base: number, model?: string | null) =>
-      call<{ reply: string; changed: boolean; dashboard: Dashboard }>("POST", `${dash(id)}/chat`, {
+      call<{ reply: string; changed: boolean; dashboard: Dashboard; usage?: Usage }>("POST", `${dash(id)}/chat`, {
         message,
         chart_id: chartId,
         base_version: base,

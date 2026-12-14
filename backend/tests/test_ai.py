@@ -183,3 +183,38 @@ async def test_chat_limits_and_conflicts(client, as_):
     assert stale.status_code == 409
     other = await chat(client, as_("bea"), dash, "hello")
     assert other.status_code == 404
+
+
+async def test_each_ai_action_says_what_it_used_and_the_dashboard_adds_it_up(client, as_, platform):
+    # The fake gateway answers every call with 100 tokens in and 20 out.
+    files = {"file": ("orders.csv", SAMPLE_CSV.read_bytes(), "text/csv")}
+    made = await client.post("/datasets", files=files, headers=as_("ana"))
+    assert made.json()["usage"] == {
+        "calls": 1, "input_tokens": 100, "output_tokens": 20, "models": [platform.models[0].id],
+    }  # fmt: skip
+    dash = made.json()["dashboard"]
+    answers = iter([
+        edit_answer("Done.", [{"op": "remove_chart", "chart_id": "nope"}]),  # repaired once
+        edit_answer("Removed it.", [{"op": "remove_chart", "chart_id": "c3"}]),
+    ])  # fmt: skip
+    platform.answer = lambda request: next(answers)(request)
+    edited = (await chat(client, as_("ana"), dash, "remove the last chart")).json()
+    assert edited["usage"]["calls"] == 2 and edited["usage"]["input_tokens"] == 200
+
+    usage = await client.get(f"/dashboards/{dash['id']}/usage", headers=as_("ana"))
+    assert usage.status_code == 200, usage.text
+    body = usage.json()
+    assert body["total"]["calls"] == 3
+    assert (body["total"]["input_tokens"], body["total"]["output_tokens"]) == (300, 60)
+    assert [r["step"] for r in body["recent"]][-1] == "First dashboard"
+    assert {r["step"] for r in body["recent"][:2]} == {"Chat edit"}
+
+    # The owner and admins see it; a colleague it is shared with and other orgs don't.
+    from tests.conftest import ORG_B
+    from tests.test_sharing import share
+
+    await share(client, as_, dash, people=["bea"])
+    where = f"/dashboards/{dash['id']}/usage"
+    assert (await client.get(where, headers=as_("bea"))).status_code == 404
+    assert (await client.get(where, headers=as_("bea", role="admin"))).status_code == 200
+    assert (await client.get(where, headers=as_("cat", org=ORG_B, role="admin"))).status_code == 404

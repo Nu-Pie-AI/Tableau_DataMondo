@@ -4,6 +4,7 @@
 // organization and the AI models come from DataMondo; a dashboard someone shared opens
 // read-only, with "Make a copy".
 
+import { formatTokens, UsagePanel } from "./components/UsagePanel"
 import { useCallback, useEffect, useState } from "react"
 import type { Api } from "./api"
 import { AgentError } from "./api"
@@ -192,7 +193,9 @@ type EditorProps = {
 
 function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: EditorProps) {
   const [dashboard, setDashboard] = useState(initial)
-  const [panel, setPanel] = useState<"history" | "share" | "data" | null>(null)
+  const [panel, setPanel] = useState<"history" | "share" | "data" | "usage" | null>(null)
+  const [usageTick, setUsageTick] = useState(0)
+  const [tokens, setTokens] = useState<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [data, setData] = useState<{ version: number; charts: ChartData }>()
   const [dataError, setDataError] = useState<string>()
@@ -223,6 +226,21 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
     if (!editable) return
     api.chatHistory(dashboard.id).then(setMessages, () => setMessages([]))
   }, [api, dashboard.id, editable])
+
+  // The running token total on the Usage button (owner and admins; others get a 404 and no button).
+  const seesUsage = editable || dashboard.access.delete
+  useEffect(() => {
+    if (!seesUsage) return
+    let live = true
+    api.usage(dashboard.id).then(
+      (r) => live && setTokens(r.total.input_tokens + r.total.output_tokens),
+      () => live && setTokens(null),
+    )
+    return () => {
+      live = false
+    }
+  }, [api, dashboard.id, seesUsage, usageTick])
+  const spent = () => setUsageTick((t) => t + 1)
 
   const fail = useCallback(
     async (error: unknown) => {
@@ -258,8 +276,9 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
     setMessages((m) => [...m, { role: "person", text }])
     try {
       const answer = await api.chat(dashboard.id, text, selected, dashboard.version, model)
-      setMessages((m) => [...m, { role: "agent", text: answer.reply }])
+      setMessages((m) => [...m, { role: "agent", text: answer.reply, usage: answer.usage }])
       setDashboard(answer.dashboard)
+      if (answer.usage?.calls) spent()
       return true
     } catch (e) {
       setMessages((m) => m.slice(0, -1))
@@ -356,6 +375,11 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
           <button type="button" className="btn" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p === "history" ? null : "history"))}>
             History
           </button>
+          {seesUsage && tokens !== null && (
+            <button type="button" className="btn usage-btn" aria-pressed={panel === "usage"} title="AI tokens used on this dashboard" onClick={() => setPanel((p) => (p === "usage" ? null : "usage"))}>
+              <span aria-hidden="true">⚡</span> {formatTokens(tokens)} tokens
+            </button>
+          )}
           {dashboard.access.share && (
             <button type="button" className="btn" aria-pressed={panel === "share"} onClick={() => setPanel((p) => (p === "share" ? null : "share"))}>
               Share
@@ -421,6 +445,7 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
             version={dashboard.version}
             model={model}
             onPick={editable ? (id) => (setClicked(undefined), setSelected(id)) : undefined}
+            onSpent={spent}
           />
           {dataError && (
             <p className="error" role="alert">
@@ -448,6 +473,7 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
           </div>
         </main>
         <div className="side">
+          {panel === "usage" && <UsagePanel api={api} dashboardId={dashboard.id} tick={usageTick} onClose={() => setPanel(null)} />}
           {panel === "data" && <DataPanel profile={dataset.profile} spec={spec} onClose={() => setPanel(null)} />}
           {panel === "history" && (
             <HistoryPanel

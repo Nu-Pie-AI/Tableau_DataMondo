@@ -1,6 +1,7 @@
 // The chat: messages and a box. With a chart selected, the message is about that chart.
 // The model is one the organization enabled in DataMondo; without a pick, the first one.
 
+import { describeUsage } from "./UsagePanel"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import type { ChatMessage } from "../types"
 
@@ -46,6 +47,7 @@ export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], 
         {messages.map((m, i) => (
           <li key={i} className={`bubble ${m.role}`}>
             {m.text}
+            {m.role === "agent" && describeUsage(m.usage) && <span className="bubble-meta">{describeUsage(m.usage)}</span>}
           </li>
         ))}
         {busy && <li className="bubble agent muted">Working on it…</li>}

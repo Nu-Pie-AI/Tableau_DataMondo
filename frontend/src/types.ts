@@ -130,9 +130,14 @@ export type ChartData = Record<string, { rows: Row[]; truncated: boolean }>
 
 /** One thing that stands out in a chart, read from its numbers (docs/spec.md section 5.4). */
 export type Finding = { chart_id: string; text: string }
-export type Summary = { version: number; findings: Finding[]; summary: string | null; message: string | null }
+/** What one AI action used (several calls when the AI's answer had to be repaired). */
+export type Usage = { calls: number; input_tokens: number; output_tokens: number; models: string[] }
+export type UsageCall = { step: string; model: string; input_tokens: number; output_tokens: number; ok: boolean; created_at: string | null }
+export type UsageReport = { total: Usage; recent: UsageCall[] }
 
-export type ChatMessage = { role: "person" | "agent"; text: string; created_at?: string }
+export type Summary = { version: number; findings: Finding[]; summary: string | null; message: string | null; usage?: Usage }
+
+export type ChatMessage = { role: "person" | "agent"; text: string; created_at?: string; usage?: Usage }
 
 /** One edit operation (backend/app/tableau_builder/ops.py). */
 export type Op = { op: string } & Record<string, unknown>

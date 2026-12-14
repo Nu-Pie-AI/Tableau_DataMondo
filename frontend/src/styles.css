@@ -298,3 +298,89 @@ button.finding:hover { border-color: var(--accent); }
 .meter { height: 4px; border-radius: 999px; background: var(--bg-sunk); overflow: hidden; }
 .meter span { display: block; height: 100%; background: color-mix(in oklab, var(--accent) 70%, var(--text)); border-radius: inherit; }
 .health-empty .meter span, .health-constant .meter span { background: var(--danger); }
+
+/* ---- Look, second pass (tested inside DataMondo, Dec 2026) ------------------------------- */
+
+/* Shared surfaces: a little more air, one radius, a soft lift on hover. */
+:root { --radius: 12px; --soft: color-mix(in oklab, var(--accent) 7%, var(--bg)); }
+.btn { height: 34px; border-radius: 9px; font-weight: 500; transition: background 0.12s, border-color 0.12s; }
+.btn-quiet:hover { color: var(--text); }
+
+/* Header: title on the left, tools grouped, one dark main action. */
+.toolbar { padding: 12px 20px; gap: 16px; box-shadow: 0 1px 0 var(--line); border-bottom: 0; }
+.back { width: 34px; justify-content: center; padding: 0; border-radius: 50%; }
+.title-input { font-size: 18px; letter-spacing: -0.015em; }
+.meta { font-size: 12.5px; }
+.actions { gap: 6px; }
+.actions > .btn:not(.btn-primary):not(.btn-danger), .actions .btn-group .btn { background: var(--bg); }
+.actions .btn[aria-pressed="true"] { background: var(--soft); border-color: color-mix(in oklab, var(--accent) 45%, var(--line-strong)); color: var(--accent-text); }
+.actions .btn-danger { margin-left: 4px; }
+.actions .btn-primary { margin-left: 6px; padding: 0 16px; }
+.usage-btn { color: var(--muted); font-variant-numeric: tabular-nums; }
+.usage-btn span { color: var(--accent-text); }
+.notice { margin: 10px 20px 0; border: 1px solid var(--line); }
+
+/* Usage panel */
+.usage-totals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.usage-totals div { padding: 8px 10px; border-radius: 10px; background: var(--bg-sunk); }
+.usage-totals div:first-child { background: var(--soft); }
+.usage-totals dt { font-size: 12px; color: var(--muted); }
+.usage-totals dd { margin: 0; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; max-height: 45vh; overflow: auto; }
+.usage-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.usage-step { font-weight: 500; }
+.usage-tokens { font-variant-numeric: tabular-nums; font-weight: 600; }
+.usage-meta { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Workspace and side panels */
+.workspace { gap: 20px; padding: 16px 20px 28px; }
+.side { top: 72px; height: calc(100vh - 84px); }
+.panel, .chart-menu, .chat { border-radius: var(--radius); padding: 14px; }
+
+/* Chat: the person's messages dark on the right, the agent's light on the left. */
+.chat h2 { display: flex; align-items: center; gap: 8px; }
+.chat h2::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #22a06b; box-shadow: 0 0 0 3px color-mix(in oklab, #22a06b 20%, transparent); }
+.chat-log { gap: 10px; padding: 2px; }
+.bubble { padding: 9px 12px; border-radius: 14px; line-height: 1.45; font-size: 13.5px; }
+.bubble.person { background: var(--primary); color: var(--on-primary); border: 0; border-bottom-right-radius: 4px; }
+.bubble.agent { background: var(--bg-sunk); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.bubble.agent.muted { font-style: italic; }
+.bubble-meta { display: block; margin-top: 4px; font-size: 11.5px; color: var(--muted); }
+.suggestions { gap: 6px; }
+.suggestion { padding: 6px 11px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); font-size: 12.5px; line-height: 1.35; }
+.suggestion::before { content: "↗ "; color: var(--accent-text); }
+.suggestion:hover { border-color: var(--accent); background: var(--soft); }
+.chat-form { border-radius: 16px; background: var(--bg); box-shadow: var(--raised); }
+
+/* Charts and findings */
+.canvas { gap: 12px; }
+.canvas > .muted.small:first-child { justify-self: end; font-size: 11.5px; }
+.grid { gap: 12px; }
+.chart-card { padding: 12px 14px; gap: 6px; transition: border-color 0.15s, box-shadow 0.15s; }
+.chart-card:hover { border-color: var(--line-strong); box-shadow: 0 2px 4px rgb(0 0 0 / 0.05), 0 8px 24px rgb(0 0 0 / 0.06); }
+.chart-card.selected { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 22%, transparent); }
+.chart-head h3 { font-size: 13.5px; font-weight: 600; }
+.kpi-value { font-size: clamp(26px, 3.4vw, 40px); }
+.findings { padding: 12px 14px; gap: 10px; background: linear-gradient(180deg, var(--soft), var(--bg) 70%); }
+.finding { padding: 6px 12px 6px 10px; border-radius: 10px; background: var(--bg); border-color: var(--line); line-height: 1.35; }
+.finding::before { content: "●"; margin-right: 6px; font-size: 8px; vertical-align: 2px; color: var(--accent); }
+.summary { padding: 10px 12px; border-radius: 0 10px 10px 0; line-height: 1.5; }
+.summary-meta { display: block; margin-top: 6px; font-size: 11.5px; color: var(--muted); }
+
+/* Start page */
+.start { gap: 32px; padding-top: 40px; }
+.intro h1 { font-size: 26px; letter-spacing: -0.02em; }
+.intro p { font-size: 14.5px; }
+.dropzone { padding: 44px 24px; border-radius: 16px; background: radial-gradient(120% 140% at 50% 0%, var(--soft), var(--bg-sunk) 70%); }
+.dropzone:hover { border-color: color-mix(in oklab, var(--accent) 50%, var(--line-strong)); }
+.drop-icon { width: 60px; height: 60px; box-shadow: 0 0 0 8px color-mix(in oklab, var(--accent) 6%, transparent); }
+.dash-grid { gap: 16px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.dash-card { padding: 12px; border-radius: 14px; transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s; }
+.dash-card:hover { transform: translateY(-2px); box-shadow: 0 4px 8px rgb(0 0 0 / 0.05), 0 12px 32px rgb(0 0 0 / 0.08); }
+.dash-card-sketch { border-radius: 10px; background: var(--soft); }
+.dash-card-title { font-size: 14.5px; }
+
+@media (max-width: 640px) {
+  .toolbar { padding: 10px 14px; }
+  .workspace { padding: 12px 14px 24px; }
+}
