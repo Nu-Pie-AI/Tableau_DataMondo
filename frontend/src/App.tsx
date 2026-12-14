@@ -15,7 +15,7 @@ import { ChatPanel } from "./components/ChatPanel"
 import { DropZone } from "./components/DropZone"
 import { HistoryPanel } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
-import { describeFilter } from "./logic"
+import { describeFilter, suggestions } from "./logic"
 import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Op } from "./types"
 
 type Load<T> = { data?: T; error?: Error; loading: boolean; reload: () => void }
@@ -465,7 +465,7 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
             <ChartMenu chart={chart} profile={dataset.profile} clicked={clicked} busy={busy} onOps={edit} onClose={() => setSelected(null)} />
           )}
           {editable && (
-            <ChatPanel messages={messages} selectedTitle={chart?.title ?? null} busy={chatBusy} onSend={send} models={models} model={model} onModel={onModel} />
+            <ChatPanel messages={messages} selectedTitle={chart?.title ?? null} busy={chatBusy} onSend={send} models={models} model={model} onModel={onModel} suggestions={suggestions(dataset.profile, spec, chart)} />
           )}
         </div>
       </div>

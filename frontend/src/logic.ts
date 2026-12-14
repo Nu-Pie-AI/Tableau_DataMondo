@@ -1,7 +1,7 @@
 // Screen rules without React: what the chart menu offers and the edit operations it sends
 // (docs/spec.md sections 5.2 and 11). The backend checks every operation again.
 
-import { CHART_TYPES, type Agg, type Chart, type ChartType, type Column, type Op, type Profile, type VersionSource } from "./types"
+import { CHART_TYPES, type Agg, type Chart, type ChartType, type Column, type Op, type Profile, type Spec, type VersionSource } from "./types"
 
 export const TYPE_LABEL: Record<ChartType, string> = {
   bar: "Bars", bar_horizontal: "Horizontal bars", bar_stacked: "Stacked bars", line: "Line", area: "Area",
@@ -96,4 +96,51 @@ const SOURCES: Record<VersionSource, string> = {
 /** How a version was made, for the history panel. */
 export function describeSource(source: VersionSource): string {
   return SOURCES[source] ?? source
+}
+
+export const MAX_SUGGESTIONS = 4
+
+/** Worth charting: at least 3 different values and filled in at least half the rows (as the
+ * rule-based dashboard decides, docs/spec.md section 9). */
+const chartable = (c: Column, rows: number) => c.distinct >= 3 && c.nulls * 2 <= rows
+/** A column to split or filter by: a few groups, each with a name. */
+const groupable = (c: Column) => c.role === "dimension" && !isDate(c) && c.distinct >= 2 && c.distinct <= 12
+
+/**
+ * Chat prompts to click instead of typing (docs/spec.md section 11). Built only from the
+ * dashboard's structure (column types, counts and the charts already there), never from what
+ * the names mean, so each one is a change the chat can make on this data.
+ */
+export function suggestions(profile: Profile, spec: Spec, selected: Chart | null): string[] {
+  const rows = profile.row_count
+  const measures = profile.columns.filter((c) => c.role === "measure" && isNumber(c) && chartable(c, rows))
+  const dates = profile.columns.filter((c) => isDate(c) && c.distinct > 1)
+  const groups = profile.columns.filter(groupable).sort((a, b) => a.distinct - b.distinct)
+  const out: string[] = []
+
+  if (selected) {
+    const x = profile.columns.find((c) => c.name === selected.x?.field)
+    if (dates[0] && x && !isDate(x) && selected.type !== "kpi") out.push(`Show this by month of ${dates[0].name}`)
+    if (x && isDate(x) && selected.type !== "area") out.push("Make this an area chart")
+    if (selected.sort === null && x && !isDate(x) && ["bar", "bar_horizontal"].includes(selected.type))
+      out.push("Sort this from highest to lowest")
+    const split = groups.find((g) => g.name !== selected.x?.field && g.name !== selected.color.field && g.distinct <= 8)
+    if (split && ["bar", "line", "area"].includes(selected.type)) out.push(`Split this by ${split.name}`)
+    const other = measures.find((m) => m.name !== selected.y.field)
+    if (other) out.push(`Show ${other.name} here instead of ${selected.y.field}`)
+    return out.slice(0, MAX_SUGGESTIONS)
+  }
+
+  const charted = new Set(spec.charts.map((c) => c.y.field))
+  const fresh = measures.find((m) => !charted.has(m.name))
+  if (fresh && groups[0]) out.push(`Add a chart of ${fresh.name} by ${groups[0].name}`)
+  const hasTrend = spec.charts.some((c) => c.type === "line" || c.type === "area")
+  if (dates[0] && measures[0] && !hasTrend) out.push(`Show ${measures[0].name} by month of ${dates[0].name}`)
+  const filtered = new Set(spec.filters.map((f) => f.field))
+  const pick = groups.find((g) => !filtered.has(g.name) && g.top_values?.length)
+  const value = pick?.top_values?.[0]?.value
+  if (pick && value !== undefined && value !== null && value !== "") out.push(`Add a filter for ${pick.name} = ${value}`)
+  const avg = measures.find((m) => !spec.charts.some((c) => c.type === "kpi" && c.y.field === m.name && c.y.agg === "avg"))
+  if (avg) out.push(`Add a number for the average ${avg.name}`)
+  return out.slice(0, MAX_SUGGESTIONS)
 }

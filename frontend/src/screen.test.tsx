@@ -10,9 +10,9 @@ import { ModelPicker, modelName } from "./components/ChatPanel"
 import { when } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
 import { TYPES_MESSAGE, fileProblem } from "./components/DropZone"
-import { changeType, describeFilter, describeSource, filterTo, typesFor, xFields } from "./logic"
+import { changeType, describeFilter, describeSource, filterTo, suggestions, typesFor, xFields } from "./logic"
 import { flatScale, formatNumber, toVegaLite } from "./preview/vegalite"
-import type { Chart, Column, Dashboard, DashboardSummary, Profile } from "./types"
+import type { Chart, Column, Dashboard, DashboardSummary, Profile, Spec } from "./types"
 
 const col = (name: string, over: Partial<Column> = {}): Column => ({
   name, type: "text", role: "dimension", nulls: 0, distinct: 4, min: null, max: null, top_values: null, geo: null, ...over,
@@ -100,6 +100,27 @@ describe("api", () => {
 })
 
 describe("chart menu rules", () => {
+  test("suggestions come from the data's shape and fit the selection", () => {
+    const top = profile.columns.map((c) => (c.name === "Category" ? { ...c, top_values: [{ value: "Furniture", count: 300 }] } : c))
+    const data = { ...profile, columns: top }
+    const spec = { spec_version: 1, title: "T", dataset_id: "d", grid: { columns: 12, row_height: 80 }, filters: [],
+      charts: [chart()], theme: { palette: "tableau10", font_size: "normal" } } as Spec
+    expect(suggestions(data, spec, null)).toEqual([
+      "Add a chart of Profit by Category",
+      "Show Sales by month of Order Date",
+      "Add a filter for Category = Furniture",
+      "Add a number for the average Sales",
+    ])
+    expect(suggestions(data, spec, chart())).toEqual([
+      "Show this by month of Order Date",
+      "Sort this from highest to lowest",
+      "Split this by Category",
+      "Show Profit here instead of Sales",
+    ])
+    const sparse = { ...data, columns: data.columns.map((c) => (c.role === "measure" ? { ...c, nulls: 500 } : c)) }
+    expect(suggestions(sparse, spec, null).some((t) => t.includes("Sales") || t.includes("Profit"))).toBe(false)
+  })
+
   test("map only when a place column exists", () => {
     expect(typesFor(profile)).toContain("map")
     expect(typesFor({ ...profile, columns: profile.columns.filter((c) => !c.geo) })).not.toContain("map")

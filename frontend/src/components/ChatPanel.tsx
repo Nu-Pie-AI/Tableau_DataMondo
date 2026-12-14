@@ -15,9 +15,11 @@ type Props = {
   models?: string[]
   model?: string | null
   onModel?: (model: string) => void
+  /** Prompts to click instead of typing (logic.ts ``suggestions``). */
+  suggestions?: string[]
 }
 
-export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], model, onModel }: Props) {
+export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], model, onModel, suggestions = [] }: Props) {
   const [text, setText] = useState("")
   const log = useRef<HTMLOListElement>(null)
   // Keep the newest message in view by scrolling the log itself, never the page.
@@ -38,7 +40,7 @@ export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], 
       <h2>Chat</h2>
       <p className="muted small">Ask for changes in plain words, or click a chart to edit it.</p>
       <ol className="chat-log" ref={log}>
-        {messages.length === 0 && (
+        {messages.length === 0 && suggestions.length === 0 && (
           <li className="muted small">Try "make the sales chart a line by month" or "add a filter for the West region".</li>
         )}
         {messages.map((m, i) => (
@@ -48,6 +50,17 @@ export function ChatPanel({ messages, selectedTitle, busy, onSend, models = [], 
         ))}
         {busy && <li className="bubble agent muted">Working on it…</li>}
       </ol>
+      {suggestions.length > 0 && !busy && (
+        <ul className="suggestions" aria-label="Suggestions">
+          {suggestions.map((t) => (
+            <li key={t}>
+              <button type="button" className="suggestion" onClick={() => void onSend(t)}>
+                {t}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <form onSubmit={submit} className="chat-form">
         <textarea
           value={text}
