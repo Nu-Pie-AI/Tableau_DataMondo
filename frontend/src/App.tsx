@@ -128,6 +128,13 @@ export function splitDashboards(items: DashboardSummary[], isAdmin: boolean) {
   }
 }
 
+/** "Added 2 of 3 files. big.csv wasn't added: <why>": the files before the one that failed are in. */
+export function addedMessage(files: File[], failed: File, why: string): string {
+  if (files.length < 2) return `${failed.name} wasn't added: ${why}`
+  const added = files.indexOf(failed)
+  return `Added ${added === 0 ? "none" : added} of ${files.length} files. ${failed.name} wasn't added: ${why}`
+}
+
 function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen: (d: Dashboard, problem?: string) => void }) {
   const list = useLoad(api.dashboards)
   const me = useLoad(api.me)
@@ -142,16 +149,19 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
     setBusy(true)
     setError(undefined)
     let made: Dashboard | null = null
+    let current = files[0]
     try {
       for (const [i, file] of files.entries()) {
+        current = file
         setProgress(files.length > 1 ? `Reading ${file.name} (${i + 1} of ${files.length})…` : undefined)
         made = made ? await api.addFile(made.id, file, made.version) : await api.upload(file, undefined, model)
       }
       onOpen(made!)
     } catch (e) {
-      // A later file that fails still opens the dashboard made so far, with the problem shown.
-      if (made) onOpen(made, `${(e as Error).message} The other files are in.`)
-      else setError((e as Error).message)
+      // A later file that fails still opens the dashboard made so far, saying which file is missing.
+      const message = (e as Error).message
+      if (made) onOpen(made, addedMessage(files, current, message))
+      else setError(files.length > 1 ? `${current.name}: ${message}` : message)
     } finally {
       setBusy(false)
       setProgress(undefined)
@@ -322,16 +332,19 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
 
   async function addFile(files: File[]) {
     let current = dashboard
+    let file = files[0]
     setBusy(true)
     setNotice(undefined)
     try {
-      for (const file of files) {
+      for (file of files) {
         current = await api.addFile(current.id, file, current.version)
         setDashboard(current)
       }
       setNotice({ text: files.length > 1 ? `${files.length} files added, each with a few charts.` : `${files[0].name} is added, with a few charts of it.` })
     } catch (e) {
-      await fail(e)
+      const err = e as AgentError
+      if (err.code === "version_conflict") await fail(e)
+      else setNotice({ text: addedMessage(files, file, err.message), error: true })
     } finally {
       setBusy(false)
     }

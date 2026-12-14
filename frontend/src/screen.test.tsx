@@ -1,8 +1,8 @@
 import { AgentApiError, type AgentApi } from "@datamondo/agent-kit"
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
-import { AgentError, capturingFetch, createApi, fileName, toAgentError, WORKBOOK_TYPE } from "./api"
-import { DashboardList, formatDate, splitDashboards } from "./App"
+import { AgentError, capturingFetch, createApi, fileName, packFile, toAgentError, TOO_LARGE_FOR_DATAMONDO, WORKBOOK_TYPE } from "./api"
+import { DashboardList, addedMessage, formatDate, splitDashboards } from "./App"
 import { initials } from "./components/Avatar"
 import { ChartCard } from "./components/ChartCard"
 import { ChartMenu } from "./components/ChartMenu"
@@ -431,5 +431,33 @@ describe("several data files", () => {
     expect(filesProblem([file("a.csv"), file("b.xlsx")])).toBeNull()
     expect(filesProblem([file("a.csv"), file("b.pdf")])).toBe(`b.pdf: ${TYPES_MESSAGE}`)
     expect(filesProblem(Array.from({ length: 9 }, (_, i) => file(`${i}.csv`)))).toContain("at most 8")
+  })
+})
+
+describe("files too large for DataMondo", () => {
+  test("text files go compressed when that makes them smaller; others go as they are", async () => {
+    const csv = new File(["Region,Sales\n" + "West,100\n".repeat(20000)], "orders.csv")
+    const packed = await packFile(csv)
+    expect(packed.encoding).toBe("gzip")
+    expect(packed.body.size).toBeLessThan(csv.size / 5)
+    const back = await new Response(packed.body.stream().pipeThrough(new DecompressionStream("gzip"))).text()
+    expect(back).toBe(await csv.text())
+    expect((await packFile(new File([new Uint8Array(100_000)], "book.xlsx"))).encoding).toBeNull()
+    expect((await packFile(new File(["a,b\n1,2"], "tiny.csv"))).encoding).toBeNull()
+  })
+
+  test("DataMondo's own size refusal says so; ours keeps its message", () => {
+    const gateway = new AgentApiError("http", 413, undefined)
+    expect(toAgentError(gateway, { error: { message: "Request body too large" } }).message).toBe(TOO_LARGE_FOR_DATAMONDO)
+    const ours = toAgentError(gateway, { error: { code: "file_too_large", message: "The file is larger than 50 MB." } })
+    expect(ours.message).toBe("The file is larger than 50 MB.")
+  })
+
+  test("a failed file is named, with how many got in", () => {
+    const f = (n: string) => new File(["x"], n)
+    const files = [f("a.csv"), f("b.csv"), f("big.csv")]
+    expect(addedMessage(files, files[2], "Too large.")).toBe("Added 2 of 3 files. big.csv wasn't added: Too large.")
+    expect(addedMessage(files, files[0], "Too large.")).toBe("Added none of 3 files. a.csv wasn't added: Too large.")
+    expect(addedMessage([files[2]], files[2], "Too large.")).toBe("big.csv wasn't added: Too large.")
   })
 })

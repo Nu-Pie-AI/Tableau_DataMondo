@@ -69,6 +69,7 @@ Edits, undo, redo, chat, restore and sharing are the owner's only (`403 read_onl
 |---|---|
 | File type is `.csv`, `.tsv`, `.txt`, `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`, `.json`, `.jsonl`, `.ndjson` or `.parquet` | `415 file_type` "Upload a data file: CSV or text (.csv, .tsv, .txt), Excel (.xlsx, .xlsm, .xlsb, .xls), OpenDocument (.ods), JSON (.json, .jsonl, .ndjson) or Parquet (.parquet)." |
 | File at most 50 MB | `413 file_too_large` "The file is larger than 50 MB." |
+| Text files (CSV, TSV, TXT, JSON) the screen sends gzip-compressed with form field `encoding=gzip` (so larger files fit through DataMondo's request size limit), unpacked to at most 50 MB | `413 file_too_large`; a broken one `422 file_unreadable`; another `encoding` `422 encoding`. A request DataMondo refuses for its size shows "This file is too large for DataMondo to pass on, even compressed. Try a smaller file, or save it as CSV." |
 | At most 1,000,000 rows and 200 columns | `422 too_many_rows` / `too_many_columns` |
 | At least one row and one column | `422 file_empty` "The file has no rows we could read." |
 | File can't be read | `422 file_unreadable` "We couldn't read this file. Save it as CSV or .xlsx and try again." |

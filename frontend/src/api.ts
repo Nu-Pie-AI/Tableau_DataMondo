@@ -96,9 +96,40 @@ const PLAIN: Partial<Record<string, string>> = {
   forbidden: "You don't have access to this.",
 }
 
+/** DataMondo refused the request for its size before it reached the agent. */
+export const TOO_LARGE_FOR_DATAMONDO =
+  "This file is too large for DataMondo to pass on, even compressed. Try a smaller file, or save it as CSV."
+
+const TEXT_FILE = /\.(csv|tsv|txt|json|jsonl|ndjson)$/i
+
+/** Text files go compressed (gzip), often 5 to 10 times smaller, so larger files fit through
+ * DataMondo. Other types are already compressed (Excel, Parquet) or sent as they are. */
+export async function packFile(file: File): Promise<{ body: Blob; encoding: string | null }> {
+  if (!TEXT_FILE.test(file.name) || typeof CompressionStream === "undefined" || file.size < 64 * 1024)
+    return { body: file, encoding: null }
+  try {
+    const body = await new Response(file.stream().pipeThrough(new CompressionStream("gzip"))).blob()
+    return body.size < file.size ? { body, encoding: "gzip" } : { body: file, encoding: null }
+  } catch {
+    return { body: file, encoding: null }
+  }
+}
+
+async function fileForm(file: File, fields: Record<string, string | null | undefined>): Promise<FormData> {
+  const { body, encoding } = await packFile(file)
+  const form = new FormData()
+  form.set("file", body, file.name)
+  if (encoding) form.set("encoding", encoding)
+  for (const [k, v] of Object.entries(fields)) if (v) form.set(k, v)
+  return form
+}
+
 export function toAgentError(error: unknown, body?: ErrorBody): AgentError {
   if (error instanceof AgentError) return error
   const kit = error instanceof AgentApiError ? error : undefined
+  // Our own size message has its code; a 413 without it is DataMondo's limit.
+  if (kit?.status === 413 && body?.error?.code !== "file_too_large")
+    return new AgentError(TOO_LARGE_FOR_DATAMONDO, "too_large_for_datamondo", 413)
   const message = body?.error?.message ?? (kit && PLAIN[kit.kind]) ?? "Something went wrong. Try again."
   return new AgentError(message, body?.error?.code ?? kit?.code, kit?.status)
 }
@@ -121,18 +152,13 @@ export function createApi(api: AgentApi, failures: Capture) {
     me: () => call<Me>("GET", "/me"),
     /** The AI models the organization enabled in DataMondo. */
     models: () => call<{ models: { id: string }[] }>("GET", "/models").then((r) => r.models.map((m) => m.id)),
-    upload(file: File, sheet?: string, model?: string | null) {
-      const form = new FormData()
-      form.set("file", file, file.name)
-      if (sheet) form.set("sheet", sheet)
-      if (model) form.set("model", model)
+    async upload(file: File, sheet?: string, model?: string | null) {
+      const form = await fileForm(file, { sheet, model })
       return call<{ dashboard: Dashboard }>("POST", "/datasets", form).then((r) => r.dashboard)
     },
     /** Another data file for the dashboard, as its own data source; adds a few charts of it. */
-    addFile(id: string, file: File, base: number) {
-      const form = new FormData()
-      form.set("file", file, file.name)
-      form.set("base_version", String(base))
+    async addFile(id: string, file: File, base: number) {
+      const form = await fileForm(file, { base_version: String(base) })
       return call<One>("POST", `${dash(id)}/files`, form).then((r) => r.dashboard)
     },
     removeFile: (id: string, key: string) =>

@@ -310,3 +310,39 @@ async def test_leaving_or_closing_deletes_the_added_files_too(client, as_, signe
     assert (await _send_event(client, signer, "organization.deleted", ORG_A)).status_code == 200
     async with db() as session:
         assert (await session.scalars(select(DashboardFile))).all() == []
+
+
+async def test_a_compressed_upload_reads_like_the_plain_file(client, as_, platform, made):
+    """The screen gzips text files so they fit through DataMondo; the backend unpacks them."""
+    import gzip
+
+    plain = SAMPLE_CSV.read_bytes()
+    files = {"file": ("orders.csv", gzip.compress(plain), "text/csv")}
+    up = await client.post("/datasets", files=files, data={"encoding": "gzip"},
+                           headers=as_("ana"))  # fmt: skip
+    assert up.status_code == 201, up.text
+    assert up.json()["dashboard"]["dataset"]["row_count"] == made["dataset"]["row_count"]
+    added = await client.post(
+        f"/dashboards/{made['id']}/files",
+        files={"file": ("targets.csv", gzip.compress(TARGETS.encode()), "text/csv")},
+        data={"base_version": str(made["version"]), "encoding": "gzip"}, headers=as_("ana"),
+    )  # fmt: skip
+    assert added.status_code == 200, added.text
+    assert added.json()["dashboard"]["sources"][1]["row_count"] == 12
+
+
+async def test_a_compressed_upload_cannot_unpack_past_the_limit(client, as_, made):
+    import gzip
+
+    limit = client.app.state.settings.max_upload_bytes
+    bomb = gzip.compress(b"a," * (limit // 2 + 10))
+    files = {"file": ("big.csv", bomb, "text/csv")}
+    response = await client.post("/datasets", files=files, data={"encoding": "gzip"},
+                                 headers=as_("ana"))  # fmt: skip
+    assert response.status_code == 413 and response.json()["error"]["code"] == "file_too_large"
+    broken = await client.post("/datasets", files={"file": ("x.csv", b"not gzip", "text/csv")},
+                               data={"encoding": "gzip"}, headers=as_("ana"))  # fmt: skip
+    assert broken.status_code == 422 and broken.json()["error"]["code"] == "file_unreadable"
+    other = await client.post("/datasets", files={"file": ("x.csv", b"a\n1", "text/csv")},
+                              data={"encoding": "br"}, headers=as_("ana"))  # fmt: skip
+    assert other.status_code == 422

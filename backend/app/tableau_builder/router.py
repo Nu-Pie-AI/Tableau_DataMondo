@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import uuid
+import zlib
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -70,17 +71,46 @@ async def models(request: Request, viewer: Viewer = Depends(get_viewer)) -> dict
     return {"models": [{"id": m.id} for m in items]}
 
 
-async def read_upload(file: UploadFile, limit: int) -> bytes:
+TOO_LARGE = "The file is larger than {mb} MB."
+
+
+def gunzip(data: bytes, limit: int) -> bytes:
+    """A file the screen compressed to fit through DataMondo, unpacked: never more than
+    ``limit`` bytes, whatever the compressed size claims."""
+    unpack = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        out = unpack.decompress(data, limit + 1)
+    except zlib.error:
+        raise AppException(
+            "file_unreadable",
+            "We couldn't read this file. Save it as CSV or .xlsx and try again.",
+            422,
+        ) from None
+    if len(out) > limit or unpack.unconsumed_tail:
+        raise AppException("file_too_large", TOO_LARGE.format(mb=limit // (1024 * 1024)), 413)
+    if not unpack.eof:
+        raise AppException(
+            "file_unreadable",
+            "We couldn't read this file. Save it as CSV or .xlsx and try again.",
+            422,
+        )
+    return out
+
+
+async def read_upload(file: UploadFile, limit: int, encoding: str | None = None) -> bytes:
     parts: list[bytes] = []
     size = 0
     while chunk := await file.read(CHUNK):
         size += len(chunk)
         if size > limit:
-            raise AppException(
-                "file_too_large", f"The file is larger than {limit // (1024 * 1024)} MB.", 413
-            )
+            raise AppException("file_too_large", TOO_LARGE.format(mb=limit // (1024 * 1024)), 413)
         parts.append(chunk)
-    return b"".join(parts)
+    data = b"".join(parts)
+    if encoding == "gzip":
+        return gunzip(data, limit)
+    if encoding:
+        raise AppException("encoding", "Files come plain or compressed with gzip.", 422)
+    return data
 
 
 @router.post("/datasets", status_code=201)
@@ -89,12 +119,13 @@ async def upload(
     file: UploadFile = File(...),
     sheet: str | None = Form(default=None, max_length=255),
     model: str | None = Form(default=None, max_length=120),
+    encoding: str | None = Form(default=None, max_length=10),
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
     state = request.app.state
     service.ingest.extension_of(file.filename or "")  # refuse other types before reading
-    data = await read_upload(file, state.settings.max_upload_bytes)
+    data = await read_upload(file, state.settings.max_upload_bytes, encoding)
     first = service.ai_first_spec(session, viewer, state.platform, state.settings, model)
     created = await service.create_dataset(
         session, viewer, state.storage, data, file.filename or "", sheet or None, first
@@ -322,13 +353,14 @@ async def add_file(
     file: UploadFile = File(...),
     base_version: int = Form(...),
     sheet: str | None = Form(default=None, max_length=255),
+    encoding: str | None = Form(default=None, max_length=10),
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
     """Another data file for the dashboard, as its own data source (docs/spec.md section 4)."""
     state = request.app.state
     service.ingest.extension_of(file.filename or "")  # refuse other types before reading
-    data = await read_upload(file, state.settings.max_upload_bytes)
+    data = await read_upload(file, state.settings.max_upload_bytes, encoding)
     updated = await service.add_file(
         session, viewer, state.storage, dashboard_id, data, file.filename or "", sheet or None,
         base_version,
