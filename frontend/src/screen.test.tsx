@@ -169,6 +169,10 @@ describe("chart menu rules", () => {
     ])
     const sparse = { ...data, columns: data.columns.map((c) => (c.role === "measure" ? { ...c, nulls: 500 } : c)) }
     expect(suggestions(sparse, spec, null).some((t) => t.includes("Sales") || t.includes("Profit"))).toBe(false)
+    // A number the AI marked as a code (an id) is never offered as an amount.
+    const coded = { ...data, columns: data.columns.map((c) => (c.name === "Profit" ? { ...c, code: true } : c)) }
+    expect(suggestions(coded, spec, null).some((t) => t.includes("Profit"))).toBe(false)
+    expect(suggestions(coded, spec, chart()).some((t) => t.includes("Profit"))).toBe(false)
   })
 
   test("map only when a place column exists", () => {

@@ -54,6 +54,66 @@ async def test_a_wrong_field_goes_back_for_repair(client, as_, platform):
     assert "'Revenue' is not a column of the data" in feedback
 
 
+def coded_dashboard(codes, kpi_agg="countd"):
+    return lambda request: tool_reply("submit_dashboard", {"title": "Coded", "codes": codes,
+        "charts": [
+            {"title": "Sales", "type": "kpi", "y": {"field": "Sales", "agg": "sum"}},
+            {"title": "Quantities", "type": "kpi", "y": {"field": "Quantity", "agg": kpi_agg}},
+            {"title": "By quantity", "type": "bar", "x": {"field": "Quantity"},
+             "y": {"field": "Sales", "agg": "sum"}},
+        ]})  # fmt: skip
+
+
+async def test_the_ai_marks_number_columns_that_are_codes_and_they_are_never_added_up(
+    client, as_, platform
+):
+    # Which numbers are codes (ids, keys) is the model's call; here it says Quantity is one.
+    platform.answer = coded_dashboard(["Quantity"])
+    dash = await upload(client, as_("ana"))
+    assert dash["title"] == "Coded"
+    got = await client.get(f"/dashboards/{dash['id']}", headers=as_("ana"))
+    column = next(c for c in got.json()["dashboard"]["dataset"]["profile"]["columns"]
+                  if c["name"] == "Quantity")  # fmt: skip
+    assert column["role"] == "dimension" and column["code"] is True
+
+    # Later edits see it as a code: averaging it goes back for repair.
+    platform.requests.clear()
+    answers = iter([
+        edit_answer("Done.", [{"op": "add_chart", "chart": {
+            "title": "Avg", "type": "kpi", "y": {"field": "Quantity", "agg": "avg"}}}]),
+        edit_answer("Counted them instead.", [{"op": "add_chart", "chart": {
+            "title": "Kinds", "type": "kpi", "y": {"field": "Quantity", "agg": "countd"}}}]),
+    ])  # fmt: skip
+    platform.answer = lambda request: next(answers)(request)
+    edited = await chat(client, as_("ana"), dash, "Add the average quantity")
+    assert edited.status_code == 200, edited.text
+    sent = {c["name"]: c for c in asked(platform.requests[0])["profile"]["columns"]}
+    assert sent["Quantity"]["code"] is True and sent["Quantity"]["role"] == "dimension"
+    feedback = platform.requests[1].messages[-1].content
+    assert "'Quantity' holds codes, not amounts; use count or countd for it" in feedback
+
+
+async def test_codes_must_be_number_columns_of_the_data_and_charts_must_respect_them(
+    client, as_, platform
+):
+    answers = iter(
+        [
+            coded_dashboard(["Region", "Nope"]),
+            coded_dashboard(["Quantity"], kpi_agg="avg"),
+            coded_dashboard(["Quantity"]),
+        ]
+    )
+    platform.answer = lambda request: next(answers)(request)
+    dash = await upload(client, as_("ana"))
+    assert dash["title"] == "Coded"
+    assert len(platform.requests) == 3  # the answer and two repairs
+    said = [m.content for m in platform.requests[-1].messages if isinstance(m.content, str)]
+    first, second = said[-2], said[-1]
+    assert "codes: there is no column 'Nope'" in first
+    assert "codes: 'Region' is text, not a number column; leave it out" in first
+    assert "'Quantity' holds codes, not amounts" in second
+
+
 async def test_without_ai_the_rules_build_it(client, as_, platform, db):
     platform.answer = lambda request: tool_reply("submit_dashboard", {"title": "", "charts": []})
     dash = await upload(client, as_("ana"))

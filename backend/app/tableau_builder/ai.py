@@ -49,6 +49,8 @@ def profile_for_ai(profile: dict[str, Any]) -> dict[str, Any]:
             item["common_values"] = [str(v["value"])[:TEXT_VALUE] for v in c["top_values"][:10]]
         if c.get("geo"):
             item["place"] = c["geo"]
+        if c.get("code"):
+            item["code"] = True
         columns.append(item)
     return {"row_count": profile["row_count"], "columns": columns}
 
@@ -149,6 +151,13 @@ CREATE_TOOL = Tool(
                 "minItems": MIN_CHARTS,
                 "maxItems": MAX_CHARTS,
             },  # fmt: skip
+            "codes": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Number columns whose values name something rather than count "
+                "or measure it (ids, keys, codes, phone or zip numbers). Adding them up or "
+                "averaging them means nothing; they become categories. Empty when there are none.",
+            },
         },
         "required": ["title", "charts"],
     },
@@ -251,11 +260,41 @@ def _clean_op(raw: Any) -> Any:
     return keep
 
 
-def create_step(profile: dict[str, Any], dataset_id: str) -> AiStep[Spec]:
-    def check(arguments: dict[str, Any], text: str) -> tuple[Spec | None, list[str]]:
+@dataclass(frozen=True, slots=True)
+class FirstDashboard:
+    spec: Spec
+    profile: dict[str, Any]  # with the columns the model marked as codes
+
+
+def with_codes(profile: dict[str, Any], codes: list[str]) -> dict[str, Any]:
+    """The profile with these number columns marked as codes: categories, never amounts."""
+    marked = set(codes)
+    columns = [
+        {**c, "role": "dimension", "code": True} if c["name"] in marked else c
+        for c in profile["columns"]
+    ]
+    return {**profile, "columns": columns}
+
+
+def code_problems(profile: dict[str, Any], codes: Any) -> list[str]:
+    if not isinstance(codes, list) or not all(isinstance(c, str) for c in codes):
+        return ["codes must be a list of column names"]
+    types = {c["name"]: c["type"] for c in profile["columns"]}
+    problems = [f"codes: there is no column {c!r}" for c in codes if c not in types]
+    problems += [
+        f"codes: {c!r} is {types[c]}, not a number column; leave it out"
+        for c in codes
+        if c in types and types[c] not in ops.NUMERIC
+    ]
+    return problems
+
+
+def create_step(profile: dict[str, Any], dataset_id: str) -> AiStep[FirstDashboard]:
+    def check(arguments: dict[str, Any], text: str) -> tuple[FirstDashboard | None, list[str]]:
         title = arguments.get("title")
         charts = arguments.get("charts")
-        problems: list[str] = []
+        codes = arguments.get("codes") or []
+        problems: list[str] = code_problems(profile, codes)
         if not isinstance(title, str) or not 1 <= len(title.strip()) <= MAX_TITLE:
             problems.append(f"title must have 1 to {MAX_TITLE} characters")
         if not isinstance(charts, list) or not MIN_CHARTS <= len(charts) <= MAX_CHARTS:
@@ -266,8 +305,11 @@ def create_step(profile: dict[str, Any], dataset_id: str) -> AiStep[Spec]:
         parsed, problems = ops.parse_ops(raw)
         if problems:
             return None, [p.replace("ops.", "charts.", 1) for p in problems]
-        spec, problems = ops.apply(empty_spec(dataset_id, title.strip()), parsed, profile)
-        return spec, problems
+        marked = with_codes(profile, codes)
+        spec, problems = ops.apply(empty_spec(dataset_id, title.strip()), parsed, marked)
+        if spec is None:
+            return None, problems
+        return FirstDashboard(spec=spec, profile=marked), problems
 
     return AiStep(
         name="dashboard_create",
@@ -279,7 +321,9 @@ def create_step(profile: dict[str, Any], dataset_id: str) -> AiStep[Spec]:
             "data: usually one or more kpi cards for the main measures, a trend over the main "
             "date if there is one, and breakdowns by the most useful categories. Give the "
             "dashboard and each chart a short, plain title. Leave positions out unless you "
-            "want a specific layout.\n\n" + CHART_RULES
+            "want a specific layout. List in codes the number columns whose values name things "
+            "(ids, keys, codes) rather than amounts; use those only as categories or with "
+            "count or countd.\n\n" + CHART_RULES
         ),
         check=check,
     )

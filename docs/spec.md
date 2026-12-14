@@ -86,7 +86,7 @@ Built by code only (`profile.py`), from the clean Parquet copy.
 ```
 
 - `type`: `text`, `integer`, `number`, `date`, `datetime`, `boolean`.
-- `role`: numbers are `measure`, except integer columns that look like ids (every value different, at least 20 rows) or years (every value between 1900 and 2100): those are `dimension`. Everything else is `dimension`.
+- `role`: numbers are `measure`, except integer columns that look like ids (every value different, at least 20 rows) or years (every value between 1900 and 2100): those are `dimension`. Everything else is `dimension`. The first AI dashboard can also mark number columns as codes (below): those become `dimension` with `"code": true`, and take only `count` or `countd`.
 - `top_values`: for text and boolean columns, the 20 most common values with counts: `[{"value", "count"}]`.
 - `geo`: `country` or `state` when at least 90% of distinct values match the built-in lists (names and ISO codes; US states and abbreviations). Otherwise null.
 - Headers are trimmed; blank ones become `Column N`; repeated ones get ` (2)`, ` (3)`.
@@ -129,7 +129,7 @@ The only way a spec changes. `ops.apply(spec, ops, profile)` applies a list all 
 
 Both through `run_ai_step`. The text sent is JSON: the profile (names, types, roles, ranges, top values; never rows) and, for edits, the current spec, the selected chart and the message.
 
-- **`dashboard_create`**, tool `submit_dashboard`: `title` (1 to 80 characters) and 3 to 6 `charts` (each an `add_chart` operation's chart). Check: `ops.apply` on an empty spec; problems go back for repair. **Without AI** or after failed repairs: the rule-based dashboard (section 9) and `source: "rules"`.
+- **`dashboard_create`**, tool `submit_dashboard`: `title` (1 to 80 characters) and 3 to 6 `charts` (each an `add_chart` operation's chart). Optional `codes`: number columns whose values name something rather than count it (ids, keys, codes); the model decides which, from the profile. Check: each code is a number column of the data; `ops.apply` on an empty spec with those columns marked as codes (adding up or averaging a code is a problem); problems go back for repair. The saved profile keeps the marks, so later edits, rules and suggested prompts treat codes as categories. Without AI nothing is marked. **Without AI** or after failed repairs: the rule-based dashboard (section 9) and `source: "rules"`.
 - **`dashboard_summary`**, tool `submit_summary`: `summary` (at most 500 characters) from the dashboard title and its findings. Check: every number in the summary is a number in the findings (thousands commas ignored); an invented one goes back for repair. **Without AI** or after failed repairs: no summary and "The AI isn't available right now." or "The AI couldn't write a summary this time.", each followed by "The findings come straight from the numbers."; the findings still show. Only when the person asks (the "AI summary" button), so opening a dashboard costs no credits.
 - **`dashboard_edit`**, tool `submit_edit`: `reply` (one sentence, at most 300 characters) and `ops` (0 to 10). Zero operations with a question in `reply` is fine. Check: `ops.apply` on the current spec. **Without AI** or after failed repairs: the reply "I couldn't make that change. Try the chart menu." and no change. When the AI can't be asked at all: "Chat isn't available right now. You can still change charts with the chart menu."
 

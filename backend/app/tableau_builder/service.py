@@ -240,8 +240,8 @@ async def create_dataset(
 ) -> dict[str, Any]:
     """Read, profile and store an upload, then build its first dashboard.
 
-    ``first_spec(profile, dataset_id, file_name)`` answers ``(spec, source)``; by default the
-    rule-based dashboard.
+    ``first_spec(profile, dataset_id, file_name)`` answers ``(spec, source, profile)`` (the
+    profile with any columns the AI marked as codes); by default the rule-based dashboard.
     """
     name = (file_name or "").strip().replace("\\", "/").rsplit("/", 1)[-1][:255] or "upload.csv"
     ext = ingest.extension_of(name)
@@ -255,7 +255,7 @@ async def create_dataset(
         if first_spec is None:
             spec, source = rules.build(profile, str(dataset_id), name), "rules"
         else:
-            spec, source = await first_spec(profile, str(dataset_id), name)
+            spec, source, profile = await first_spec(profile, str(dataset_id), name)
     except BaseException:
         storage.remove(folder)
         raise
@@ -313,13 +313,13 @@ def ai_first_spec(
     """The first dashboard from the AI step, or the rule-based one when the AI can't help."""
 
     async def first(profile: dict[str, Any], dataset_id: str, file_name: str):
-        spec = await run_ai_step(
+        answer = await run_ai_step(
             session, viewer, platform, ai.create_step(profile, dataset_id),
             ai.create_text(profile, file_name), model=model, settings=settings,
         )  # fmt: skip
-        if spec is not None:
-            return spec, "ai_create"
-        return rules.build(profile, dataset_id, file_name), "rules"
+        if answer is not None:
+            return answer.spec, "ai_create", answer.profile
+        return rules.build(profile, dataset_id, file_name), "rules", profile
 
     return first
 

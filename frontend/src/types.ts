@@ -12,6 +12,8 @@ export type Column = {
   name: string
   type: ColumnType
   role: "dimension" | "measure"
+  /** Marked by the AI: a number that names something (an id, a key), used only as a category. */
+  code?: boolean
   nulls: number
   distinct: number
   min: string | number | null

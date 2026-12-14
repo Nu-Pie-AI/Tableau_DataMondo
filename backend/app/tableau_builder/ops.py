@@ -162,7 +162,7 @@ def _is_dimension(col: dict[str, Any]) -> bool:
 
 
 def _agg_fits(col: dict[str, Any], agg: str) -> bool:
-    if col["type"] in NUMERIC:
+    if col["type"] in NUMERIC and not col.get("code"):
         return True
     return agg in ("count", "countd")
 
@@ -217,9 +217,8 @@ def check_chart(chart: Chart, cols: dict[str, dict[str, Any]], where: str) -> li
             if chart.y.agg == "none":
                 problems.append(f"{where}: agg 'none' only works for scatter charts")
             elif not _agg_fits(y, chart.y.agg):
-                problems.append(
-                    f"{where}: {y['name']!r} is {y['type']}; use count or countd for it"
-                )
+                kind = "holds codes, not amounts" if y.get("code") else f"is {y['type']}"
+                problems.append(f"{where}: {y['name']!r} {kind}; use count or countd for it")
 
     # color
     needs_color = t in ("bar_stacked", "heatmap")
@@ -407,7 +406,7 @@ def _adapt_to_type(chart: Chart, cols: dict[str, dict[str, Any]]) -> None:
             chart.x.date_part = None
     elif chart.y.agg == "none":
         y = cols.get(chart.y.field)
-        chart.y.agg = "sum" if y and y["type"] in NUMERIC else "count"
+        chart.y.agg = "sum" if y and y["type"] in NUMERIC and not y.get("code") else "count"
     if t == "map":
         chart.color = ColorEncoding(value=chart.color.value)
     if t not in ("scatter", "kpi") and chart.x is not None:

@@ -113,7 +113,8 @@ const groupable = (c: Column) => c.role === "dimension" && !isDate(c) && c.disti
  */
 export function suggestions(profile: Profile, spec: Spec, selected: Chart | null): string[] {
   const rows = profile.row_count
-  const measures = profile.columns.filter((c) => c.role === "measure" && isNumber(c) && chartable(c, rows))
+  // A code (an id or key the AI marked) is never added up or averaged.
+  const measures = profile.columns.filter((c) => c.role === "measure" && !c.code && isNumber(c) && chartable(c, rows))
   const dates = profile.columns.filter((c) => isDate(c) && c.distinct > 1)
   const groups = profile.columns.filter(groupable).sort((a, b) => a.distinct - b.distinct)
   const out: string[] = []
