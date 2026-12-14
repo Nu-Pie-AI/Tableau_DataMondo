@@ -8,7 +8,7 @@ import { ChartCard } from "./components/ChartCard"
 import { ChartMenu } from "./components/ChartMenu"
 import { ModelPicker, modelName } from "./components/ChatPanel"
 import { when } from "./components/HistoryPanel"
-import { SharePanel } from "./components/SharePanel"
+import { PersonRow, SharePanel, togglePerson } from "./components/SharePanel"
 import { Sketch, describeLayout } from "./components/Sketch"
 import { DataPanel, describeData, describeValues, filledText, health, percentFilled } from "./components/DataPanel"
 import { TYPES_MESSAGE, fileProblem } from "./components/DropZone"
@@ -308,5 +308,22 @@ describe("start", () => {
     expect(html).toContain("Everyone in your organization")
     expect(html).toContain('checked=""')
     expect(html).toContain("Bea Test")
+    expect(html).toContain('aria-label="Remove Bea Test"')
+    expect(html).toContain("Shared with 1 person")
+  })
+
+  test("a search result is one button that adds or takes out the person", () => {
+    const ana = { user_id: "u1", name: "Ana Long-Name", email: "ana.with.a.very.long.address@example.com" }
+    const row = renderToStaticMarkup(<PersonRow member={ana} added={false} onToggle={() => {}} />)
+    expect(row.startsWith("<button")).toBe(true)
+    expect(row).toContain('aria-pressed="false"')
+    expect(row).toContain(">Add<")
+    expect(renderToStaticMarkup(<PersonRow member={ana} added onToggle={() => {}} />)).toContain("Added ✓")
+    const once = togglePerson([], ana)
+    expect(once).toEqual([{ user_id: "u1", name: "Ana Long-Name" }])
+    expect(togglePerson(once, ana)).toEqual([])
+    // Someone with no name in DataMondo shows their email once, not twice.
+    const bare = { user_id: "u3", name: "x@example.com", email: "x@example.com" }
+    expect(renderToStaticMarkup(<PersonRow member={bare} added={false} onToggle={() => {}} />).split("x@example.com").length).toBe(2)
   })
 })

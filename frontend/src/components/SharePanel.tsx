@@ -51,6 +51,7 @@ export function SharePanel({ api, dashboard, onShared, onClose }: Props) {
     org !== start.org ||
     people.length !== start.people.length ||
     people.some((p) => !start.people.some((s) => s.user_id === p.user_id))
+  const searching = search.trim().length >= 2
 
   async function save() {
     setBusy(true)
@@ -79,48 +80,33 @@ export function SharePanel({ api, dashboard, onShared, onClose }: Props) {
       </label>
       <label className="field">
         <span>Add people</span>
-        <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name or email" aria-label="Find people" />
+        <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name or email" aria-label="Find people" />
       </label>
       {found.length > 0 && (
-        <ul className="pick-list" aria-label="Matching people">
+        <ul className="people" aria-label="Matching people">
           {found.map((m) => (
             <li key={m.user_id}>
-              <span className="owner">
-                <Avatar name={m.name} />
-                <span>
-                  {m.name}
-                  {m.email && <span className="muted small"> {m.email}</span>}
-                </span>
-              </span>
-              <button
-                type="button"
-                className="btn btn-quiet small"
-                disabled={chosen.has(m.user_id)}
-                onClick={() => setPeople((p) => [...p, { user_id: m.user_id, name: m.name }])}
-              >
-                {chosen.has(m.user_id) ? "Added" : "Add"}
-              </button>
+              <PersonRow member={m} added={chosen.has(m.user_id)} onToggle={() => setPeople((p) => togglePerson(p, m))} />
             </li>
           ))}
         </ul>
       )}
+      {searching && found.length === 0 && !error && <p className="muted small">No one found yet. Keep typing a name or email.</p>}
       {people.length > 0 && (
-        <span className="small muted">Shared with</span>
-      )}
-      {people.length > 0 && (
-        <ul className="pick-list" aria-label="Shared with">
-          {people.map((p) => (
-            <li key={p.user_id}>
-              <span className="owner">
+        <div className="chosen" aria-label="Shared with">
+          <span className="small muted">Shared with {people.length === 1 ? "1 person" : `${people.length} people`}</span>
+          <div className="chips">
+            {people.map((p) => (
+              <span key={p.user_id} className="chip">
                 <Avatar name={p.name} />
-                {p.name}
+                <span className="chip-name">{p.name}</span>
+                <button type="button" className="chip-x" aria-label={`Remove ${p.name}`} onClick={() => setPeople((all) => all.filter((x) => x.user_id !== p.user_id))}>
+                  ✕
+                </button>
               </span>
-              <button type="button" className="btn btn-quiet small" onClick={() => setPeople((all) => all.filter((x) => x.user_id !== p.user_id))}>
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
+            ))}
+          </div>
+        </div>
       )}
       {error && (
         <p className="error small" role="alert">
@@ -128,8 +114,29 @@ export function SharePanel({ api, dashboard, onShared, onClose }: Props) {
         </p>
       )}
       <button type="button" className="btn btn-primary" disabled={busy || !changed} onClick={save}>
-        Save
+        {busy ? "Saving…" : changed ? "Save sharing" : "Saved"}
       </button>
     </aside>
+  )
+}
+
+/** Adds the member, or takes them out when already chosen. */
+export function togglePerson(people: Person[], member: Member): Person[] {
+  return people.some((p) => p.user_id === member.user_id)
+    ? people.filter((p) => p.user_id !== member.user_id)
+    : [...people, { user_id: member.user_id, name: member.name }]
+}
+
+/** One search result: the whole row is the button, so nothing hides off to the side. */
+export function PersonRow({ member, added, onToggle }: { member: Member; added: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" className={`person${added ? " added" : ""}`} aria-pressed={added} onClick={onToggle}>
+      <Avatar name={member.name} />
+      <span className="person-text">
+        <span className="person-name">{member.name}</span>
+        {member.email && member.email !== member.name && <span className="person-email">{member.email}</span>}
+      </span>
+      <span className="person-tag">{added ? "Added ✓" : "Add"}</span>
+    </button>
   )
 }
