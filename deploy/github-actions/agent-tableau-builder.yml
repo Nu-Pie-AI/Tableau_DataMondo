@@ -165,7 +165,7 @@ jobs:
       - name: Run database migrations (agent schema only)
         run: |
           CLOUDSQL=()
-          if [ -n "$CLOUDSQL_INSTANCE" ]; then CLOUDSQL=(--add-cloudsql-instances "$CLOUDSQL_INSTANCE"); fi
+          if [ -n "$CLOUDSQL_INSTANCE" ]; then CLOUDSQL=(--set-cloudsql-instances "$CLOUDSQL_INSTANCE"); fi
           gcloud run jobs deploy "$MIGRATE_JOB" --project "$GCP_PROJECT" --region "$GCP_REGION" \
             --image "$IMAGE:$GITHUB_SHA" --args migrate \
             --service-account "$RUNTIME_SA" \
@@ -178,7 +178,7 @@ jobs:
         run: |
           case "$ENVIRONMENT" in prod) APP_ENV=production ;; *) APP_ENV=staging ;; esac
           CLOUDSQL=()
-          if [ -n "$CLOUDSQL_INSTANCE" ]; then CLOUDSQL=(--add-cloudsql-instances "$CLOUDSQL_INSTANCE"); fi
+          if [ -n "$CLOUDSQL_INSTANCE" ]; then CLOUDSQL=(--set-cloudsql-instances "$CLOUDSQL_INSTANCE"); fi
           # Uploads (up to 50 MB), Excel reading, DuckDB and the Hyper extract all run inside the
           # request, so request-based billing is right. They need more memory than the example:
           # 2 GiB, and fewer requests per instance. Files live in the agent's data bucket,

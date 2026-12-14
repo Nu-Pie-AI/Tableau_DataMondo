@@ -15,6 +15,9 @@
 # printed, written to a file, or put in a Cloud Run setting.
 
 set -euo pipefail
+# Git Bash on Windows rewrites arguments like volume=data,mount-path=/srv/data into Windows
+# paths: keep just those as written (turning it off for all breaks gcloud's own launcher).
+export MSYS2_ARG_CONV_EXCL="volume="
 
 : "${PROJECT_ID:?Set PROJECT_ID}"
 : "${BILLING_ACCOUNT:?Set BILLING_ACCOUNT}"
@@ -45,7 +48,10 @@ step "1. Project, billing and APIs"
 if ! gcloud projects describe "$PROJECT_ID" >/dev/null 2>&1; then
   gcloud projects create "$PROJECT_ID" --name "Tableau Builder" ${ORG_ID:+--organization "$ORG_ID"}
 fi
-gcloud billing projects link "$PROJECT_ID" --billing-account "$BILLING_ACCOUNT" >/dev/null
+# Linking again counts against the billing account's project quota, so only when not linked.
+if [ "$(gcloud billing projects describe "$PROJECT_ID" --format 'value(billingEnabled)')" != "True" ]; then
+  gcloud billing projects link "$PROJECT_ID" --billing-account "$BILLING_ACCOUNT" >/dev/null
+fi
 g services enable run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com \
   iamcredentials.googleapis.com sqladmin.googleapis.com storage.googleapis.com
 
@@ -60,7 +66,7 @@ g sql databases describe "$DATABASE" --instance "$INSTANCE" >/dev/null 2>&1 \
 
 step "3. Login and secret (the password never leaves this pipe)"
 if ! g secrets describe "$SECRET" >/dev/null 2>&1; then
-  PASSWORD="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40)"
+  PASSWORD="$(openssl rand -hex 24)"
   if g sql users list --instance "$INSTANCE" --format 'value(name)' | grep -qx "$DB_USER"; then
     g sql users set-password "$DB_USER" --instance "$INSTANCE" --password "$PASSWORD"
   else
@@ -94,7 +100,7 @@ gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
   -t "$IMAGE:$TAG" .)
 docker push "$IMAGE:$TAG"
 
-CLOUD=(--image "$IMAGE:$TAG" --service-account "$RUNTIME_SA" --add-cloudsql-instances "$CONNECTION"
+CLOUD=(--image "$IMAGE:$TAG" --service-account "$RUNTIME_SA" --set-cloudsql-instances "$CONNECTION"
        --set-secrets "DATABASE_URL=$SECRET:latest")
 
 step "The agent's schema, owned by its login, and its search path (one-off job)"
