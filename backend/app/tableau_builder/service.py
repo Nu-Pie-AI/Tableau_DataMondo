@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
-import shutil
 import uuid
 from pathlib import Path
 from typing import Any
@@ -710,7 +709,9 @@ async def copy_dashboard(
     dataset_id = uuid.uuid4()
     folder = storage.dataset_dir(viewer.org_id, dataset_id)
     try:
-        await asyncio.to_thread(shutil.copytree, storage.absolute(source_data.storage_path), folder)
+        await asyncio.to_thread(
+            storage.copy_folder, storage.absolute(source_data.storage_path), folder
+        )
         title = spec.title[: MAX_TITLE - len(COPY_SUFFIX)] + COPY_SUFFIX
         copied = spec.model_copy(update={"title": title, "dataset_id": str(dataset_id)})
         now = dt.datetime.now(dt.UTC)

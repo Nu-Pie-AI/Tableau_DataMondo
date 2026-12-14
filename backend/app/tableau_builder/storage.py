@@ -32,5 +32,18 @@ class Storage:
         return path
 
     @staticmethod
+    def copy_folder(source: Path, target: Path) -> None:
+        """Copies the files' contents only. The mounted bucket refuses to set permissions and
+        times (which ``shutil.copytree`` also copies), so the copy must not ask for them."""
+        target.mkdir(parents=True, exist_ok=True)
+        for path in sorted(source.rglob("*")):
+            to = target / path.relative_to(source)
+            if path.is_dir():
+                to.mkdir(parents=True, exist_ok=True)
+            else:
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, to)
+
+    @staticmethod
     def remove(path: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)

@@ -147,6 +147,25 @@ async def test_a_copy_is_the_persons_own_and_outlives_the_original(client, as_, 
     assert data.status_code == 200 and data.json()["charts"]
 
 
+async def test_a_copy_works_where_files_cannot_take_permissions_or_times(
+    client, as_, made, monkeypatch
+):
+    # The deployed bucket refuses chmod and utime ("Operation not permitted"); copying the
+    # contents is all a copy needs.
+    import os
+
+    def refused(*args, **kwargs):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "chmod", refused)
+    monkeypatch.setattr(os, "utime", refused)
+    copied = await client.post(url(made, "/copy"), headers=as_("ana"))
+    assert copied.status_code == 201, copied.text
+    copy = copied.json()["dashboard"]
+    data = await client.get(f"/dashboards/{copy['id']}/data", headers=as_("ana"))
+    assert data.status_code == 200 and data.json()["charts"]
+
+
 async def test_history_lists_who_changed_what_and_a_version_can_be_restored(client, as_, made):
     ops = [{"op": "set_title", "title": "Second"}]
     await client.post(url(made, "/ops"), json={"ops": ops, "base_version": 1},
