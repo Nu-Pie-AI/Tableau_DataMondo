@@ -78,6 +78,17 @@ def test_filters_and_aggregations(sample):
     assert data["c3"]["rows"][0]["y"] == frame["Order ID"].nunique()
 
 
+def test_number_filter_given_as_text(sample):
+    spec = edit(
+        rules.build(sample[1], "ds", "s.csv"), sample[1],
+        {"op": "add_filter", "scope": "dashboard",
+         "filter": {"field": "Quantity", "op": "in", "values": ["2", 3]}},
+    )  # fmt: skip
+    frame = sample_frame()
+    frame = frame[frame["Quantity"].isin([2, 3])]
+    assert chart_data(spec, sample)["c1"]["rows"][0]["y"] == pytest.approx(frame["Sales"].sum())
+
+
 def test_last_n_counts_back_from_the_latest_date(sample):
     path, profile = sample
     spec = edit(

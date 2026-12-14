@@ -128,6 +128,34 @@ def test_filters(spec, profile):
     assert problems == [] and removed.filters == []
 
 
+@pytest.mark.parametrize("value", ["abc", True, "nan", "inf"])
+def test_number_filter_values_must_be_numbers(spec, profile, value):
+    # query.py binds these as numbers; before this check "abc" was a 500 from the query.
+    new, problems = run(spec, profile, {"op": "add_filter", "scope": "dashboard",
+        "filter": {"field": "Quantity", "op": "in", "values": [2, value]}})  # fmt: skip
+    assert new is None
+    assert any("'Quantity' holds numbers" in p for p in problems)
+
+
+def test_number_filter_accepts_numbers_as_text(spec, profile):
+    new, problems = run(spec, profile, {"op": "add_filter", "scope": "dashboard",
+        "filter": {"field": "Quantity", "op": "not_in", "values": ["2", 3, 4.0]}})  # fmt: skip
+    assert problems == [] and new is not None
+
+
+def test_true_false_filter_values():
+    profile = {"row_count": 2, "columns": [
+        {"name": "Returned", "type": "boolean", "role": "dimension", "distinct": 2, "nulls": 0,
+         "min": None, "max": None, "geo": None,
+         "top_values": [{"value": True, "count": 1}, {"value": False, "count": 1}]},
+    ]}  # fmt: skip
+    spec = rules.build(profile, "ds", "returns.csv")
+    for values, ok in ((["true"], True), (["True", False], True), (["maybe"], False)):
+        _, problems = run(spec, profile, {"op": "add_filter", "scope": "dashboard",
+            "filter": {"field": "Returned", "op": "in", "values": values}})  # fmt: skip
+        assert (problems == []) is ok, (values, problems)
+
+
 def test_layout_overlap_and_grid(spec, profile):
     _, problems = run(spec, profile, {"op": "move_chart", "chart_id": "c4",
         "position": {"col": 6, "row": 2, "w": 6, "h": 4}})  # fmt: skip

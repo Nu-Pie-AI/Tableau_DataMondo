@@ -261,6 +261,21 @@ def _date(value: Any) -> bool:
         return False
 
 
+def _number(value: Any) -> bool:
+    """A finite number, or text that is one ("3", "2.5"); not true/false."""
+    if isinstance(value, bool):
+        return False
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    return number == number and number not in (float("inf"), float("-inf"))
+
+
+def _boolean(value: Any) -> bool:
+    return isinstance(value, bool) or str(value).lower() in ("true", "false")
+
+
 def check_filter(f: Filter, cols: dict[str, dict[str, Any]], where: str) -> list[str]:
     col = cols.get(f.field)
     if col is None:
@@ -269,7 +284,22 @@ def check_filter(f: Filter, cols: dict[str, dict[str, Any]], where: str) -> list
     if f.op in ("in", "not_in"):
         if not f.values:
             problems.append(f"{where}: {f.op} needs at least one value")
-        elif col.get("top_values") is not None and col["distinct"] <= len(col["top_values"]):
+        elif col["type"] in NUMERIC:
+            # query.py binds these as numbers: a value that isn't one would fail there.
+            wrong = [v for v in f.values if not _number(v)]
+            if wrong:
+                problems.append(
+                    f"{where}: {f.field!r} holds numbers; "
+                    f"{', '.join(repr(w) for w in wrong[:5])} is not a number"
+                )
+        elif col["type"] == "boolean":
+            if any(not _boolean(v) for v in f.values):
+                problems.append(f"{where}: {f.field!r} holds true or false values")
+        elif (
+            col["type"] == "text"
+            and col.get("top_values") is not None
+            and col["distinct"] <= len(col["top_values"])
+        ):
             known = {str(v["value"]) for v in col["top_values"]}
             missing = [str(v) for v in f.values if str(v) not in known]
             if missing:
