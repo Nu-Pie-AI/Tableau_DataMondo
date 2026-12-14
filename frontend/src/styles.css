@@ -432,8 +432,6 @@ body.resizing iframe, body.resizing .vega-box { pointer-events: none; }
 .context-x { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; font-size: 10px; flex: none; }
 .context-x:hover { background: color-mix(in oklab, var(--accent) 18%, transparent); }
 .composer-foot { display: flex; align-items: center; gap: 8px; }
-.composer-hint { flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0; transition: opacity 0.15s; }
-.composer:focus-within .composer-hint { opacity: 1; }
 .model-pill {
   position: relative; display: inline-flex; align-items: center; gap: 4px; height: 28px; max-width: 60%; padding: 0 8px;
   border-radius: 999px; background: var(--bg-sunk); color: var(--muted); font-size: 12px; cursor: pointer; flex: 0 1 auto; min-width: 0;
@@ -465,3 +463,76 @@ body.resizing iframe, body.resizing .vega-box { pointer-events: none; }
 .composer-foot { min-width: 0; }
 .composer .send { flex: none; margin-left: auto; }
 .chat-col { overflow-x: hidden; }
+
+/* ---- Editor as an app: the page never scrolls, each column scrolls on its own -------------- */
+.shell:has(.editor) { height: 100vh; overflow: hidden; }
+.editor { height: 100vh; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.editor > * { flex: none; }
+.editor > .workspace { flex: 1 1 auto; min-height: 0; align-items: stretch; }
+.chat-col, .inspector, .splitter { position: static; height: auto; min-height: 0; }
+.chat-col { overflow: hidden; padding: 14px 0 14px 18px; }
+.chat-col > .chat { flex: 1 1 auto; }
+.workspace > .canvas { min-height: 0; overflow: auto; padding: 14px 18px 24px; align-content: start; }
+.inspector { overflow: hidden; padding: 14px 18px 14px 0; }
+.inspector > .panel, .inspector > .chart-menu { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+.inspector > .panel > .columns, .inspector > .panel > .history, .inspector > .panel > .usage-list, .inspector > .panel > .people { max-height: none; flex: 1 1 auto; min-height: 0; overflow: auto; }
+.inspector > .chart-menu { overflow: auto; }
+.splitter::before { inset: 14px 5px; }
+/* Thin, quiet scrollbars instead of the browser's thick grey ones. */
+.chat-log, .canvas, .inspector *, .people { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--text) 22%, transparent) transparent; }
+.canvas > .muted.small:first-child { margin-bottom: -4px; }
+@media (max-width: 900px) {
+  .shell:has(.editor), .editor { height: auto; overflow: visible; }
+  .workspace > .canvas, .chat-col, .inspector { overflow: visible; }
+}
+
+/* ---- Start page: a hero with the steps and the drop zone side by side --------------------- */
+.page.start { max-width: 1160px; padding: 28px 28px 48px; gap: 36px; }
+.hero {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 36px; align-items: center;
+  padding: 36px; border-radius: 24px; overflow: hidden; isolation: isolate;
+  background:
+    radial-gradient(60% 80% at 0% 0%, color-mix(in oklab, var(--accent) 16%, transparent), transparent 70%),
+    radial-gradient(50% 70% at 100% 100%, color-mix(in oklab, #22a06b 12%, transparent), transparent 70%),
+    var(--bg);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 16px 48px rgb(0 0 0 / 0.06);
+}
+.hero::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; opacity: 0.5;
+  background-image: radial-gradient(color-mix(in oklab, var(--text) 16%, transparent) 1px, transparent 1px);
+  background-size: 18px 18px;
+  mask-image: linear-gradient(120deg, #000 0%, transparent 60%);
+}
+.hero-copy { display: grid; gap: 16px; align-content: center; }
+.eyebrow {
+  justify-self: start; display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px;
+  background: color-mix(in oklab, var(--accent) 12%, var(--bg)); color: var(--accent-text); font-size: 12.5px; font-weight: 600;
+  border: 1px solid color-mix(in oklab, var(--accent) 25%, transparent);
+}
+.hero h1 { font-size: clamp(28px, 3.4vw, 42px); line-height: 1.12; letter-spacing: -0.03em; font-weight: 700; }
+.hl { background: linear-gradient(90deg, var(--accent), color-mix(in oklab, var(--accent) 50%, #22a06b)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero-lead { font-size: 15.5px; line-height: 1.55; color: var(--muted); max-width: 52ch; }
+.steps { display: grid; gap: 10px; margin: 6px 0 0; padding: 0; list-style: none; }
+.steps li { display: flex; align-items: flex-start; gap: 12px; }
+.steps li > span:last-child { display: grid; gap: 1px; font-size: 13.5px; }
+.step-n {
+  display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 9px;
+  background: var(--primary); color: var(--on-primary); font-size: 13px; font-weight: 700;
+}
+.hero .dropzone {
+  padding: 40px 28px; gap: 12px; border: 1.5px dashed color-mix(in oklab, var(--accent) 35%, var(--line-strong)); border-radius: 20px;
+  background: color-mix(in oklab, var(--bg) 88%, transparent); backdrop-filter: blur(6px);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.06); transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.hero .dropzone:hover { border-color: var(--accent); }
+.hero .dropzone.over { transform: scale(1.01); border-style: solid; box-shadow: 0 0 0 6px color-mix(in oklab, var(--accent) 14%, transparent), 0 8px 32px rgb(0 0 0 / 0.08); }
+.hero .dropzone h2 { font-size: 18px; }
+.hero .drop-icon { width: 64px; height: 64px; border-radius: 18px; background: var(--accent); color: var(--on-accent); box-shadow: 0 8px 20px color-mix(in oklab, var(--accent) 35%, transparent); }
+.hero .dropzone .btn-primary { height: 40px; padding: 0 20px; border-radius: 12px; font-size: 14.5px; }
+.dash-section h2 { font-size: 17px; }
+@media (max-width: 900px) {
+  .hero { grid-template-columns: 1fr; padding: 24px; gap: 24px; }
+}
+.hero .type-chips { gap: 4px; flex-wrap: nowrap; } .hero .type-chips li { padding: 1px 8px; font-size: 11.5px; white-space: nowrap; }
+@media (max-width: 1100px) { .hero .type-chips { flex-wrap: wrap; } }

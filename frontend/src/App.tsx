@@ -127,6 +127,12 @@ export function splitDashboards(items: DashboardSummary[], isAdmin: boolean) {
   }
 }
 
+const STEPS = [
+  { title: "Drop a file", text: "CSV, Excel, JSON or Parquet, up to 50 MB." },
+  { title: "Shape it", text: "Ask in the chat, or click a chart to change it." },
+  { title: "Download", text: "A .twbx workbook, with its data, for Tableau." },
+]
+
 function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen: (d: Dashboard) => void }) {
   const list = useLoad(api.dashboards)
   const me = useLoad(api.me)
@@ -155,11 +161,31 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
 
   return (
     <main className="page start">
-      <header className="intro">
-        <h1>Tableau Builder</h1>
-        <p className="muted">Turn a data file into a dashboard, shape it by chat or by clicking, and download it for Tableau.</p>
-      </header>
-      <DropZone busy={busy} error={error} onFile={upload} />
+      <section className="hero">
+        <div className="hero-copy">
+          <span className="eyebrow">
+            <span aria-hidden="true">✦</span> AI dashboards for Tableau
+          </span>
+          <h1>
+            Turn a data file into a <span className="hl">Tableau dashboard</span>
+          </h1>
+          <p className="hero-lead">Drop a file and get a dashboard in seconds. Shape it in plain words or by clicking a chart, then download a workbook that opens in Tableau.</p>
+          <ol className="steps" aria-label="How it works">
+            {STEPS.map((step, i) => (
+              <li key={step.title}>
+                <span className="step-n" aria-hidden="true">
+                  {i + 1}
+                </span>
+                <span>
+                  <strong>{step.title}</strong>
+                  <span className="muted">{step.text}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <DropZone busy={busy} error={error} onFile={upload} />
+      </section>
       {list.error && (
         <p className="error">
           {list.error.message}{" "}
