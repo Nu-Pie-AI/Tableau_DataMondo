@@ -217,3 +217,12 @@ async def test_the_owners_name_is_known_once_they_open_the_list_or_share(client,
     await share(client, as_, made, org=True)
     seen = (await client.get(url(made), headers=as_("bea"))).json()["dashboard"]
     assert seen["owner"]["name"] == "Ana"
+
+
+async def test_the_list_carries_a_layout_sketch_and_nothing_else_of_the_spec(client, as_):
+    dash = (await upload(client, as_("ana"))).json()["dashboard"]
+    listed = (await client.get("/dashboards", headers=as_("ana"))).json()["dashboards"]
+    item = next(d for d in listed if d["id"] == dash["id"])
+    charts = dash["spec"]["charts"]
+    assert item["layout"] == [{"type": c["type"], **c["position"]} for c in charts]
+    assert set(item["layout"][0]) == {"type", "col", "row", "w", "h"}

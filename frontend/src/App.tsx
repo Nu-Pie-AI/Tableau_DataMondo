@@ -10,6 +10,7 @@ import { AgentError } from "./api"
 import { Avatar } from "./components/Avatar"
 import { ChartCard } from "./components/ChartCard"
 import { Findings } from "./components/Findings"
+import { Sketch } from "./components/Sketch"
 import { ChartMenu } from "./components/ChartMenu"
 import { ChatPanel } from "./components/ChatPanel"
 import { DropZone } from "./components/DropZone"
@@ -88,6 +89,9 @@ export function DashboardList({
         {items.map((d) => (
           <li key={d.id}>
             <button type="button" className="dash-card" onClick={() => onOpen(d.id)}>
+              <span className="dash-card-sketch">
+                <Sketch layout={d.layout ?? []} />
+              </span>
               <span className="dash-card-title">{d.title}</span>
               <span className="muted small dash-card-file">{d.file_name}</span>
               <span className="dash-card-foot small">

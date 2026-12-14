@@ -337,14 +337,20 @@ async def list_dashboards(session: AsyncSession, viewer: Viewer) -> list[dict[st
     )
     rows = (
         await session.execute(
-            select(Dashboard, Dataset.file_name, has_shares)
+            select(Dashboard, Dataset.file_name, has_shares, DashboardVersion.spec)
             .join(Dataset, Dataset.id == Dashboard.dataset_id)
+            .join(
+                DashboardVersion,
+                (DashboardVersion.dashboard_id == Dashboard.id)
+                & (DashboardVersion.org_id == Dashboard.org_id)
+                & (DashboardVersion.version == Dashboard.current_version),
+            )
             .where(visible(viewer))
             .order_by(Dashboard.updated_at.desc())
             .limit(200)
         )
     ).all()
-    owners = await names(session, viewer.org_id, {d.owner_user_id for d, _, _ in rows})
+    owners = await names(session, viewer.org_id, {d.owner_user_id for d, _, _, _ in rows})
     return [
         {
             "id": str(d.id),
@@ -354,9 +360,21 @@ async def list_dashboards(session: AsyncSession, viewer: Viewer) -> list[dict[st
             "owner": {"user_id": str(d.owner_user_id), "name": owners[d.owner_user_id]},
             "mine": d.owner_user_id == viewer.user_id,
             "shared": bool(d.shared_with_org or shared),
+            "layout": layout(spec),
         }
-        for d, file_name, shared in rows
+        for d, file_name, shared, spec in rows
     ]
+
+
+def layout(spec: dict[str, Any]) -> list[dict[str, Any]]:
+    """Where each chart sits, for the small sketch on the start page's cards: type and grid
+    box only, never titles, fields or data."""
+    out = []
+    for chart in spec.get("charts", []):
+        p = chart.get("position")
+        if p:
+            out.append({"type": chart["type"], **{k: p[k] for k in ("col", "row", "w", "h")}})
+    return out
 
 
 async def get_dashboard(

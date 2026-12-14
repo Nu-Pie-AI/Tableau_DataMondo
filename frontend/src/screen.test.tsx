@@ -9,10 +9,11 @@ import { ChartMenu } from "./components/ChartMenu"
 import { ModelPicker, modelName } from "./components/ChatPanel"
 import { when } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
+import { Sketch, describeLayout } from "./components/Sketch"
 import { TYPES_MESSAGE, fileProblem } from "./components/DropZone"
 import { changeType, describeFilter, describeSource, filterTo, suggestions, typesFor, xFields } from "./logic"
 import { flatScale, formatNumber, toVegaLite } from "./preview/vegalite"
-import type { Chart, Column, Dashboard, DashboardSummary, Profile, Spec } from "./types"
+import type { Chart, Column, Dashboard, DashboardSummary, LayoutBox, Profile, Spec } from "./types"
 
 const col = (name: string, over: Partial<Column> = {}): Column => ({
   name, type: "text", role: "dimension", nulls: 0, distinct: 4, min: null, max: null, top_values: null, geo: null, ...over,
@@ -35,7 +36,7 @@ const chart = (over: Partial<Chart> = {}): Chart => ({
 const look = { dark: false, width: 300, height: 200 }
 const summary = (over: Partial<DashboardSummary> = {}): DashboardSummary => ({
   id: "d", title: "Sales overview", file_name: "s.csv", updated_at: new Date().toISOString(),
-  owner: { user_id: "u1", name: "Ana Test" }, mine: true, shared: false, ...over,
+  owner: { user_id: "u1", name: "Ana Test" }, mine: true, shared: false, layout: [], ...over,
 })
 
 function fakeKit(capture: ReturnType<typeof capturingFetch>, status: number, body: unknown, type = "application/json"): AgentApi {
@@ -96,6 +97,22 @@ describe("api", () => {
     expect(fileName('attachment; filename="a.twbx"')).toBe("a.twbx")
     expect(fileName(null)).toBe("dashboard.twbx")
     expect(toAgentError(new AgentApiError("network")).message).toBe("Tableau Builder couldn't be reached. Check your connection and try again.")
+  })
+})
+
+describe("layout sketch", () => {
+  test("each chart gets its box and glyph, and a plain description", () => {
+    const layout = [
+      { type: "kpi", col: 0, row: 0, w: 6, h: 2 }, { type: "kpi", col: 6, row: 0, w: 6, h: 2 },
+      { type: "line", col: 0, row: 2, w: 8, h: 4 }, { type: "pie", col: 8, row: 2, w: 4, h: 4 },
+    ] as LayoutBox[]
+    const html = renderToStaticMarkup(<Sketch layout={layout} />)
+    expect(html.match(/<rect /g)?.length).toBe(4)
+    expect(html).toContain('data-type="pie"')
+    expect(html).toContain('viewBox="0 0 120 42"')
+    expect(describeLayout(layout)).toBe("4 charts: 2 numbers, a line and a pie")
+    expect(describeLayout([])).toBe("No charts yet")
+    expect(describeLayout(layout.slice(3))).toBe("1 chart: a pie")
   })
 })
 

@@ -105,7 +105,11 @@ export type DashboardSummary = {
   owner: Person
   mine: boolean
   shared: boolean
+  /** Where each chart sits, for the card's sketch. */
+  layout: LayoutBox[]
 }
+
+export type LayoutBox = { type: ChartType; col: number; row: number; w: number; h: number }
 
 export type VersionSource = "rules" | "ai_create" | "click" | "chat" | "restore" | "copy"
 
