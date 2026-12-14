@@ -9,6 +9,7 @@ import type { Api } from "./api"
 import { AgentError } from "./api"
 import { Avatar } from "./components/Avatar"
 import { ChartCard } from "./components/ChartCard"
+import { DataPanel } from "./components/DataPanel"
 import { Findings } from "./components/Findings"
 import { Sketch } from "./components/Sketch"
 import { ChartMenu } from "./components/ChartMenu"
@@ -191,7 +192,7 @@ type EditorProps = {
 
 function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: EditorProps) {
   const [dashboard, setDashboard] = useState(initial)
-  const [panel, setPanel] = useState<"history" | "share" | null>(null)
+  const [panel, setPanel] = useState<"history" | "share" | "data" | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [data, setData] = useState<{ version: number; charts: ChartData }>()
   const [dataError, setDataError] = useState<string>()
@@ -349,6 +350,9 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
               </button>
             </span>
           )}
+          <button type="button" className="btn" aria-pressed={panel === "data"} onClick={() => setPanel((p) => (p === "data" ? null : "data"))}>
+            Data
+          </button>
           <button type="button" className="btn" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p === "history" ? null : "history"))}>
             History
           </button>
@@ -444,6 +448,7 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
           </div>
         </main>
         <div className="side">
+          {panel === "data" && <DataPanel profile={dataset.profile} spec={spec} onClose={() => setPanel(null)} />}
           {panel === "history" && (
             <HistoryPanel
               api={api}

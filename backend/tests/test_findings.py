@@ -47,6 +47,8 @@ def test_a_heatmap_names_its_biggest_cell_and_kpis_say_nothing():
     ]
     assert findings.chart_findings(chart("kpi"), [{"y": 5.0}]) == []
     assert findings.chart_findings(chart("bar"), [{"x": "only", "y": 1.0}]) == []
+    flat = [{"x": "2024-01-01", "y": 0.0}, {"x": "2024-02-01", "y": 0.0}]
+    assert findings.chart_findings(chart("line", "Sales", "month"), flat) == []
 
 
 def test_short_numbers_and_the_numbers_in_a_text():

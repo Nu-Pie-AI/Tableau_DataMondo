@@ -117,6 +117,8 @@ def _cell(chart: Chart, rows: list[dict[str, Any]]) -> list[str]:
 def chart_findings(chart: Chart, rows: list[dict[str, Any]]) -> list[str]:
     if not rows or chart.type in ("kpi", "table", "scatter", "map"):
         return []
+    if len(set(_numbers(rows))) <= 1:  # every value the same: nothing stands out
+        return []
     has_color = any("color" in r for r in rows)
     if chart.type in ("heatmap", "bar_stacked") or has_color:
         return _cell(chart, rows)

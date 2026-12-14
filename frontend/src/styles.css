@@ -266,3 +266,16 @@ button.finding:hover { border-color: var(--accent); }
 .sketch-box { fill: var(--bg); stroke: var(--line-strong); stroke-width: 0.4; }
 .sketch-glyph { opacity: 0.85; }
 .dash-card:hover .sketch-box { stroke: color-mix(in oklab, var(--accent) 45%, var(--line-strong)); }
+
+/* The Data panel (docs/spec.md section 11). */
+.columns { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; max-height: 62vh; overflow: auto; }
+.column { display: grid; gap: 4px; }
+.column-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.column-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.tag { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 500; background: var(--bg-sunk); color: var(--muted); }
+.tag-ok { background: color-mix(in oklab, #2f9e6b 14%, transparent); color: color-mix(in oklab, #2f9e6b 70%, var(--text)); }
+.tag-sparse, .tag-unique { background: color-mix(in oklab, #d08a12 16%, transparent); color: color-mix(in oklab, #d08a12 65%, var(--text)); }
+.tag-empty, .tag-constant { background: color-mix(in oklab, var(--danger) 14%, transparent); color: color-mix(in oklab, var(--danger) 70%, var(--text)); }
+.meter { height: 4px; border-radius: 999px; background: var(--bg-sunk); overflow: hidden; }
+.meter span { display: block; height: 100%; background: color-mix(in oklab, var(--accent) 70%, var(--text)); border-radius: inherit; }
+.health-empty .meter span, .health-constant .meter span { background: var(--danger); }

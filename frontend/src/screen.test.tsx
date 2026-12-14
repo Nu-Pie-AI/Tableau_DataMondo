@@ -10,6 +10,7 @@ import { ModelPicker, modelName } from "./components/ChatPanel"
 import { when } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
 import { Sketch, describeLayout } from "./components/Sketch"
+import { DataPanel, describeData, describeValues, filledText, health, percentFilled } from "./components/DataPanel"
 import { TYPES_MESSAGE, fileProblem } from "./components/DropZone"
 import { changeType, describeFilter, describeSource, filterTo, suggestions, typesFor, xFields } from "./logic"
 import { flatScale, formatNumber, toVegaLite } from "./preview/vegalite"
@@ -97,6 +98,35 @@ describe("api", () => {
     expect(fileName('attachment; filename="a.twbx"')).toBe("a.twbx")
     expect(fileName(null)).toBe("dashboard.twbx")
     expect(toAgentError(new AgentApiError("network")).message).toBe("Tableau Builder couldn't be reached. Check your connection and try again.")
+  })
+})
+
+describe("data panel", () => {
+  test("columns are judged by their counts, never their names", () => {
+    expect(health(col("A", { nulls: 600 }), 600)).toBe("empty")
+    expect(health(col("B", { distinct: 1 }), 600)).toBe("constant")
+    expect(health(col("C", { nulls: 400, distinct: 50 }), 600)).toBe("sparse")
+    expect(health(col("D", { distinct: 600 }), 600)).toBe("unique")
+    expect(health(col("Sales", { type: "number", role: "measure", distinct: 600 }), 600)).toBe("ok")
+    expect(health(col("Order Date", { type: "date", distinct: 600 }), 600)).toBe("ok")
+    expect(percentFilled(col("C", { nulls: 150 }), 600)).toBe(75)
+    expect(filledText(col("C", { nulls: 598 }), 600)).toBe("under 1%")
+    expect(filledText(col("C", { nulls: 1 }), 600)).toBe("over 99%")
+    expect(filledText(col("C", { nulls: 600 }), 600)).toBe("0%")
+    const messy = { row_count: 600, columns: [...profile.columns, col("Notes", { nulls: 590 }), col("Client", { distinct: 1 })] }
+    expect(describeData(messy)).toBe("8 columns, 600 rows: 6 ready, 1 mostly empty and 1 same in every row")
+    expect(describeValues(col("Sales", { type: "number", min: 2, max: 1500 }))).toBe("2 to 1,500")
+    expect(describeValues(col("Region", { top_values: [{ value: "West", count: 9 }, { value: "East", count: 4 }] }))).toBe("most often West, East")
+  })
+
+  test("the panel lists each column with its tag and use", () => {
+    const spec = { spec_version: 1, title: "T", dataset_id: "d", grid: { columns: 12, row_height: 80 }, filters: [],
+      charts: [chart()], theme: { palette: "tableau10", font_size: "normal" } } as Spec
+    const html = renderToStaticMarkup(<DataPanel profile={profile} spec={spec} onClose={() => {}} />)
+    expect(html).toContain("6 columns, 600 rows: 6 ready")
+    expect(html).toContain("Region")
+    expect(html).toContain("in 1 chart")
+    expect(html).toContain('aria-label="100% filled in"')
   })
 })
 
