@@ -130,9 +130,11 @@ describe("preview", () => {
     }
     expect(line.encoding.x).toMatchObject({ type: "temporal", timeUnit: "yearmonth" })
     const heat = toVegaLite(chart({ type: "heatmap", color: { field: "Category", value: null } }), [], profile.columns, look) as never as {
-      encoding: { color: { field: string } }
+      encoding: { color: { field: string; scale: { range: string[] } } }
     }
     expect(heat.encoding.color.field).toBe("y")
+    // The same ramp the Tableau sheet carries (twb.py HEAT_RAMP).
+    expect(heat.encoding.color.scale.range).toEqual(["#bce4d8", "#2c5985"])
     expect(toVegaLite(chart({ type: "kpi", x: null }), [], profile.columns, look)).toBeNull()
   })
 

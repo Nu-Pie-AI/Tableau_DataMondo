@@ -82,6 +82,15 @@ ZOOM = {"table": "fit-width"}
 # REFERENCE_HEIGHT; a bigger window leaves room to spare.
 PIE_DIAMETERS = ((0.79, 65), (1.7, 230), (2.0, 270), (2.4, 325))  # (size, px)
 PIE_FILL = 0.85
+# The heatmap's color ramp, low to high: Tableau's Blue-Teal ends. Written into the sheet so
+# Tableau doesn't pick its own default; the preview uses the same two colors
+# (frontend/src/preview/vegalite.ts HEAT_RAMP).
+HEAT_RAMP = ("#bce4d8", "#2c5985")
+# Color legends sit at the right of their chart, as in the preview; this wide, in pixels.
+LEGEND_PX = 140
+# Charts that show a color legend in the preview: a color field, a pie's slices, a heatmap.
+# A map (a stand-in bar in the preview) and a table show none.
+NO_LEGEND = ("map", "table", "kpi")
 PIE_TITLE_PX = 50  # the zone's title and padding above the pie
 PIE_SIZES = (0.5, 4.0)
 
@@ -344,7 +353,7 @@ def pie_size(spec: Spec, chart: Chart) -> str:
     """The mark size that makes a pie fill its dashboard zone (see PIE_DIAMETERS)."""
     p = chart.position
     assert p is not None
-    width = p.w * REFERENCE_WIDTH / spec.grid.columns
+    width = p.w * REFERENCE_WIDTH / spec.grid.columns - LEGEND_PX  # a pie has a legend
     height = p.h * REFERENCE_HEIGHT / _grid_rows(spec) - PIE_TITLE_PX
     size = _size_for_diameter(PIE_FILL * min(width, height))
     low, high = PIE_SIZES
@@ -352,7 +361,8 @@ def pie_size(spec: Spec, chart: Chart) -> str:
 
 
 def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: str,
-               caption: str, cols: dict[str, dict[str, Any]]) -> None:  # fmt: skip
+               caption: str, cols: dict[str, dict[str, Any]]) -> str | None:  # fmt: skip
+    """Writes the sheet; answers the column its color legend shows, if the preview has one."""
     sheet = Sheet(ds, cols)
     ws = _sub(parent, "worksheet", {"name": name})
     layout = _sub(ws, "layout-options")
@@ -411,6 +421,14 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     if chart.type == "kpi":
         rule = _sub(style, "style-rule", {"element": "cell"})
         _sub(rule, "format", {"attr": "text-align", "value": "center"})
+    if chart.type == "heatmap":
+        rule = _sub(style, "style-rule", {"element": "mark"})
+        ramp = _sub(rule, "encoding", {"attr": "color", "field": enc["color"][0],
+                                       "type": "custom-interpolated"})  # fmt: skip
+        palette = _sub(ramp, "color-palette", {"custom": "true", "name": "",
+                                               "type": "ordered-sequential"})  # fmt: skip
+        for color in HEAT_RAMP:
+            _sub(palette, "color", text=color)
     panes = _sub(table, "panes")
     pane = _sub(panes, "pane", {"selection-relaxation-option": "selection-relaxation-allow"})
     _sub(_sub(pane, "view"), "breakdown", {"value": "auto"})
@@ -432,6 +450,7 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     _sub(table, "rows", text=rows or None)
     _sub(table, "cols", text=columns or None)
     _sub(ws, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "sheet", name)})
+    return enc["color"][0] if "color" in enc and chart.type not in NO_LEGEND else None
 
 
 # ---- Dashboard -------------------------------------------------------------------------------
@@ -470,7 +489,10 @@ class _Tiler:
     chart next to an 8-column one) keeps its grid size in pixels, and the rest share the rest.
     """
 
-    def __init__(self, spec: Spec, names: dict[str, str]) -> None:
+    def __init__(
+        self, spec: Spec, names: dict[str, str], legends: dict[str, str | None] | None = None
+    ) -> None:
+        self.legends = legends or {}
         self.columns = spec.grid.columns
         self.rows = _grid_rows(spec)
         self.row_px = spec.grid.row_height
@@ -502,8 +524,7 @@ class _Tiler:
         if len(inside) == 1:
             ((chart_id, p),) = inside.items()
             if (p.col, p.row, p.w, p.h) == box:
-                _sub(parent, "zone", {**self._attrs(box), **extra, "name": self.names[chart_id],
-                                      "show-title": "true"})  # fmt: skip
+                self._sheet(parent, box, extra, chart_id)
                 return
         spans = [(p.col, p.row, p.w, p.h) for p in inside.values()]
         for horizontal in (True, False):
@@ -528,6 +549,25 @@ class _Tiler:
         for chart_id, p in inside.items():
             _sub(area, "zone", {**self._attrs((p.col, p.row, p.w, p.h)), "floating": "true",
                                 "name": self.names[chart_id], "show-title": "true"})  # fmt: skip
+
+    def _sheet(self, parent: etree._Element, box: Box, extra: dict[str, Any], chart_id: str):
+        """A chart's zone; with its color legend at the right (LEGEND_PX wide) if it has one."""
+        name = self.names[chart_id]
+        legend = self.legends.get(chart_id)
+        if legend is None:
+            _sub(parent, "zone", {**self._attrs(box), **extra, "name": name, "show-title": "true"})
+            return
+        pair = _sub(parent, "zone", {**self._attrs(box), **extra, "param": "horz",
+                                     "type-v2": "layout-flow"})  # fmt: skip
+        outer = self._attrs(box)
+        legend_w = min(round(LEGEND_PX * ZONE_SCALE / REFERENCE_WIDTH), outer["w"] // 2)
+        _sub(pair, "zone", {**outer, "name": name, "show-title": "true",
+                            "w": outer["w"] - legend_w})  # fmt: skip
+        _sub(pair, "zone", {
+            **self._attrs(box), "fixed-size": LEGEND_PX, "is-fixed": "true", "name": name,
+            "pane-specification-id": 0, "param": legend, "type-v2": "color",
+            "w": legend_w, "x": outer["x"] + outer["w"] - legend_w,
+        })  # fmt: skip
 
     def _flow(self, parent: etree._Element, box: Box, extra: dict[str, Any], horizontal: bool,
               parts: list[tuple[int, int, Box, list[str]]]) -> None:  # fmt: skip
@@ -573,7 +613,8 @@ class _Tiler:
                 self.place(group, sub_part, sub_members)
 
 
-def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str]) -> str:
+def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
+               legends: dict[str, str | None]) -> str:  # fmt: skip
     """A dashboard that fills the window, laid out like the preview's grid (see _Tiler)."""
     title = sheet_name(spec.title, set(names.values()))
     dash = _sub(parent, "dashboard", {"name": title})
@@ -582,7 +623,7 @@ def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str]) -> str
     zones = _sub(dash, "zones")
     root = _sub(zones, "zone", {"h": ZONE_SCALE, "id": 1, "type-v2": "layout-basic",
                                 "w": ZONE_SCALE, "x": 0, "y": 0})  # fmt: skip
-    tiler = _Tiler(spec, names)
+    tiler = _Tiler(spec, names, legends)
     tiler.place(root, (0, 0, spec.grid.columns, tiler.rows), list(tiler.charts))
     _sub(dash, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "dashboard", title)})
     return title
@@ -620,10 +661,12 @@ def build_twb(
     for chart in spec.charts:
         names[chart.id] = sheet_name(chart.title, set(names.values()))
     worksheets = _sub(root, "worksheets")
-    for chart in spec.charts:
-        _worksheet(worksheets, spec, chart, names[chart.id], ds, caption, cols)
+    legends = {
+        chart.id: _worksheet(worksheets, spec, chart, names[chart.id], ds, caption, cols)
+        for chart in spec.charts
+    }
     dashboards = _sub(root, "dashboards")
-    dashboard = _dashboard(dashboards, spec, names)
+    dashboard = _dashboard(dashboards, spec, names, legends)
 
     windows = _sub(root, "windows", {"source-height": 30})
     window = _sub(windows, "window", {"class": "dashboard", "maximized": "true",

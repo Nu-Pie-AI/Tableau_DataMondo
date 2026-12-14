@@ -35,6 +35,10 @@ export function config(look: Look) {
   }
 }
 
+/** The heatmap's color ramp, low to high: the same two colors the Tableau sheet carries
+ * (backend/app/tableau_builder/tableau/twb.py HEAT_RAMP), so preview and workbook match. */
+export const HEAT_RAMP = ["#bce4d8", "#2c5985"]
+
 const isDate = (col: Column | undefined) => col?.type === "date" || col?.type === "datetime"
 
 /** The x encoding for a category or a truncated date. */
@@ -127,7 +131,7 @@ export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: L
         encoding: {
           x: xEncoding(chart, cols, true),
           y: { field: "color", type: "nominal", title: chart.color.field },
-          color: { field: "y", type: "quantitative", title: yTitle(chart), scale: { scheme: "blues" } },
+          color: { field: "y", type: "quantitative", title: yTitle(chart), scale: { range: HEAT_RAMP, interpolate: "rgb" } },
           tooltip: tooltip(chart),
         },
       } as TopLevelSpec

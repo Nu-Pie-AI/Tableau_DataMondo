@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from pathlib import Path
 
 import duckdb
 import pytest
@@ -85,7 +86,8 @@ def test_every_chart_type_passes_the_format_xsd_and_reference_checks(sample, cha
     assert {"SheetIdentifierTracking", "SortTagCleanup"} <= features
     layout = root.find("datasources/datasource/layout")
     assert layout.get("dim-percentage") and layout.get("measure-percentage")
-    assert [z.get("name") for z in root.iter("zone") if z.get("name")] == list(names.values())
+    sheet_zones = [z for z in root.iter("zone") if z.get("name") and not z.get("type-v2")]
+    assert [z.get("name") for z in sheet_zones] == list(names.values())
 
 
 def test_a_map_has_its_country_and_background_map(sample):
@@ -294,7 +296,8 @@ def test_a_pie_is_sized_to_fill_its_zone(sample):
             update={"col": 0, "row": 12, "w": 12, "h": 4})})  # fmt: skip
         return twb.pie_size(spec.model_copy(update={"charts": [moved, tall]}), moved)
 
-    # A 6 x 4 pie in a 16-row dashboard sized for 1200 x 700: a 106 px pie (85% of 175 - 50),
+    # A 6 x 4 pie in a 16-row dashboard sized for 1200 x 700 (600 px wide less a 140 px
+    # legend, 175 px high less its title): a 106 px pie (85% of 125),
     # between the measured 65 px (size 0.79) and 230 px (size 1.7).
     assert sized(col=0, row=0, w=6, h=4) == "1.02"
     # Measured points come back exactly.
@@ -302,7 +305,7 @@ def test_a_pie_is_sized_to_fill_its_zone(sample):
     assert twb._size_for_diameter(325) == pytest.approx(2.4)
     # A bigger zone gets a bigger pie; the narrow side decides; within bounds.
     assert float(sized(col=0, row=0, w=12, h=12)) > 1.02
-    assert sized(col=0, row=0, w=12, h=12) == sized(col=0, row=0, w=6, h=12)
+    assert sized(col=0, row=0, w=12, h=12) == sized(col=0, row=0, w=10, h=12)
     assert sized(col=0, row=0, w=1, h=1) == "0.50"
 
 
@@ -332,7 +335,9 @@ def test_the_dashboard_fills_the_window_with_tiled_rows_and_columns(sample):
     assert dict(dash.find("size").attrib) == {"sizing-mode": "automatic"}
     zones = list(dash.iter("zone"))
     assert not any(z.get("floating") for z in zones)
-    assert sorted(z.get("name") for z in zones if z.get("name")) == sorted(names.values())
+    assert sorted(z.get("name") for z in zones if z.get("name") and not z.get("type-v2")) == (
+        sorted(names.values())
+    )
     # A KPI row of fixed height (2 grid rows of 80 px) above the chart rows, which share the
     # rest evenly; charts side by side share their row evenly.
     names_of = lambda zone: [_tree(z) for z in zone]  # noqa: E731
@@ -345,7 +350,7 @@ def test_the_dashboard_fills_the_window_with_tiled_rows_and_columns(sample):
     assert all(row.get("layout-strategy-id") == "distribute-evenly" for row in charts)
     # Zone boxes match the grid: every chart's share of width and height.
     rows = max(c.position.row + c.position.h for c in spec.charts)
-    by_name = {z.get("name"): z for z in zones if z.get("name")}
+    by_name = {z.get("name"): z for z in zones if z.get("name") and not z.get("type-v2")}
     for chart in spec.charts:
         z, p = by_name[names[chart.id]], chart.position
         assert int(z.get("w")) == round(p.w * 100_000 / 12)
@@ -400,3 +405,36 @@ def test_charts_that_cannot_be_cut_into_rows_and_columns_float(sample):
     tree = _tree(dash.find("zones/zone/zone"))
     assert tree[0] == "basic"
     assert sorted(tree[1]) == sorted("float:" + names[c.id] for c in spec.charts)
+
+
+@pytest.mark.parametrize(
+    ("chart_type", "legend"),
+    [("bar_stacked", "none:Region:nk"), ("line", "none:Category:nk"), ("pie", "none:Region:nk"),
+     ("heatmap", "sum:Sales:qk"), ("bar", None), ("map", None), ("table", None)],
+)  # fmt: skip
+def test_color_legends_sit_where_the_preview_shows_them(sample, chart_type, legend):
+    _, profile = sample
+    spec = spec_with(profile, chart_type)
+    chart = next(c for c in spec.charts if c.type == chart_type)
+    xml, names, _ = twb.build_twb(spec, profile, caption="o", hyper_path="Data/Extracts/o.hyper")
+    assert validate.problems(xml) == []
+    legends = [z for z in etree.fromstring(xml).iter("zone") if z.get("type-v2") == "color"]
+    if legend is None:
+        assert [z.get("name") for z in legends] == []
+        return
+    (zone,) = legends
+    assert zone.get("name") == names[chart.id] and zone.get("param").endswith(f".[{legend}]")
+    assert (zone.get("is-fixed"), zone.get("fixed-size")) == ("true", str(twb.LEGEND_PX))
+    pair = zone.getparent()
+    assert pair.get("param") == "horz" and [z.get("type-v2") for z in pair] == [None, "color"]
+
+
+def test_the_heatmap_uses_the_previews_color_ramp(sample):
+    _, profile = sample
+    xml, _, _ = twb.build_twb(spec_with(profile, "heatmap"), profile, caption="o",
+                              hyper_path="Data/Extracts/o.hyper")  # fmt: skip
+    ramp = next(e for e in etree.fromstring(xml).iter("encoding") if e.get("attr") == "color")
+    assert ramp.get("type") == "custom-interpolated" and ramp.get("field").endswith("sum:Sales:qk]")
+    assert tuple(c.text for c in ramp.find("color-palette")) == twb.HEAT_RAMP
+    preview = (Path(__file__).parents[2] / "frontend/src/preview/vegalite.ts").read_text("utf-8")
+    assert all(color in preview for color in twb.HEAT_RAMP)
