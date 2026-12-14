@@ -1,7 +1,7 @@
 {
   "slug": "tableau-builder",
   "name": "Tableau Builder",
-  "description": "Drop a CSV or Excel file, shape a dashboard by chat or by clicking, and download it as a Tableau workbook.",
+  "description": "Drop a data file (CSV, Excel, JSON or Parquet), shape a dashboard by chat or by clicking, and download it as a Tableau workbook.",
   "icon": "chart",
   "contract_version": 1,
   "frontend_url": "/agent-apps/tableau-builder/",

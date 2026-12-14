@@ -105,10 +105,16 @@ def test_a_map_has_its_country_and_background_map(sample):
     [
         (lambda r: r.set("version", "26.1"), "workbook version must be 18.1"),
         (lambda r: r.set("original-version", "26.1"), "without original-version"),
-        (lambda r: etree.SubElement(r.find("document-format-change-manifest"),
-                                    "ManifestByVersion"), "ManifestByVersion"),  # fmt: skip
-        (lambda r: r.find("datasources/datasource/layout").attrib.pop("dim-percentage"),
-         "dim-percentage and measure-percentage"),  # fmt: skip
+        (
+            lambda r: etree.SubElement(
+                r.find("document-format-change-manifest"), "ManifestByVersion"
+            ),
+            "ManifestByVersion",
+        ),  # fmt: skip
+        (
+            lambda r: r.find("datasources/datasource/layout").attrib.pop("dim-percentage"),
+            "dim-percentage and measure-percentage",
+        ),  # fmt: skip
     ],
 )
 def test_format_check_catches_what_tableau_refuses(sample, change, expected):
@@ -234,3 +240,27 @@ async def test_export_failure_is_a_clear_error(client, as_, monkeypatch):
     response = await client.post(f"/dashboards/{dash['id']}/export", headers=as_("ana"))
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "export_failed"
+
+
+@pytest.mark.parametrize("kind", ["json", "parquet"])
+async def test_a_json_or_parquet_upload_exports_with_the_same_totals(client, as_, tmp_path, kind):
+    """The same orders as JSON lines or Parquet: same dashboard total, a valid .twbx."""
+    from tests.helpers import SAMPLE_CSV, sample_frame
+
+    source = tmp_path / f"orders.{kind}"
+    path = SAMPLE_CSV.as_posix()
+    duckdb.sql(f"COPY (SELECT * FROM read_csv('{path}')) TO '{source.as_posix()}' "
+               f"(FORMAT {'json' if kind == 'json' else 'parquet'})")  # fmt: skip
+    files = {"file": (source.name, source.read_bytes(), "application/octet-stream")}
+    made = await client.post("/datasets", files=files, headers=as_("ana"))
+    assert made.status_code == 201, made.text
+    dash = made.json()["dashboard"]
+    assert dash["dataset"]["row_count"] == 600
+    data = (await client.get(f"/dashboards/{dash['id']}/data", headers=as_("ana"))).json()
+    first = next(iter(data["charts"].values()))["rows"][0]["y"]
+    assert first == pytest.approx(sample_frame()["Sales"].sum())
+    response = await client.post(f"/dashboards/{dash['id']}/export", headers=as_("ana"))
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+        twb_name = next(n for n in z.namelist() if n.endswith(".twb"))
+        assert validate.problems(z.read(twb_name)) == []

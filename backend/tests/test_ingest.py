@@ -10,7 +10,7 @@ import pytest
 from app.core.exceptions import AppException
 from app.tableau_builder import ingest
 from app.tableau_builder.profile import profile_parquet
-from tests.helpers import excel_bytes, sample_parquet
+from tests.helpers import excel_bytes, ods_bytes, sample_parquet
 
 
 def by_name(profile):
@@ -93,7 +93,7 @@ def test_excel_named_sheet(tmp_path):
 @pytest.mark.parametrize(
     ("data", "name", "code"),
     [
-        (b"a,b\n1,2\n", "x.txt", "file_type"),
+        (b"a,b\n1,2\n", "x.pdf", "file_type"),
         (b"a,b\n", "x.csv", "file_empty"),
         (b"not an excel file", "x.xlsx", "file_unreadable"),
     ],
@@ -137,3 +137,89 @@ def test_file_shapes(tmp_path, name, data, types):
     ingest.to_parquet(data, name, target)
     cols = by_name(profile_parquet(target))
     assert {n: c["type"] for n, c in cols.items()} == types
+
+
+# More formats: tab and pipe text, JSON, Parquet, more spreadsheet types.
+FORMATS = [
+    ("tabs.tsv", b"Shop\tUnits\nA\t3\nB\t4\n", {"Shop": "text", "Units": "integer"}),
+    ("pipes.txt", b"Shop|Units|When\nA|3|2024-01-02\nB|4|2024-02-03\n",
+     {"Shop": "text", "Units": "integer", "When": "date"}),
+    ("records.json",
+     b'[{"Shop":"A","Units":3,"When":"2024-01-02","Price":1.5,"On":true},'
+     b'{"Shop":"B","Units":4,"When":"2024-02-03","Price":2,"On":false}]',
+     {"Shop": "text", "Units": "integer", "When": "date", "Price": "number", "On": "boolean"}),
+    ("lines.ndjson", b'{"Shop":"A","At":"2024-01-02 10:00:00"}\n{"Shop":"B","At":null}\n',
+     {"Shop": "text", "At": "datetime"}),
+    ("lines.jsonl", b'\xef\xbb\xbf{"Shop":"A","Units":1}\n{"Shop":"B","Units":2}\n',
+     {"Shop": "text", "Units": "integer"}),
+    ("one.json", b'{"Shop":"A","Units":3}', {"Shop": "text", "Units": "integer"}),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("name", "data", "types"), FORMATS, ids=[f[0] for f in FORMATS])
+def test_more_formats(tmp_path, name, data, types):
+    target = tmp_path / "d.parquet"
+    read = ingest.to_parquet(data, name, target)
+    cols = by_name(profile_parquet(target))
+    assert {n: c["type"] for n, c in cols.items()} == types
+    assert read.rows == (1 if name == "one.json" else 2)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b'[{"Shop":"A","tags":["x","y"]}]', b'[{"Shop":"A","address":{"city":"Lyon"}}]'],
+)
+def test_nested_json_is_refused_with_a_clear_message(tmp_path, data):
+    with pytest.raises(AppException) as err:
+        ingest.to_parquet(data, "x.json", tmp_path / "d.parquet")
+    assert err.value.code == "file_nested"
+    assert "nested" in err.value.message
+
+
+def test_parquet_types_become_the_six_the_agent_knows(tmp_path):
+    source = tmp_path / "in.parquet"
+    duckdb.sql(
+        "COPY (SELECT 'A' AS \"  Shop \", 3::TINYINT AS small,"
+        " 12345678901234567890::UBIGINT AS big,"
+        " 1.25::DECIMAL(10,2) AS price, TIMESTAMPTZ '2024-01-01 10:00:00+05' AS at,"
+        " TIME '10:30' AS clock, DATE '2024-01-02' AS day, true AS ok)"
+        f" TO '{source.as_posix()}' (FORMAT parquet)"
+    )
+    target = tmp_path / "d.parquet"
+    read = ingest.to_parquet(source.read_bytes(), "x.parquet", target)
+    assert read.columns[0] == "Shop"
+    assert {n: c["type"] for n, c in by_name(profile_parquet(target)).items()} == {
+        "Shop": "text", "small": "integer", "big": "number", "price": "number",
+        "at": "datetime", "clock": "text", "day": "date", "ok": "boolean",
+    }  # fmt: skip
+    # Time zones become UTC: Tableau extracts have none.
+    assert duckdb.sql(f'SELECT "at" FROM "{target.as_posix()}"').fetchone()[0] == dt.datetime(
+        2024, 1, 1, 5, 0
+    )
+
+
+def test_nested_parquet_is_refused(tmp_path):
+    source = tmp_path / "in.parquet"
+    duckdb.sql(f"COPY (SELECT [1, 2] AS xs) TO '{source.as_posix()}' (FORMAT parquet)")
+    with pytest.raises(AppException) as err:
+        ingest.to_parquet(source.read_bytes(), "x.parquet", tmp_path / "d.parquet")
+    assert err.value.code == "file_nested"
+
+
+def test_xlsm_and_ods_are_read_like_excel(tmp_path):
+    data = excel_bytes({"Data": [["Shop", "Units"], ["A", 3], ["B", 4]]})
+    read = ingest.to_parquet(data, "book.xlsm", tmp_path / "m.parquet")
+    assert (read.columns, read.rows, read.sheet) == (["Shop", "Units"], 2, "Data")
+    read = ingest.to_parquet(ods_bytes([["Shop", "Units"], ["A", 3], ["B", 4.5]]), "book.ods",
+                             tmp_path / "o.parquet")  # fmt: skip
+    assert (read.columns, read.rows, read.sheet) == (["Shop", "Units"], 2, "Data")
+    assert by_name(profile_parquet(tmp_path / "o.parquet"))["Units"]["type"] == "number"
+
+
+@pytest.mark.parametrize(
+    ("data", "name"), [(b"{not json", "x.json"), (b"not parquet", "x.parquet")]
+)
+def test_broken_json_and_parquet_are_unreadable(tmp_path, data, name):
+    with pytest.raises(AppException) as err:
+        ingest.to_parquet(data, name, tmp_path / "d.parquet")
+    assert err.value.code == "file_unreadable"

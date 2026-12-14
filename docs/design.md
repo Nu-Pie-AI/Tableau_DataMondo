@@ -8,7 +8,7 @@ Status: draft, 14 Dec 2026. Nothing built yet.
 
 ## 1. Goal
 
-A person drops one CSV or Excel file and gets a dashboard on screen in one step. They change it by chat or by clicking a chart, then download a Tableau `.twbx` that opens in Tableau Desktop 2026.1 or later and shows the same charts with the same numbers.
+A person drops one data file (CSV or other delimited text, Excel, OpenDocument, JSON or Parquet) and gets a dashboard on screen in one step. They change it by chat or by clicking a chart, then download a Tableau `.twbx` that opens in Tableau Desktop 2026.1 or later and shows the same charts with the same numbers.
 
 ## 2. Design rules
 
@@ -36,7 +36,7 @@ Screen (React, kit web) ──createAgentApi──► DataMondo proxy ──sign
 
 | Module | Job | Notes |
 | --- | --- | --- |
-| `app/tableau_builder/ingest.py` | Read `.csv`, `.xlsx`, `.xls`; pick the sheet; clean headers; write Parquet | CSV: DuckDB `read_csv` with sniffing. Excel: `python-calamine` via pandas. Headers trimmed, blank ones named `Column N`, duplicates suffixed `(2)` |
+| `app/tableau_builder/ingest.py` | Read `.csv`/`.tsv`/`.txt`, `.xlsx`/`.xlsm`/`.xlsb`/`.xls`/`.ods`, `.json`/`.jsonl`/`.ndjson`, `.parquet`; pick the sheet; clean headers; write Parquet | Text: DuckDB `read_csv` with sniffing. Spreadsheets: `python-calamine` via pandas. JSON and Parquet: DuckDB, types mapped to the six, nested values refused. Headers trimmed, blank ones named `Column N`, duplicates suffixed `(2)` |
 | `profile.py` | Column profile (section 4.1) | Pure code, DuckDB `SUMMARIZE` + type checks. No AI |
 | `rules.py` | Default dashboard from the profile | Used when AI is unavailable and as the AI's fallback |
 | `ai.py` | `AiStep`s `dashboard_create`, `dashboard_edit` (section 6) | Each returns operations; `check` validates them with `ops.py` |
@@ -216,7 +216,7 @@ One page, three areas:
 └───────────────────────────────────────────────┴───────────────┘
 ```
 
-- **Empty state**: a drop zone, "Drop a CSV or Excel file", accepted types and size limit. Multi-sheet Excel: a sheet picker appears only then.
+- **Empty state**: a drop zone, "Drop a data file", accepted types and size limit. Multi-sheet Excel: a sheet picker appears only then.
 - **Building**: progress lines ("Reading file", "Choosing charts") then the dashboard.
 - **Chart menu** (on click): Type, X, Y (with aggregation), Color, Sort, Filter, Title, Remove. Field lists come from the profile. Clicking a bar or point offers "Filter to West".
 - **Chat**: when a chart is selected, the input says "Ask about: Sales by month". Replies show what changed ("Changed Sales by month to a line chart").

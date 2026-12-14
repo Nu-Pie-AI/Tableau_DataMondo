@@ -4,7 +4,7 @@ The source of truth for this agent. `docs/design.md` says how the parts fit; whe
 
 ## 1. In one paragraph
 
-A person drops one CSV or Excel file and gets a dashboard on screen in one step. They change it by chat or by clicking a chart, then download a Tableau `.twbx` that opens in Tableau Desktop 2026.1 or later and shows the same charts with the same numbers. The AI only chooses charts and edits (as checked edit operations on a JSON dashboard spec). It never writes Tableau XML and never computes a number: DuckDB computes every number on screen, and the `.twbx` carries the same data for Tableau to aggregate with the same functions.
+A person drops one data file (CSV or other delimited text, Excel, OpenDocument, JSON or Parquet) and gets a dashboard on screen in one step. They change it by chat or by clicking a chart, then download a Tableau `.twbx` that opens in Tableau Desktop 2026.1 or later and shows the same charts with the same numbers. The AI only chooses charts and edits (as checked edit operations on a JSON dashboard spec). It never writes Tableau XML and never computes a number: DuckDB computes every number on screen, and the `.twbx` carries the same data for Tableau to aggregate with the same functions.
 
 ## 2. Who uses it
 
@@ -47,11 +47,12 @@ All routes need DataMondo's signed pass. Errors are `{"error": {"code", "message
 
 | Check | Error |
 |---|---|
-| File type is `.csv`, `.xlsx`, `.xls` | `415 file_type` "Upload a CSV or Excel file (.csv, .xlsx, .xls)." |
+| File type is `.csv`, `.tsv`, `.txt`, `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`, `.json`, `.jsonl`, `.ndjson` or `.parquet` | `415 file_type` "Upload a data file: CSV or text (.csv, .tsv, .txt), Excel (.xlsx, .xlsm, .xlsb, .xls), OpenDocument (.ods), JSON (.json, .jsonl, .ndjson) or Parquet (.parquet)." |
 | File at most 50 MB | `413 file_too_large` "The file is larger than 50 MB." |
 | At most 1,000,000 rows and 200 columns | `422 too_many_rows` / `too_many_columns` |
 | At least one row and one column | `422 file_empty` "The file has no rows we could read." |
 | File can't be read | `422 file_unreadable` "We couldn't read this file. Save it as CSV or .xlsx and try again." |
+| JSON or Parquet with nested values (lists or objects in a field) | `422 file_nested` "This file has nested values (lists or objects inside a field). Flatten it to one value per field, or save it as CSV, and try again." |
 | Unknown sheet | `422 sheet_not_found` |
 | Chat message 1 to 1,000 characters | `422 message_length` |
 | 1 to 12 charts per dashboard | through `invalid_edit` |
@@ -73,6 +74,7 @@ Built by code only (`profile.py`), from the clean Parquet copy.
 - `top_values`: for text and boolean columns, the 20 most common values with counts: `[{"value", "count"}]`.
 - `geo`: `country` or `state` when at least 90% of distinct values match the built-in lists (names and ISO codes; US states and abbreviations). Otherwise null.
 - Headers are trimmed; blank ones become `Column N`; repeated ones get ` (2)`, ` (3)`.
+- How each file type is read: delimited text (`.csv`, `.tsv`, `.txt`) by DuckDB's sniffer, which finds the separator. Spreadsheets (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`) by the calamine reader, cell values only (macros never run), with the sheet choice and title-row skipping. JSON is an array of records or one record per line (`.jsonl`, `.ndjson`); a single record is one row. JSON and Parquet column types map to the six above: whole numbers past the 64-bit range and decimals become `number`; timestamps with a time zone become UTC `datetime` (Tableau extracts have no time zones); time of day, UUIDs and other types become `text`.
 
 ### 5.2 Dashboard spec
 
@@ -129,7 +131,7 @@ Used when the AI is not available. In order, up to 6 charts:
 
 ## 11. Screen
 
-One page: title (click to rename), Undo, Redo, "Download .twbx"; the dashboard grid; a chat panel. Empty state: a drop zone "Drop a CSV or Excel file" with types and the 50 MB limit. Clicking a chart selects it and opens its menu (Type, X, Y with aggregation, Color, Sort, Filter, Title, Remove). With a chart selected, the chat says "Ask about: <title>". The grid says "Preview: Tableau may differ slightly in fonts and spacing." Loading, error ("Try again"), light and dark, phone width (chat under the grid).
+One page: title (click to rename), Undo, Redo, "Download .twbx"; the dashboard grid; a chat panel. Empty state: a drop zone "Drop a data file" with the accepted types and the 50 MB limit. Clicking a chart selects it and opens its menu (Type, X, Y with aggregation, Color, Sort, Filter, Title, Remove). With a chart selected, the chat says "Ask about: <title>". The grid says "Preview: Tableau may differ slightly in fonts and spacing." Loading, error ("Try again"), light and dark, phone width (chat under the grid).
 
 ## 12. Open points
 

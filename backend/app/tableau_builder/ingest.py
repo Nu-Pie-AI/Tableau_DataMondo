@@ -1,9 +1,12 @@
-"""Read an uploaded CSV or Excel file into a clean Parquet copy (docs/spec.md sections 4, 5.1).
+"""Read an uploaded data file into a clean Parquet copy (docs/spec.md sections 4, 5.1).
 
-Pure code, no AI. CSV goes through DuckDB's sniffer (types, dates, delimiter). Excel goes
-through pandas with the calamine reader; the first row with mostly filled cells is the header,
-blank rows and columns are dropped, and each column gets one type. Headers are cleaned the same
-way for both, so the profile, the preview and the Tableau file all use the same names.
+Pure code, no AI. Delimited text (.csv, .tsv, .txt) goes through DuckDB's sniffer (types, dates,
+delimiter). Excel and OpenDocument sheets (.xlsx, .xlsm, .xlsb, .xls, .ods) go through pandas
+with the calamine reader, which reads cell values only (macros never run); the first row with
+mostly filled cells is the header, blank rows and columns are dropped, and each column gets one
+type. JSON (an array of records, or one record per line) and Parquet are read by DuckDB and their
+column types mapped to the six the agent knows; nested values are refused. Headers are cleaned
+the same way for all, so the profile, the preview and the Tableau file all use the same names.
 """
 
 from __future__ import annotations
@@ -21,7 +24,15 @@ import pandas as pd
 
 from app.core.exceptions import AppException
 
-EXTENSIONS = (".csv", ".xlsx", ".xls")
+TEXT = (".csv", ".tsv", ".txt")
+SHEETS = (".xlsx", ".xlsm", ".xlsb", ".xls", ".ods")
+JSON = (".json", ".jsonl", ".ndjson")
+PARQUET = (".parquet",)
+EXTENSIONS = TEXT + SHEETS + JSON + PARQUET
+TYPES_MESSAGE = (
+    "Upload a data file: CSV or text (.csv, .tsv, .txt), Excel (.xlsx, .xlsm, .xlsb, .xls), "
+    "OpenDocument (.ods), JSON (.json, .jsonl, .ndjson) or Parquet (.parquet)."
+)
 MAX_ROWS = 1_000_000
 MAX_COLUMNS = 200
 MAX_NAME = 100
@@ -38,7 +49,7 @@ class Ingested:
 def extension_of(file_name: str) -> str:
     ext = Path(file_name).suffix.lower()
     if ext not in EXTENSIONS:
-        raise AppException("file_type", "Upload a CSV or Excel file (.csv, .xlsx, .xls).", 415)
+        raise AppException("file_type", TYPES_MESSAGE, 415)
     return ext
 
 
@@ -233,8 +244,90 @@ def excel_to_parquet(data: bytes, target: Path, sheet: str | None) -> Ingested:
     return Ingested(rows=len(clean), columns=names, sheet=chosen, sheets=sheets)
 
 
+# ---- JSON and Parquet --------------------------------------------------------------------
+
+_INTEGERS = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER")
+_NUMBERS = ("FLOAT", "DOUBLE", "REAL", "HUGEINT", "UBIGINT", "UHUGEINT")
+
+
+def _nested() -> AppException:
+    return AppException(
+        "file_nested",
+        "This file has nested values (lists or objects inside a field). Flatten it to one value "
+        "per field, or save it as CSV, and try again.",
+        422,
+    )
+
+
+def _as_one_of_six(raw: str, duck_type: str) -> str:
+    """A select expression giving a column one of the agent's six types (profile.column_type)."""
+    t = duck_type.upper()
+    column = quote(raw)
+    if t.endswith("]") or t.startswith(("STRUCT", "MAP", "UNION", "LIST")):
+        raise _nested()
+    if t in ("BOOLEAN", "DATE", "VARCHAR"):
+        return column
+    if t in _INTEGERS:
+        return f"CAST({column} AS BIGINT)"
+    if t in _NUMBERS or t.startswith("DECIMAL"):
+        return f"CAST({column} AS DOUBLE)"  # past BIGINT's range they stay numbers, not text
+    if t in ("TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ"):
+        return f"timezone('UTC', {column})"  # Tableau extracts have no time zones: UTC
+    if t.startswith("TIMESTAMP"):
+        return f"CAST({column} AS TIMESTAMP)"
+    return f"CAST({column} AS VARCHAR)"  # time of day, UUID, enum, JSON text and the like
+
+
+def _relation_to_parquet(reader: str, target: Path) -> Ingested:
+    """Copy what ``reader`` (a DuckDB table function) reads, with clean names and six types."""
+    con = duckdb.connect()
+    try:
+        described = con.execute(f"DESCRIBE SELECT * FROM {reader}").fetchall()
+        names = clean_headers([row[0] for row in described])
+        _limits(1, len(names))
+        select = ", ".join(
+            f"{_as_one_of_six(row[0], row[1])} AS {quote(name)}"
+            for row, name in zip(described, names, strict=True)
+        )
+        rows = con.execute(f"SELECT count(*) FROM {reader}").fetchone()[0]
+        _limits(rows, len(names))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        con.execute(
+            f"COPY (SELECT {select} FROM {reader}) TO {_sql_string(str(target))} (FORMAT parquet)"
+        )
+    except AppException:
+        raise
+    except duckdb.Error:
+        raise _unreadable() from None
+    finally:
+        con.close()
+    return Ingested(rows=rows, columns=names)
+
+
+def json_to_parquet(data: bytes, target: Path) -> Ingested:
+    """An array of records, or one record per line; a lone record is one row."""
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "upload.json"
+        source.write_bytes(data.removeprefix(b"\xef\xbb\xbf"))
+        reader = (
+            f"read_json({_sql_string(str(source))}, format='auto', records=true, sample_size=-1)"
+        )
+        return _relation_to_parquet(reader, target)
+
+
+def parquet_to_parquet(data: bytes, target: Path) -> Ingested:
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "upload.parquet"
+        source.write_bytes(data)
+        return _relation_to_parquet(f"read_parquet({_sql_string(str(source))})", target)
+
+
 def to_parquet(data: bytes, file_name: str, target: Path, sheet: str | None = None) -> Ingested:
     ext = extension_of(file_name)
-    if ext == ".csv":
+    if ext in TEXT:
         return csv_to_parquet(data, target)
+    if ext in JSON:
+        return json_to_parquet(data, target)
+    if ext in PARQUET:
+        return parquet_to_parquet(data, target)
     return excel_to_parquet(data, target, sheet)

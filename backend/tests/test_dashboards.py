@@ -111,7 +111,7 @@ async def test_delete_removes_dashboard_and_files(client, as_, made):
 
 
 async def test_upload_errors(client, as_):
-    bad = await upload(client, as_("ana"), b"x", name="notes.txt")
+    bad = await upload(client, as_("ana"), b"x", name="notes.pdf")
     assert bad.status_code == 415 and bad.json()["error"]["code"] == "file_type"
     empty = await upload(client, as_("ana"), b"a,b\n")
     assert empty.status_code == 422 and empty.json()["error"]["code"] == "file_empty"

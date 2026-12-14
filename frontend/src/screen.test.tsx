@@ -5,7 +5,7 @@ import { AgentError, capturingFetch, createApi, fileName, toAgentError, WORKBOOK
 import { DashboardList, formatDate } from "./App"
 import { ChartCard } from "./components/ChartCard"
 import { ChartMenu } from "./components/ChartMenu"
-import { fileProblem } from "./components/DropZone"
+import { TYPES_MESSAGE, fileProblem } from "./components/DropZone"
 import { changeType, describeFilter, filterTo, typesFor, xFields } from "./logic"
 import { formatNumber, toVegaLite } from "./preview/vegalite"
 import type { Chart, Column, Profile } from "./types"
@@ -150,10 +150,11 @@ describe("preview", () => {
 })
 
 describe("start", () => {
-  test("only CSV and Excel up to 50 MB", () => {
-    expect(fileProblem(new File(["a"], "sales.csv"))).toBeNull()
-    expect(fileProblem(new File(["a"], "sales.XLSX"))).toBeNull()
-    expect(fileProblem(new File(["a"], "notes.txt"))).toBe("Upload a CSV or Excel file (.csv, .xlsx, .xls).")
+  test("only data files up to 50 MB", () => {
+    for (const name of ["sales.csv", "sales.XLSX", "sales.tsv", "notes.txt", "a.ods", "a.xlsm", "a.xlsb", "a.json", "a.ndjson", "a.parquet"]) {
+      expect(fileProblem(new File(["a"], name))).toBeNull()
+    }
+    expect(fileProblem(new File(["a"], "report.pdf"))).toBe(TYPES_MESSAGE)
   })
 
   test("dashboards list and dates", () => {
