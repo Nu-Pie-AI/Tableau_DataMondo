@@ -286,10 +286,117 @@ def test_a_pie_is_sized_to_fill_its_zone(sample):
         f.get("value") for f in etree.fromstring(xml).iter("format") if f.get("attr") == "size"
     ]
     assert sizes == [twb.pie_size(spec, pie)]
-    # 6 x 4 grid cells: 270 px under the title -> 1.70 (checked in Tableau 2026.3).
-    assert twb.pie_size(spec, pie.model_copy(update={"position": pie.position})) == "1.70"
-    # A bigger zone gets a bigger pie, within bounds; the narrow side decides.
-    big = pie.model_copy(update={"position": pie.position.model_copy(update={"w": 12, "h": 8})})
-    tiny = pie.model_copy(update={"position": pie.position.model_copy(update={"w": 1, "h": 1})})
-    assert float(twb.pie_size(spec, big)) > 1.70
-    assert twb.pie_size(spec, tiny) == "0.50"
+
+    def sized(**position):
+        moved = pie.model_copy(update={"position": pie.position.model_copy(update=position)})
+        others = [c for c in spec.charts if c.id != pie.id]
+        tall = others[0].model_copy(update={"position": others[0].position.model_copy(
+            update={"col": 0, "row": 12, "w": 12, "h": 4})})  # fmt: skip
+        return twb.pie_size(spec.model_copy(update={"charts": [moved, tall]}), moved)
+
+    # A 6 x 4 pie in a 16-row dashboard sized for 1200 x 700: a 106 px pie (85% of 175 - 50),
+    # between the measured 65 px (size 0.79) and 230 px (size 1.7).
+    assert sized(col=0, row=0, w=6, h=4) == "1.02"
+    # Measured points come back exactly.
+    assert twb._size_for_diameter(230) == pytest.approx(1.7)
+    assert twb._size_for_diameter(325) == pytest.approx(2.4)
+    # A bigger zone gets a bigger pie; the narrow side decides; within bounds.
+    assert float(sized(col=0, row=0, w=12, h=12)) > 1.02
+    assert sized(col=0, row=0, w=12, h=12) == sized(col=0, row=0, w=6, h=12)
+    assert sized(col=0, row=0, w=1, h=1) == "0.50"
+
+
+def _layout(spec, profile):
+    xml, names, _ = twb.build_twb(spec, profile, caption="o", hyper_path="Data/Extracts/o.hyper")
+    assert validate.problems(xml) == []
+    dash = etree.fromstring(xml).find("dashboards/dashboard")
+    return dash, names
+
+
+def _tree(zone):
+    """A zone as nested tuples: ("vert"|"horz", [...]), a sheet name, or "empty"/"float:..."."""
+    kind = zone.get("type-v2")
+    if kind == "layout-flow":
+        return (zone.get("param"), [_tree(z) for z in zone])
+    if kind == "empty":
+        return "empty"
+    if kind == "layout-basic":
+        return ("basic", [_tree(z) for z in zone])
+    return ("float:" if zone.get("floating") else "") + zone.get("name")
+
+
+def test_the_dashboard_fills_the_window_with_tiled_rows_and_columns(sample):
+    _, profile = sample
+    spec = rules.build(profile, "ds-1", "orders.csv")
+    dash, names = _layout(spec, profile)
+    assert dict(dash.find("size").attrib) == {"sizing-mode": "automatic"}
+    zones = list(dash.iter("zone"))
+    assert not any(z.get("floating") for z in zones)
+    assert sorted(z.get("name") for z in zones if z.get("name")) == sorted(names.values())
+    # A KPI row of fixed height (2 grid rows of 80 px) above the chart rows, which share the
+    # rest evenly; charts side by side share their row evenly.
+    names_of = lambda zone: [_tree(z) for z in zone]  # noqa: E731
+    top = dash.find("zones/zone/zone")
+    assert top.get("param") == "vert" and top.get("layout-strategy-id") is None
+    kpis, charts = list(top)
+    assert (kpis.get("is-fixed"), kpis.get("fixed-size")) == ("true", "160")
+    assert kpis.get("layout-strategy-id") == "distribute-evenly" and len(names_of(kpis)) == 3
+    assert charts.get("layout-strategy-id") == "distribute-evenly"
+    assert all(row.get("layout-strategy-id") == "distribute-evenly" for row in charts)
+    # Zone boxes match the grid: every chart's share of width and height.
+    rows = max(c.position.row + c.position.h for c in spec.charts)
+    by_name = {z.get("name"): z for z in zones if z.get("name")}
+    for chart in spec.charts:
+        z, p = by_name[names[chart.id]], chart.position
+        assert int(z.get("w")) == round(p.w * 100_000 / 12)
+        assert int(z.get("y")) == round(p.row * 100_000 / rows)
+
+
+def _placed(spec, *boxes):
+    charts = [
+        c.model_copy(update={"position": c.position.model_copy(
+            update=dict(zip(("col", "row", "w", "h"), box, strict=True)))})
+        for c, box in zip(spec.charts, boxes, strict=False)
+    ]  # fmt: skip
+    return spec.model_copy(update={"charts": charts[: len(boxes)]})
+
+
+def test_gaps_become_blank_zones(sample):
+    _, profile = sample
+    base = rules.build(profile, "ds-1", "orders.csv")
+    spec = _placed(base, (0, 0, 4, 2), (8, 0, 4, 2), (0, 2, 12, 4))
+    dash, names = _layout(spec, profile)
+    a, b, c = (names[ch.id] for ch in spec.charts)
+    assert _tree(dash.find("zones/zone/zone")) == ("vert", [("horz", [a, "empty", b]), c])
+    # Unequal parts: the 2-row band keeps 160 px; the 4-column parts share the row evenly.
+    top = dash.find("zones/zone/zone")
+    band = top[0]
+    assert (band.get("is-fixed"), band.get("fixed-size")) == ("true", "160")
+    assert band.get("layout-strategy-id") == "distribute-evenly"
+
+
+def test_a_narrow_chart_keeps_its_width_beside_a_wide_one(sample):
+    _, profile = sample
+    base = rules.build(profile, "ds-1", "orders.csv")
+    spec = _placed(base, (0, 0, 4, 4), (4, 0, 8, 4), (0, 4, 6, 4), (6, 4, 6, 4), (0, 8, 12, 4))
+    dash, names = _layout(spec, profile)
+    a, b, c, d, e = (names[ch.id] for ch in spec.charts)
+    top = dash.find("zones/zone/zone")
+    # Three 4-row bands: equal, so even.
+    assert top.get("layout-strategy-id") == "distribute-evenly"
+    assert _tree(top) == ("vert", [("horz", [a, b]), ("horz", [c, d]), e])
+    narrow = next(z for z in dash.iter("zone") if z.get("name") == a)
+    assert (narrow.get("is-fixed"), narrow.get("fixed-size")) == ("true", "400")
+    assert top[0].get("layout-strategy-id") is None  # 4 + 8: not even
+    assert top[1].get("layout-strategy-id") == "distribute-evenly"
+
+
+def test_charts_that_cannot_be_cut_into_rows_and_columns_float(sample):
+    _, profile = sample
+    base = rules.build(profile, "ds-1", "orders.csv")
+    # A pinwheel: no straight line crosses the whole area between charts.
+    spec = _placed(base, (0, 0, 8, 2), (8, 0, 4, 4), (4, 4, 8, 2), (0, 2, 4, 4), (4, 2, 4, 2))
+    dash, names = _layout(spec, profile)
+    tree = _tree(dash.find("zones/zone/zone"))
+    assert tree[0] == "basic"
+    assert sorted(tree[1]) == sorted("float:" + names[c.id] for c in spec.charts)

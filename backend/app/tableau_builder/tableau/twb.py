@@ -40,8 +40,11 @@ FORMAT_FEATURES = (
     "WindowsPersistSimpleIdentifiers",
 )
 SOURCE_BUILD = "0.0.0 (0000.0.0.0)"
-DASHBOARD_WIDTH = 1200
-MIN_DASHBOARD_HEIGHT = 400
+# The dashboard sizes itself to the window ("Automatic" in Tableau): charts are tiled in rows
+# and columns that share the space. Pies can't follow (see PIE_DIAMETERS), so they are sized
+# for a small window: a laptop's dashboard area in Tableau Desktop.
+REFERENCE_WIDTH = 1200
+REFERENCE_HEIGHT = 700
 ZONE_SCALE = 100_000  # zone x, y, w, h are in 1/100000 of the dashboard
 HYPER_TABLE = "[Extract].[Extract]"
 
@@ -72,11 +75,12 @@ GEO_ROLE = {"country": "[Country].[Name]", "state": "[State].[Name]"}
 # How a sheet fits its dashboard zone. "entire-view" squeezes a table's rows into the zone until
 # the labels overlap; a table keeps its row height and scrolls instead.
 ZOOM = {"table": "fit-width"}
-# Tableau draws a pie at a fixed size, not fitted to its zone: size 1 is a small circle. Measured
-# in Tableau Desktop 2026.3 (dashboard image exports), the diameter is about 135 px per unit of
-# the mark's "size" (2 -> 270 px, 2.4 -> 325 px), so each pie gets the size that fills 85% of
-# the room under its zone's title.
-PIE_PX_PER_SIZE = 135
+# Tableau draws a pie at a fixed size, not fitted to its zone: size 1 is a small circle. Pie
+# diameters measured in Tableau Desktop 2026.3 (dashboard image exports) for the mark's "size":
+# not linear, so the size for a diameter is read off these points. Each pie gets the size that
+# fills 85% of the room under its zone's title when the dashboard is REFERENCE_WIDTH x
+# REFERENCE_HEIGHT; a bigger window leaves room to spare.
+PIE_DIAMETERS = ((0.79, 65), (1.7, 230), (2.0, 270), (2.4, 325))  # (size, px)
 PIE_FILL = 0.85
 PIE_TITLE_PX = 50  # the zone's title and padding above the pie
 PIE_SIZES = (0.5, 4.0)
@@ -327,13 +331,22 @@ def _shelves(chart: Chart, sheet: Sheet) -> tuple[str, str, dict[str, list[str]]
     raise ValueError(t)  # pragma: no cover
 
 
+def _size_for_diameter(px: float) -> float:
+    """Linear between the measured points (and past the ends, along the nearest pair)."""
+    points = PIE_DIAMETERS
+    for (s0, d0), (s1, d1) in zip(points, points[1:], strict=False):
+        if px <= d1 or (s1, d1) == points[-1]:
+            return s0 + (px - d0) * (s1 - s0) / (d1 - d0)
+    raise AssertionError  # pragma: no cover
+
+
 def pie_size(spec: Spec, chart: Chart) -> str:
-    """The mark size that makes a pie fill its dashboard zone (see PIE_PX_PER_SIZE)."""
+    """The mark size that makes a pie fill its dashboard zone (see PIE_DIAMETERS)."""
     p = chart.position
     assert p is not None
-    width = p.w * DASHBOARD_WIDTH / spec.grid.columns
-    height = p.h * spec.grid.row_height - PIE_TITLE_PX
-    size = PIE_FILL * min(width, height) / PIE_PX_PER_SIZE
+    width = p.w * REFERENCE_WIDTH / spec.grid.columns
+    height = p.h * REFERENCE_HEIGHT / _grid_rows(spec) - PIE_TITLE_PX
+    size = _size_for_diameter(PIE_FILL * min(width, height))
     low, high = PIE_SIZES
     return f"{min(max(size, low), high):.2f}"
 
@@ -424,37 +437,153 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
 # ---- Dashboard -------------------------------------------------------------------------------
 
 
-def _scaled(value: int, total: int) -> int:
-    return round(value * ZONE_SCALE / total)
+def _grid_rows(spec: Spec) -> int:
+    return max((c.position.row + c.position.h for c in spec.charts if c.position), default=1)
+
+
+Box = tuple[int, int, int, int]  # col, row, w, h in grid cells
+
+
+def _cuts(boxes: list[Box], start: int, end: int, horizontal: bool) -> list[int]:
+    """Grid lines strictly inside (start, end) that no chart crosses."""
+    lines = set()
+    for col, row, w, h in boxes:
+        lo, size = (row, h) if horizontal else (col, w)
+        lines.update((lo, lo + size))
+    crossed = {
+        line
+        for col, row, w, h in boxes
+        for line in range(*((row + 1, row + h) if horizontal else (col + 1, col + w)))
+    }
+    return sorted(line for line in lines if start < line < end and line not in crossed)
+
+
+class _Tiler:
+    """Charts on the grid as nested rows and columns (Tableau's tiled layout), so the dashboard
+    can resize with the window. Gaps become blank zones. A layout that can't be cut into rows
+    and columns (charts in a pinwheel) keeps those charts floating in their area.
+
+    Tableau doesn't keep a tiled zone's stored size when the window changes: it hands space out
+    by each sheet's content, so a pie row or a small heatmap shrinks to a sliver (seen in
+    Tableau Desktop 2026.3). Every row and column container therefore distributes its space
+    evenly; a part smaller than its biggest sibling (a KPI row above chart rows, a 4-column
+    chart next to an 8-column one) keeps its grid size in pixels, and the rest share the rest.
+    """
+
+    def __init__(self, spec: Spec, names: dict[str, str]) -> None:
+        self.columns = spec.grid.columns
+        self.rows = _grid_rows(spec)
+        self.row_px = spec.grid.row_height
+        self.col_px = REFERENCE_WIDTH // spec.grid.columns
+        self.names = names
+        self.charts = {c.id: c.position for c in spec.charts if c.position is not None}
+        self.next_id = 2
+
+    def _attrs(self, box: Box) -> dict[str, Any]:
+        col, row, w, h = box
+        self.next_id += 1
+        return {
+            "h": round(h * ZONE_SCALE / self.rows),
+            "id": self.next_id - 1,
+            "w": round(w * ZONE_SCALE / self.columns),
+            "x": round(col * ZONE_SCALE / self.columns),
+            "y": round(row * ZONE_SCALE / self.rows),
+        }
+
+    def place(
+        self, parent: etree._Element, box: Box, ids: list[str], extra: dict[str, Any] | None = None
+    ) -> None:
+        col, row, w, h = box
+        extra = extra or {}
+        inside = {i: self.charts[i] for i in ids}
+        if not inside:
+            _sub(parent, "zone", {**self._attrs(box), **extra, "type-v2": "empty"})
+            return
+        if len(inside) == 1:
+            ((chart_id, p),) = inside.items()
+            if (p.col, p.row, p.w, p.h) == box:
+                _sub(parent, "zone", {**self._attrs(box), **extra, "name": self.names[chart_id],
+                                      "show-title": "true"})  # fmt: skip
+                return
+        spans = [(p.col, p.row, p.w, p.h) for p in inside.values()]
+        for horizontal in (True, False):
+            lo_edge, hi_edge = (row, row + h) if horizontal else (col, col + w)
+            lines = _cuts(spans, lo_edge, hi_edge, horizontal)
+            if not lines:
+                continue
+            # Rows stack vertically ("vert"); columns sit side by side ("horz").
+            edges = [lo_edge, *lines, hi_edge]
+            parts = []
+            for lo, hi in zip(edges, edges[1:], strict=False):
+                box_part = (col, lo, w, hi - lo) if horizontal else (lo, row, hi - lo, h)
+                members = [
+                    i for i, p in inside.items()
+                    if (lo <= p.row < hi if horizontal else lo <= p.col < hi)
+                ]  # fmt: skip
+                parts.append((lo, hi, box_part, members))
+            self._flow(parent, box, extra, horizontal, parts)
+            return
+        # Not cuttable: the charts float in this area.
+        area = _sub(parent, "zone", {**self._attrs(box), **extra, "type-v2": "layout-basic"})
+        for chart_id, p in inside.items():
+            _sub(area, "zone", {**self._attrs((p.col, p.row, p.w, p.h)), "floating": "true",
+                                "name": self.names[chart_id], "show-title": "true"})  # fmt: skip
+
+    def _flow(self, parent: etree._Element, box: Box, extra: dict[str, Any], horizontal: bool,
+              parts: list[tuple[int, int, Box, list[str]]]) -> None:  # fmt: skip
+        """A row or column container. Equal parts share the space evenly; a part smaller than
+        the biggest keeps its grid size in pixels, and runs of biggest parts next to each other
+        go in an even container of their own (Tableau won't mix the two in one container)."""
+        sizes = [hi - lo for lo, hi, _, _ in parts]
+        biggest = max(sizes)
+        even = {"layout-strategy-id": "distribute-evenly"}
+        param = {"param": "vert" if horizontal else "horz", "type-v2": "layout-flow"}
+        if min(sizes) == biggest:
+            flow = _sub(parent, "zone", {**self._attrs(box), **extra, **even, **param})
+            for _, _, part, members in parts:
+                self.place(flow, part, members)
+            return
+        flow = _sub(parent, "zone", {**self._attrs(box), **extra, **param})
+        unit_px = self.row_px if horizontal else self.col_px
+        index = 0
+        while index < len(parts):
+            lo, hi, part, members = parts[index]
+            if hi - lo < biggest:
+                fixed = {"fixed-size": (hi - lo) * unit_px, "is-fixed": "true"}
+                self.place(flow, part, members, fixed)
+                index += 1
+                continue
+            run = [parts[index]]
+            while index + len(run) < len(parts) and (
+                parts[index + len(run)][1] - parts[index + len(run)][0] == biggest
+            ):
+                run.append(parts[index + len(run)])
+            index += len(run)
+            if len(run) == 1:
+                self.place(flow, part, members)
+                continue
+            first, last = run[0][2], run[-1][2]
+            span: Box = (
+                (first[0], first[1], first[2], last[1] + last[3] - first[1])
+                if horizontal
+                else (first[0], first[1], last[0] + last[2] - first[0], first[3])
+            )
+            group = _sub(flow, "zone", {**self._attrs(span), **even, **param})
+            for _, _, sub_part, sub_members in run:
+                self.place(group, sub_part, sub_members)
 
 
 def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str]) -> str:
-    """A fixed-size dashboard laid out like the preview: one floating zone per chart."""
+    """A dashboard that fills the window, laid out like the preview's grid (see _Tiler)."""
     title = sheet_name(spec.title, set(names.values()))
     dash = _sub(parent, "dashboard", {"name": title})
     _sub(dash, "style")
-    rows = max((c.position.row + c.position.h for c in spec.charts if c.position), default=1)
-    row_px = spec.grid.row_height
-    height = max(rows * row_px, MIN_DASHBOARD_HEIGHT)
-    _sub(dash, "size", {"maxheight": height, "maxwidth": DASHBOARD_WIDTH,
-                        "minheight": height, "minwidth": DASHBOARD_WIDTH})  # fmt: skip
+    _sub(dash, "size", {"sizing-mode": "automatic"})
     zones = _sub(dash, "zones")
     root = _sub(zones, "zone", {"h": ZONE_SCALE, "id": 1, "type-v2": "layout-basic",
                                 "w": ZONE_SCALE, "x": 0, "y": 0})  # fmt: skip
-    col_px = DASHBOARD_WIDTH / spec.grid.columns
-    for index, chart in enumerate(spec.charts, start=2):
-        p = chart.position
-        assert p is not None
-        _sub(root, "zone", {
-            "floating": "true",
-            "h": _scaled(p.h * row_px, height),
-            "id": index,
-            "name": names[chart.id],
-            "show-title": "true",
-            "w": _scaled(round(p.w * col_px), DASHBOARD_WIDTH),
-            "x": _scaled(round(p.col * col_px), DASHBOARD_WIDTH),
-            "y": _scaled(p.row * row_px, height),
-        })  # fmt: skip
+    tiler = _Tiler(spec, names)
+    tiler.place(root, (0, 0, spec.grid.columns, tiler.rows), list(tiler.charts))
     _sub(dash, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "dashboard", title)})
     return title
 

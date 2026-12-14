@@ -114,7 +114,7 @@ Both through `run_ai_step`. The text sent is JSON: the profile (names, types, ro
 
 ## 8. Tableau file
 
-`app/tableau_builder/tableau/`. The current spec and the Parquet copy become `<title>.twb` (XML) and `Data/Extracts/<dataset>.hyper`, zipped as `<title>.twbx`. The `.twb` is written in the format Tableau writes its own workbooks in (version 18.1 with a list of format features), not the 26.1 format the published XSD describes: Tableau Desktop refuses our workbooks in that one. Every build is checked before it is answered: the format Tableau needs to open it, the official 2026.1 XSD (on a copy with the header mapped to that format), then every field, sheet and zone reference. A failed check is `500 export_failed` "We couldn't build the Tableau file. Try again, or remove the last change." and is logged.
+`app/tableau_builder/tableau/`. The current spec and the Parquet copy become `<title>.twb` (XML) and `Data/Extracts/<dataset>.hyper`, zipped as `<title>.twbx`. The dashboard fills the Tableau window (automatic size), each chart keeping its place and share of the preview's grid. The `.twb` is written in the format Tableau writes its own workbooks in (version 18.1 with a list of format features), not the 26.1 format the published XSD describes: Tableau Desktop refuses our workbooks in that one. Every build is checked before it is answered: the format Tableau needs to open it, the official 2026.1 XSD (on a copy with the header mapped to that format), then every field, sheet and zone reference. A failed check is `500 export_failed` "We couldn't build the Tableau file. Try again, or remove the last change." and is logged.
 
 ## 9. Rule-based dashboard
 
