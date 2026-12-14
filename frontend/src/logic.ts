@@ -1,7 +1,7 @@
 // Screen rules without React: what the chart menu offers and the edit operations it sends
 // (docs/spec.md sections 5.2 and 11). The backend checks every operation again.
 
-import { CHART_TYPES, type Agg, type Chart, type ChartType, type Column, type Op, type Profile } from "./types"
+import { CHART_TYPES, type Agg, type Chart, type ChartType, type Column, type Op, type Profile, type VersionSource } from "./types"
 
 export const TYPE_LABEL: Record<ChartType, string> = {
   bar: "Bars", bar_horizontal: "Horizontal bars", bar_stacked: "Stacked bars", line: "Line", area: "Area",
@@ -82,4 +82,18 @@ export function describeFilter(f: { field: string; op: string; values?: unknown[
   const low = f.min ?? "…"
   const high = f.max ?? "…"
   return `${f.field}: ${low} to ${high}`
+}
+
+const SOURCES: Record<VersionSource, string> = {
+  rules: "Upload",
+  ai_create: "Upload (AI)",
+  click: "Click edit",
+  chat: "Chat",
+  restore: "Restored",
+  copy: "Copied",
+}
+
+/** How a version was made, for the history panel. */
+export function describeSource(source: VersionSource): string {
+  return SOURCES[source] ?? source
 }

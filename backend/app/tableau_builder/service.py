@@ -1,16 +1,20 @@
-"""Tableau Builder rules (docs/spec.md section 4). Every query is scoped to the viewer's
-organization and, since dashboards are private in v1, to the viewer."""
+"""Tableau Builder rules (docs/spec.md sections 2 and 4). Every query is scoped to the viewer's
+organization. A dashboard is seen by its owner, the people it is shared with and the
+organization's admins; only its owner changes it."""
 
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
 import logging
+import shutil
 import uuid
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from datamondo_agent_kit import GatewayError
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import Viewer
@@ -18,9 +22,16 @@ from app.core.ai_step import run_ai_step
 from app.core.config import Settings
 from app.core.exceptions import AppException
 from app.tableau_builder import ai, ingest, ops, query, rules
-from app.tableau_builder.models import ChatMessage, Dashboard, DashboardVersion, Dataset
+from app.tableau_builder.models import (
+    ChatMessage,
+    Dashboard,
+    DashboardShare,
+    DashboardVersion,
+    Dataset,
+    Person,
+)
 from app.tableau_builder.profile import profile_parquet
-from app.tableau_builder.spec import Spec
+from app.tableau_builder.spec import MAX_TITLE, Spec
 from app.tableau_builder.storage import Storage
 from app.tableau_builder.tableau import build
 
@@ -44,36 +55,153 @@ def dataset_view(dataset: Dataset) -> dict[str, Any]:
     }
 
 
-def dashboard_view(dashboard: Dashboard, dataset: Dataset, spec: dict[str, Any]) -> dict[str, Any]:
+FORMER_MEMBER = "Former member"
+
+
+def dashboard_view(
+    dashboard: Dashboard,
+    dataset: Dataset,
+    spec: dict[str, Any],
+    *,
+    viewer: Viewer,
+    owner_name: str = FORMER_MEMBER,
+    sharing: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    mine = dashboard.owner_user_id == viewer.user_id
     return {
         "id": str(dashboard.id),
         "title": dashboard.title,
         "version": dashboard.current_version,
         "latest_version": dashboard.latest_version,
-        "can_undo": dashboard.current_version > 1,
-        "can_redo": dashboard.current_version < dashboard.latest_version,
+        "can_undo": mine and dashboard.current_version > 1,
+        "can_redo": mine and dashboard.current_version < dashboard.latest_version,
         "spec": spec,
+        "owner": {"user_id": str(dashboard.owner_user_id), "name": owner_name},
+        "access": {"edit": mine, "delete": mine or viewer.is_admin, "share": mine},
+        "sharing": sharing if mine else None,
         "dataset": dataset_view(dataset),
         "updated_at": dashboard.updated_at.isoformat() if dashboard.updated_at else None,
     }
 
 
+async def names(
+    session: AsyncSession, org_id: uuid.UUID, user_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """Names DataMondo gave these people; someone no longer known is "Former member"."""
+    known: dict[uuid.UUID, str] = {}
+    if user_ids:
+        rows = await session.execute(
+            select(Person.user_id, Person.name).where(
+                Person.org_id == org_id, Person.user_id.in_(user_ids)
+            )
+        )
+        known = {user_id: name for user_id, name in rows}
+    return {user_id: known.get(user_id, FORMER_MEMBER) for user_id in user_ids}
+
+
+async def remember(
+    session: AsyncSession, org_id: uuid.UUID, people: dict[uuid.UUID, str | None]
+) -> None:
+    """Keep the names DataMondo gave (the pass's name, or the member directory's)."""
+    rows = [
+        {"org_id": org_id, "user_id": user_id, "name": name.strip()[:200]}
+        for user_id, name in people.items()
+        if name and name.strip()
+    ]
+    if rows:
+        stmt = insert(Person).values(rows)
+        await session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[Person.org_id, Person.user_id],
+                set_={"name": stmt.excluded.name, "updated_at": func.now()},
+            )
+        )
+
+
+async def sharing_of(session: AsyncSession, dashboard: Dashboard) -> dict[str, Any]:
+    ids = set(
+        await session.scalars(
+            select(DashboardShare.user_id).where(
+                DashboardShare.dashboard_id == dashboard.id,
+                DashboardShare.org_id == dashboard.org_id,
+            )
+        )
+    )
+    known = await names(session, dashboard.org_id, ids)
+    people = sorted(
+        ({"user_id": str(i), "name": n} for i, n in known.items()), key=lambda p: p["name"]
+    )
+    return {"org": dashboard.shared_with_org, "people": people}
+
+
+async def view(
+    session: AsyncSession,
+    viewer: Viewer,
+    dashboard: Dashboard,
+    dataset: Dataset,
+    spec: dict[str, Any] | Spec,
+) -> dict[str, Any]:
+    """The dashboard as the screen gets it: with its owner's name, what the viewer may do, and
+    (for the owner) who it is shared with."""
+    if isinstance(spec, Spec):
+        spec = spec.model_dump(mode="json")
+    owner = await names(session, dashboard.org_id, {dashboard.owner_user_id})
+    sharing = (
+        await sharing_of(session, dashboard) if dashboard.owner_user_id == viewer.user_id else None
+    )
+    return dashboard_view(
+        dashboard, dataset, spec, viewer=viewer,
+        owner_name=owner[dashboard.owner_user_id], sharing=sharing,
+    )  # fmt: skip
+
+
 # ---- Loading -------------------------------------------------------------------------------
 
 
-async def load(
-    session: AsyncSession, viewer: Viewer, dashboard_id: uuid.UUID, *, lock: bool = False
-) -> tuple[Dashboard, Dataset]:
-    stmt = select(Dashboard).where(
-        Dashboard.id == dashboard_id,
-        Dashboard.org_id == viewer.org_id,
-        Dashboard.owner_user_id == viewer.user_id,
+def visible(viewer: Viewer) -> Any:
+    """The dashboards this person sees: their own, those shared with them or with everyone,
+    and, for an admin, all of the organization's."""
+    if viewer.is_admin:
+        return Dashboard.org_id == viewer.org_id
+    shared_with_me = (
+        select(DashboardShare.id)
+        .where(
+            DashboardShare.dashboard_id == Dashboard.id,
+            DashboardShare.org_id == viewer.org_id,
+            DashboardShare.user_id == viewer.user_id,
+        )
+        .exists()
     )
+    return (Dashboard.org_id == viewer.org_id) & or_(
+        Dashboard.owner_user_id == viewer.user_id, Dashboard.shared_with_org, shared_with_me
+    )
+
+
+async def load(
+    session: AsyncSession,
+    viewer: Viewer,
+    dashboard_id: uuid.UUID,
+    *,
+    lock: bool = False,
+    need: str = "view",
+) -> tuple[Dashboard, Dataset]:
+    """The dashboard and its data file, when the person may ``need`` it: view, edit (the
+    owner) or delete (the owner or an admin). One they can't see is "not found"."""
+    stmt = select(Dashboard).where(Dashboard.id == dashboard_id, visible(viewer))
     if lock:
         stmt = stmt.with_for_update()
     dashboard = await session.scalar(stmt)
     if dashboard is None:
         raise AppException("dashboard_not_found", "This dashboard doesn't exist.", 404)
+    mine = dashboard.owner_user_id == viewer.user_id
+    if (need == "edit" and not mine) or (need == "delete" and not (mine or viewer.is_admin)):
+        owner = (await names(session, dashboard.org_id, {dashboard.owner_user_id}))[
+            dashboard.owner_user_id
+        ]
+        who = "its owner" if owner == FORMER_MEMBER else owner
+        raise AppException(
+            "read_only", f"Only {who} can change this dashboard. Make a copy to change it.", 403
+        )
     dataset = await session.scalar(
         select(Dataset).where(Dataset.id == dashboard.dataset_id, Dataset.org_id == viewer.org_id)
     )
@@ -172,10 +300,11 @@ async def create_dataset(
             user_id=viewer.user_id,
         )
     )
+    await remember(session, viewer.org_id, {viewer.user_id: viewer.name})
     await session.flush()
     return {
         "dataset": dataset_view(dataset),
-        "dashboard": dashboard_view(dashboard, dataset, spec_json),
+        "dashboard": await view(session, viewer, dashboard, dataset, spec_json),
     }
 
 
@@ -200,21 +329,33 @@ def ai_first_spec(
 
 
 async def list_dashboards(session: AsyncSession, viewer: Viewer) -> list[dict[str, Any]]:
-    rows = await session.execute(
-        select(Dashboard, Dataset.file_name)
-        .join(Dataset, Dataset.id == Dashboard.dataset_id)
-        .where(Dashboard.org_id == viewer.org_id, Dashboard.owner_user_id == viewer.user_id)
-        .order_by(Dashboard.updated_at.desc())
-        .limit(200)
+    # The start page: keep the person's DataMondo name current, so colleagues see who owns
+    # what even before the person changes anything.
+    await remember(session, viewer.org_id, {viewer.user_id: viewer.name})
+    has_shares = (
+        select(DashboardShare.id).where(DashboardShare.dashboard_id == Dashboard.id).exists()
     )
+    rows = (
+        await session.execute(
+            select(Dashboard, Dataset.file_name, has_shares)
+            .join(Dataset, Dataset.id == Dashboard.dataset_id)
+            .where(visible(viewer))
+            .order_by(Dashboard.updated_at.desc())
+            .limit(200)
+        )
+    ).all()
+    owners = await names(session, viewer.org_id, {d.owner_user_id for d, _, _ in rows})
     return [
         {
             "id": str(d.id),
             "title": d.title,
             "file_name": file_name,
             "updated_at": d.updated_at.isoformat(),
+            "owner": {"user_id": str(d.owner_user_id), "name": owners[d.owner_user_id]},
+            "mine": d.owner_user_id == viewer.user_id,
+            "shared": bool(d.shared_with_org or shared),
         }
-        for d, file_name in rows
+        for d, file_name, shared in rows
     ]
 
 
@@ -223,7 +364,7 @@ async def get_dashboard(
 ) -> dict[str, Any]:
     dashboard, dataset = await load(session, viewer, dashboard_id)
     spec = await spec_of(session, dashboard)
-    return dashboard_view(dashboard, dataset, spec.model_dump(mode="json"))
+    return await view(session, viewer, dashboard, dataset, spec)
 
 
 async def dashboard_data(
@@ -265,6 +406,7 @@ async def save_version(
     dashboard.latest_version = version
     dashboard.title = spec.title
     dashboard.updated_at = dt.datetime.now(dt.UTC)
+    await remember(session, viewer.org_id, {viewer.user_id: viewer.name})
     await session.flush()
 
 
@@ -285,7 +427,7 @@ async def apply_ops(
     base_version: int,
 ) -> dict[str, Any]:
     """Click edits: operations from the screen, no AI."""
-    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True)
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
     check_base(dashboard, base_version)
     parsed, problems = ops.parse_ops(raw_ops)
     if not problems:
@@ -297,7 +439,7 @@ async def apply_ops(
         )
     assert new is not None
     await save_version(session, viewer, dashboard, new, "click")
-    return dashboard_view(dashboard, dataset, new.model_dump(mode="json"))
+    return await view(session, viewer, dashboard, dataset, new)
 
 
 MAX_MESSAGE = 1000
@@ -322,7 +464,7 @@ async def chat(
     message = message.strip()
     if not 1 <= len(message) <= MAX_MESSAGE:
         raise AppException("message_length", f"Write between 1 and {MAX_MESSAGE} characters.", 422)
-    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True)
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
     check_base(dashboard, base_version)
     current = await spec_of(session, dashboard)
     if chart_id is not None and current.chart(chart_id) is None:
@@ -354,14 +496,14 @@ async def chat(
     return {
         "reply": reply,
         "changed": changed,
-        "dashboard": dashboard_view(dashboard, dataset, spec.model_dump(mode="json")),
+        "dashboard": await view(session, viewer, dashboard, dataset, spec),
     }
 
 
 async def chat_history(
     session: AsyncSession, viewer: Viewer, dashboard_id: uuid.UUID
 ) -> list[dict[str, Any]]:
-    dashboard, _ = await load(session, viewer, dashboard_id)
+    dashboard, _ = await load(session, viewer, dashboard_id, need="edit")
     rows = await session.scalars(
         select(ChatMessage)
         .where(ChatMessage.dashboard_id == dashboard.id, ChatMessage.org_id == viewer.org_id)
@@ -377,7 +519,7 @@ async def chat_history(
 async def move_version(
     session: AsyncSession, viewer: Viewer, dashboard_id: uuid.UUID, step: int
 ) -> dict[str, Any]:
-    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True)
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
     target = dashboard.current_version + step
     if target < 1:
         raise AppException("nothing_to_undo", "There is nothing to undo.", 409)
@@ -388,7 +530,7 @@ async def move_version(
     dashboard.title = spec.title
     dashboard.updated_at = dt.datetime.now(dt.UTC)
     await session.flush()
-    return dashboard_view(dashboard, dataset, spec.model_dump(mode="json"))
+    return await view(session, viewer, dashboard, dataset, spec)
 
 
 async def export(
@@ -423,8 +565,9 @@ async def export(
 async def delete_dashboard(
     session: AsyncSession, viewer: Viewer, storage: Storage, dashboard_id: uuid.UUID
 ) -> None:
-    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True)
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="delete")
     await session.execute(delete(ChatMessage).where(ChatMessage.dashboard_id == dashboard.id))
+    await session.execute(delete(DashboardShare).where(DashboardShare.dashboard_id == dashboard.id))
     await session.execute(
         delete(DashboardVersion).where(DashboardVersion.dashboard_id == dashboard.id)
     )
@@ -438,3 +581,203 @@ async def delete_dashboard(
         await session.delete(dataset)
         await session.flush()
         storage.remove(storage.absolute(dataset.storage_path))
+
+
+# ---- History -------------------------------------------------------------------------------
+
+
+async def versions(
+    session: AsyncSession, viewer: Viewer, dashboard_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    """Every version, newest first: who made it, when and how."""
+    dashboard, _ = await load(session, viewer, dashboard_id)
+    rows = list(
+        await session.scalars(
+            select(DashboardVersion)
+            .where(
+                DashboardVersion.dashboard_id == dashboard.id,
+                DashboardVersion.org_id == viewer.org_id,
+            )
+            .order_by(DashboardVersion.version.desc())
+        )
+    )
+    who = await names(session, viewer.org_id, {r.user_id for r in rows if r.user_id})
+    return [
+        {
+            "version": r.version,
+            "source": r.source,
+            "by": {"user_id": str(r.user_id), "name": who[r.user_id]} if r.user_id else None,
+            "created_at": r.created_at.isoformat(),
+            "title": r.spec.get("title"),
+            "charts": len(r.spec.get("charts", [])),
+            "current": r.version == dashboard.current_version,
+        }
+        for r in rows
+    ]
+
+
+async def restore(
+    session: AsyncSession, viewer: Viewer, dashboard_id: uuid.UUID, version: int, base_version: int
+) -> dict[str, Any]:
+    """An older version saved again as the newest, so nothing is lost."""
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
+    check_base(dashboard, base_version)
+    if not 1 <= version <= dashboard.latest_version:
+        raise AppException("version_not_found", "That version doesn't exist.", 404)
+    if version == dashboard.current_version:
+        raise AppException("already_current", "That version is already the current one.", 409)
+    spec = await spec_of(session, dashboard, version)
+    await save_version(session, viewer, dashboard, spec, "restore")
+    return await view(session, viewer, dashboard, dataset, spec)
+
+
+# ---- Copy ----------------------------------------------------------------------------------
+
+COPY_SUFFIX = " (copy)"
+
+
+async def copy_dashboard(
+    session: AsyncSession, viewer: Viewer, storage: Storage, dashboard_id: uuid.UUID
+) -> dict[str, Any]:
+    """The person's own dashboard from one they can see, on its own copy of the data file (so
+    it stays when the original's owner deletes theirs)."""
+    source, source_data = await load(session, viewer, dashboard_id)
+    spec = await spec_of(session, source)
+    dataset_id = uuid.uuid4()
+    folder = storage.dataset_dir(viewer.org_id, dataset_id)
+    try:
+        await asyncio.to_thread(shutil.copytree, storage.absolute(source_data.storage_path), folder)
+        title = spec.title[: MAX_TITLE - len(COPY_SUFFIX)] + COPY_SUFFIX
+        copied = spec.model_copy(update={"title": title, "dataset_id": str(dataset_id)})
+        now = dt.datetime.now(dt.UTC)
+        dataset = Dataset(
+            id=dataset_id, org_id=viewer.org_id, owner_user_id=viewer.user_id,
+            file_name=source_data.file_name, sheet=source_data.sheet, sheets=source_data.sheets,
+            size_bytes=source_data.size_bytes, row_count=source_data.row_count,
+            profile=source_data.profile, storage_path=storage.relative(folder),
+            expires_at=now + KEEP_UPLOADS,
+        )  # fmt: skip
+        dashboard = Dashboard(
+            id=uuid.uuid4(), org_id=viewer.org_id, owner_user_id=viewer.user_id,
+            dataset_id=dataset_id, title=title, current_version=1, latest_version=1,
+            updated_at=now,
+        )  # fmt: skip
+        session.add(dataset)
+        await session.flush()
+        session.add(dashboard)
+        await session.flush()
+        session.add(
+            DashboardVersion(
+                org_id=viewer.org_id,
+                dashboard_id=dashboard.id,
+                version=1,
+                spec=copied.model_dump(mode="json"),
+                source="copy",
+                user_id=viewer.user_id,
+            )  # fmt: skip
+        )
+        await remember(session, viewer.org_id, {viewer.user_id: viewer.name})
+        await session.flush()
+    except BaseException:
+        storage.remove(folder)
+        raise
+    return await view(session, viewer, dashboard, dataset, copied)
+
+
+# ---- Sharing -------------------------------------------------------------------------------
+
+MAX_SHARES = 50
+DIRECTORY_CLOSED = (
+    "Your organization hasn't opened its member list to members. Ask an admin to allow it in "
+    "DataMondo, or share with the whole organization."
+)
+
+
+def directory_error(exc: GatewayError) -> AppException:
+    if exc.code == "member_directory_restricted":
+        return AppException(exc.code, DIRECTORY_CLOSED, 403)
+    return AppException(exc.code, "DataMondo could not answer just now. Try again.", 502)
+
+
+async def search_members(platform: Any, viewer: Viewer, search: str) -> list[dict[str, Any]]:
+    """Colleagues for the share picker, from DataMondo's member directory. Emails are shown to
+    tell people apart, never stored."""
+    search = search.strip()
+    if len(search) < 2:
+        raise AppException("search_too_short", "Type at least 2 characters.", 422)
+    try:
+        found = await platform.list_members(viewer.agent_pass, search=search[:100])
+    except GatewayError as exc:
+        raise directory_error(exc) from None
+    return [
+        {"user_id": m.user_id, "name": m.display_name or m.email or "Member", "email": m.email}
+        for m in found
+        if m.user_id != str(viewer.user_id)
+    ]
+
+
+async def set_sharing(
+    session: AsyncSession,
+    viewer: Viewer,
+    platform: Any,
+    dashboard_id: uuid.UUID,
+    org: bool,
+    user_ids: list[str],
+) -> dict[str, Any]:
+    """Who the dashboard is shared with, replaced as a whole. People not already shared with
+    must be active members of the organization, as DataMondo's directory says."""
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
+    try:
+        wanted = {uuid.UUID(u) for u in user_ids} - {viewer.user_id}
+    except ValueError:
+        raise AppException("not_a_member", "Pick people from the list.", 422) from None
+    if len(wanted) > MAX_SHARES:
+        raise AppException(
+            "too_many_people", f"Share with at most {MAX_SHARES} people, or with everyone.", 422
+        )
+    current = set(
+        await session.scalars(
+            select(DashboardShare.user_id).where(DashboardShare.dashboard_id == dashboard.id)
+        )
+    )
+    new = sorted(wanted - current, key=str)
+    found: dict[uuid.UUID, str | None] = {}
+    for start in range(0, len(new), 20):
+        chunk = [str(u) for u in new[start : start + 20]]
+        try:
+            members = await platform.list_members(viewer.agent_pass, ids=chunk)
+        except GatewayError as exc:
+            raise directory_error(exc) from None
+        found.update({uuid.UUID(m.user_id): m.display_name for m in members})
+    if set(new) - set(found):
+        raise AppException(
+            "not_a_member", "Some of these people aren't members of your organization.", 422
+        )
+    await session.execute(
+        delete(DashboardShare).where(
+            DashboardShare.dashboard_id == dashboard.id,
+            DashboardShare.user_id.not_in(wanted) if wanted else DashboardShare.id.is_not(None),
+        )
+    )
+    for user_id in new:
+        session.add(
+            DashboardShare(org_id=viewer.org_id, dashboard_id=dashboard.id, user_id=user_id)
+        )
+    await remember(session, viewer.org_id, {**found, viewer.user_id: viewer.name})
+    dashboard.shared_with_org = org
+    await session.flush()
+    spec = await spec_of(session, dashboard)
+    return await view(session, viewer, dashboard, dataset, spec)
+
+
+# ---- DataMondo items -----------------------------------------------------------------------
+
+
+async def register(platform: Any, viewer: Viewer, dashboard: dict[str, Any]) -> None:
+    """Tell DataMondo the dashboard's title, so Platform Admin shows AI usage per dashboard.
+    The change is saved either way: a failure here is only logged."""
+    item = {"item_id": dashboard["id"], "title": dashboard["title"], "kind": "dashboard"}
+    try:
+        await platform.register_items(viewer.agent_pass, [item])
+    except GatewayError as exc:
+        log.warning("register_items failed (%s)", exc.code)

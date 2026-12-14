@@ -228,12 +228,16 @@ One page, three areas:
 | Table | Columns |
 | --- | --- |
 | `datasets` | `id`, `org_id`, `owner_user_id`, `file_name`, `sheet`, `size_bytes`, `row_count`, `profile` (JSON), `storage_path`, `created_at`, `expires_at` |
-| `dashboards` | `id`, `org_id`, `owner_user_id`, `dataset_id`, `title`, `current_version`, `created_at`, `updated_at` |
+| `dashboards` | `id`, `org_id`, `owner_user_id`, `dataset_id`, `title`, `current_version`, `latest_version`, `shared_with_org`, `created_at`, `updated_at` |
+| `dashboard_shares` | `id`, `org_id`, `dashboard_id`, `user_id`, `created_at` |
+| `people` | `org_id`, `user_id`, `name`, `updated_at` |
 | `dashboard_versions` | `id`, `org_id`, `dashboard_id`, `version`, `spec` (JSON), `source`, `user_id`, `created_at` |
 | `chat_messages` | `id`, `org_id`, `dashboard_id`, `user_id`, `role` (`person`, `agent`), `text`, `version_after`, `created_at` |
 | `ai_usage` | template |
 
-Deletion events: `organization.deleted` deletes all rows and the org's bucket folder. `user.deleted` deletes that person's datasets, dashboards and files (dashboards are private to their maker in v1).
+Deletion events: `organization.deleted` deletes all rows and the org's bucket folder. `user.deleted` deletes that person's datasets, dashboards (with their shares) and files, the shares naming them and their `people` row; colleagues' copies stay, each with its own data file.
+
+Sharing and history (spec sections 2 and 4): `service.visible(viewer)` is the one rule for what a person sees (own, shared with them or with everyone, or everything for an admin), and `service.load(..., need="view" | "edit" | "delete")` applies it to every route. Names come from DataMondo (the pass on the start page and on every change, the member directory when sharing) into `people`; emails are never stored. Every change calls `register_items` so Platform Admin shows AI usage per dashboard; a failure there is only logged.
 
 ## 11. Routes (summary; exact rules in `docs/spec.md`)
 

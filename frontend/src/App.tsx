@@ -1,6 +1,8 @@
 // Tableau Builder's one page (docs/spec.md section 11): drop a file, see the dashboard, change
 // it by chat or by clicking a chart, download it for Tableau. Every change goes through the
-// backend, which checks it; the screen only shows what the backend answers.
+// backend, which checks it; the screen only shows what the backend answers. People, their
+// organization and the AI models come from DataMondo; a dashboard someone shared opens
+// read-only, with "Make a copy".
 
 import { useCallback, useEffect, useState } from "react"
 import type { Api } from "./api"
@@ -9,6 +11,8 @@ import { ChartCard } from "./components/ChartCard"
 import { ChartMenu } from "./components/ChartMenu"
 import { ChatPanel } from "./components/ChatPanel"
 import { DropZone } from "./components/DropZone"
+import { HistoryPanel } from "./components/HistoryPanel"
+import { SharePanel } from "./components/SharePanel"
 import { describeFilter } from "./logic"
 import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Op } from "./types"
 
@@ -63,11 +67,19 @@ function saveFile(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000)
 }
 
-export function DashboardList({ items, onOpen }: { items: DashboardSummary[]; onOpen: (id: string) => void }) {
+export function DashboardList({
+  title,
+  items,
+  onOpen,
+}: {
+  title: string
+  items: DashboardSummary[]
+  onOpen: (id: string) => void
+}) {
   if (items.length === 0) return null
   return (
-    <section className="panel" aria-label="Your dashboards">
-      <h2>Your dashboards</h2>
+    <section className="panel" aria-label={title}>
+      <h2>{title}</h2>
       <ul className="dash-list">
         {items.map((d) => (
           <li key={d.id}>
@@ -75,7 +87,9 @@ export function DashboardList({ items, onOpen }: { items: DashboardSummary[]; on
               {d.title}
             </button>
             <span className="muted small">
+              {!d.mine && `${d.owner.name} · `}
               {d.file_name} · <time dateTime={d.updated_at}>{formatDate(d.updated_at)}</time>
+              {d.mine && d.shared && " · Shared"}
             </span>
           </li>
         ))}
@@ -84,8 +98,18 @@ export function DashboardList({ items, onOpen }: { items: DashboardSummary[]; on
   )
 }
 
-function Start({ api, onOpen }: { api: Api; onOpen: (d: Dashboard) => void }) {
+/** The start page's two lists: the person's own, and the others they can see. */
+export function splitDashboards(items: DashboardSummary[], isAdmin: boolean) {
+  return {
+    mine: items.filter((d) => d.mine),
+    others: items.filter((d) => !d.mine),
+    othersTitle: isAdmin ? "In your organization" : "Shared with you",
+  }
+}
+
+function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen: (d: Dashboard) => void }) {
   const list = useLoad(api.dashboards)
+  const me = useLoad(api.me)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
 
@@ -93,7 +117,7 @@ function Start({ api, onOpen }: { api: Api; onOpen: (d: Dashboard) => void }) {
     setBusy(true)
     setError(undefined)
     try {
-      onOpen(await api.upload(file))
+      onOpen(await api.upload(file, undefined, model))
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -120,13 +144,34 @@ function Start({ api, onOpen }: { api: Api; onOpen: (d: Dashboard) => void }) {
           </button>
         </p>
       )}
-      {list.data && <DashboardList items={list.data} onOpen={open} />}
+      {list.data &&
+        (() => {
+          const { mine, others, othersTitle } = splitDashboards(list.data, me.data?.access.is_admin ?? false)
+          return (
+            <>
+              <DashboardList title="Your dashboards" items={mine} onOpen={open} />
+              <DashboardList title={othersTitle} items={others} onOpen={open} />
+            </>
+          )
+        })()}
     </main>
   )
 }
 
-function Editor({ api, initial, onLeave }: { api: Api; initial: Dashboard; onLeave: () => void }) {
+type EditorProps = {
+  api: Api
+  initial: Dashboard
+  onLeave: () => void
+  onOpen: (d: Dashboard) => void
+  models: string[]
+  model: string | null
+  onModel: (m: string) => void
+}
+
+function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: EditorProps) {
   const [dashboard, setDashboard] = useState(initial)
+  const [panel, setPanel] = useState<"history" | "share" | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [data, setData] = useState<{ version: number; charts: ChartData }>()
   const [dataError, setDataError] = useState<string>()
   const [selected, setSelected] = useState<string | null>(null)
@@ -137,7 +182,8 @@ function Editor({ api, initial, onLeave }: { api: Api; initial: Dashboard; onLea
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const dark = useDark()
   const { spec, dataset } = dashboard
-  const chart = spec.charts.find((c) => c.id === selected) ?? null
+  const editable = dashboard.access.edit
+  const chart = editable ? (spec.charts.find((c) => c.id === selected) ?? null) : null
 
   useEffect(() => {
     let live = true
@@ -152,8 +198,9 @@ function Editor({ api, initial, onLeave }: { api: Api; initial: Dashboard; onLea
   }, [api, dashboard.id, dashboard.version])
 
   useEffect(() => {
+    if (!editable) return
     api.chatHistory(dashboard.id).then(setMessages, () => setMessages([]))
-  }, [api, dashboard.id])
+  }, [api, dashboard.id, editable])
 
   const fail = useCallback(
     async (error: unknown) => {
@@ -188,7 +235,7 @@ function Editor({ api, initial, onLeave }: { api: Api; initial: Dashboard; onLea
     setChatBusy(true)
     setMessages((m) => [...m, { role: "person", text }])
     try {
-      const answer = await api.chat(dashboard.id, text, selected, dashboard.version)
+      const answer = await api.chat(dashboard.id, text, selected, dashboard.version, model)
       setMessages((m) => [...m, { role: "agent", text: answer.reply }])
       setDashboard(answer.dashboard)
       return true
@@ -215,6 +262,29 @@ function Editor({ api, initial, onLeave }: { api: Api; initial: Dashboard; onLea
     }
   }
 
+  async function copy() {
+    setBusy(true)
+    setNotice(undefined)
+    try {
+      onOpen(await api.copy(dashboard.id))
+    } catch (e) {
+      await fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove() {
+    setBusy(true)
+    try {
+      await api.remove(dashboard.id)
+      onLeave()
+    } catch (e) {
+      await fail(e)
+      setBusy(false)
+    }
+  }
+
   const onMarkClick = useCallback((chartId: string, value: unknown) => {
     setSelected(chartId)
     setClicked(value)
@@ -227,30 +297,69 @@ function Editor({ api, initial, onLeave }: { api: Api; initial: Dashboard; onLea
         <button type="button" className="btn btn-quiet" onClick={onLeave}>
           ← New file
         </button>
-        <input
-          className="title-input"
-          aria-label="Dashboard title"
-          defaultValue={spec.title}
-          key={spec.title}
-          maxLength={80}
-          onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== spec.title && edit([{ op: "set_title", chart_id: null, title: e.target.value.trim() }])}
-          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-        />
+        {editable ? (
+          <input
+            className="title-input"
+            aria-label="Dashboard title"
+            defaultValue={spec.title}
+            key={spec.title}
+            maxLength={80}
+            onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== spec.title && edit([{ op: "set_title", chart_id: null, title: e.target.value.trim() }])}
+            onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          />
+        ) : (
+          <h1 className="title-input">{spec.title}</h1>
+        )}
         <span className="muted small">
           {dataset.file_name}
           {dataset.sheet ? ` · ${dataset.sheet}` : ""} · {dataset.row_count.toLocaleString("en-US")} rows
         </span>
         <span className="spacer" />
-        <button type="button" className="btn" disabled={busy || !dashboard.can_undo} onClick={() => run(() => api.undo(dashboard.id))}>
-          Undo
+        {editable && (
+          <>
+            <button type="button" className="btn" disabled={busy || !dashboard.can_undo} onClick={() => run(() => api.undo(dashboard.id))}>
+              Undo
+            </button>
+            <button type="button" className="btn" disabled={busy || !dashboard.can_redo} onClick={() => run(() => api.redo(dashboard.id))}>
+              Redo
+            </button>
+          </>
+        )}
+        <button type="button" className="btn" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p === "history" ? null : "history"))}>
+          History
         </button>
-        <button type="button" className="btn" disabled={busy || !dashboard.can_redo} onClick={() => run(() => api.redo(dashboard.id))}>
-          Redo
-        </button>
+        {dashboard.access.share && (
+          <button type="button" className="btn" aria-pressed={panel === "share"} onClick={() => setPanel((p) => (p === "share" ? null : "share"))}>
+            Share{dashboard.sharing && (dashboard.sharing.org || dashboard.sharing.people.length > 0) ? " · on" : ""}
+          </button>
+        )}
+        {dashboard.access.delete &&
+          (confirmDelete ? (
+            <>
+              <button type="button" className="btn btn-danger" disabled={busy} onClick={remove}>
+                Delete for good
+              </button>
+              <button type="button" className="btn btn-quiet" onClick={() => setConfirmDelete(false)}>
+                Keep
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn btn-quiet" onClick={() => setConfirmDelete(true)}>
+              Delete
+            </button>
+          ))}
         <button type="button" className="btn btn-primary" disabled={busy} onClick={download}>
           Download .twbx
         </button>
       </header>
+      {!editable && (
+        <p className="notice shared-by" role="note">
+          Shared by {dashboard.owner.name}. Make a copy to change it.{" "}
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={copy}>
+            Make a copy
+          </button>
+        </p>
+      )}
       {notice && (
         <p className={notice.error ? "notice error" : "notice"} role={notice.error ? "alert" : "status"}>
           {notice.text}
@@ -268,7 +377,7 @@ function Editor({ api, initial, onLeave }: { api: Api; initial: Dashboard; onLea
           ))}
         </ul>
       )}
-      <div className="workspace">
+      <div className={editable || panel ? "workspace" : "workspace wide"}>
         <main className="canvas">
           <p className="muted small">Preview: Tableau may differ slightly in fonts and spacing.</p>
           {dataError && (
@@ -285,8 +394,9 @@ function Editor({ api, initial, onLeave }: { api: Api; initial: Dashboard; onLea
                 truncated={data?.charts[c.id]?.truncated ?? false}
                 columns={dataset.profile.columns}
                 dark={dark}
-                selected={c.id === selected}
+                selected={editable && c.id === selected}
                 onSelect={() => {
+                  if (!editable) return
                   if (c.id !== selected) setClicked(undefined)
                   setSelected(c.id)
                 }}
@@ -296,10 +406,33 @@ function Editor({ api, initial, onLeave }: { api: Api; initial: Dashboard; onLea
           </div>
         </main>
         <div className="side">
+          {panel === "history" && (
+            <HistoryPanel
+              api={api}
+              dashboard={dashboard}
+              busy={busy}
+              onRestore={(version) => run(() => api.restore(dashboard.id, version, dashboard.version), `Version ${version} is back.`)}
+              onClose={() => setPanel(null)}
+            />
+          )}
+          {panel === "share" && (
+            <SharePanel
+              api={api}
+              dashboard={dashboard}
+              onShared={(next) => {
+                setDashboard(next)
+                setPanel(null)
+                setNotice({ text: "Sharing saved." })
+              }}
+              onClose={() => setPanel(null)}
+            />
+          )}
           {chart && (
             <ChartMenu chart={chart} profile={dataset.profile} clicked={clicked} busy={busy} onOps={edit} onClose={() => setSelected(null)} />
           )}
-          <ChatPanel messages={messages} selectedTitle={chart?.title ?? null} busy={chatBusy} onSend={send} />
+          {editable && (
+            <ChatPanel messages={messages} selectedTitle={chart?.title ?? null} busy={chatBusy} onSend={send} models={models} model={model} onModel={onModel} />
+          )}
         </div>
       </div>
     </div>
@@ -308,9 +441,24 @@ function Editor({ api, initial, onLeave }: { api: Api; initial: Dashboard; onLea
 
 export function App({ api }: { api: Api }) {
   const [open, setOpen] = useState<Dashboard | null>(null)
+  const models = useLoad(api.models)
+  const [model, setModel] = useState<string | null>(null)
   return (
     <div className="shell">
-      {open ? <Editor key={open.id} api={api} initial={open} onLeave={() => setOpen(null)} /> : <Start api={api} onOpen={setOpen} />}
+      {open ? (
+        <Editor
+          key={open.id}
+          api={api}
+          initial={open}
+          onLeave={() => setOpen(null)}
+          onOpen={setOpen}
+          models={models.data ?? []}
+          model={model}
+          onModel={setModel}
+        />
+      ) : (
+        <Start api={api} model={model} onOpen={setOpen} />
+      )}
     </div>
   )
 }

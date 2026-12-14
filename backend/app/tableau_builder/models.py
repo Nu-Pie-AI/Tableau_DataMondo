@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     DateTime,
     ForeignKey,
     Integer,
@@ -57,6 +58,10 @@ class Dashboard(Base):
     title: Mapped[str] = mapped_column(String(120), nullable=False)
     current_version: Mapped[int] = mapped_column(Integer, nullable=False)
     latest_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Shared with everyone in the organization (docs/spec.md section 2).
+    shared_with_org: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     created_at: Mapped[datetime] = created_column()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -74,7 +79,7 @@ class DashboardVersion(Base):
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     spec: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
-    # rules, ai_create, click or chat
+    # rules, ai_create, click, chat, restore or copy
     source: Mapped[str] = mapped_column(String(20), nullable=False)
     user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     created_at: Mapped[datetime] = created_column()
@@ -94,3 +99,32 @@ class ChatMessage(Base):
     text: Mapped[str] = mapped_column(Text, nullable=False)
     version_after: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = created_column()
+
+
+class DashboardShare(Base):
+    """A colleague a dashboard is shared with."""
+
+    __tablename__ = "dashboard_shares"
+    __table_args__ = (UniqueConstraint("dashboard_id", "user_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[uuid.UUID] = org_column()
+    dashboard_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("dashboards.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
+    created_at: Mapped[datetime] = created_column()
+
+
+class Person(Base):
+    """A DataMondo member's name, to show owners and who made each version. From the pass when
+    the person changes something, and from the member directory when shared with. No email."""
+
+    __tablename__ = "people"
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

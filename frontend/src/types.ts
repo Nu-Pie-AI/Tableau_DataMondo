@@ -85,9 +85,39 @@ export type Dashboard = {
   spec: Spec
   dataset: Dataset
   updated_at: string | null
+  /** From DataMondo: who made it. */
+  owner: Person
+  /** What this person may do: only the owner edits and shares; an admin may delete. */
+  access: { edit: boolean; delete: boolean; share: boolean }
+  /** Who it is shared with; only the owner gets it. */
+  sharing: Sharing | null
 }
 
-export type DashboardSummary = { id: string; title: string; file_name: string; updated_at: string }
+export type Person = { user_id: string; name: string }
+export type Sharing = { org: boolean; people: Person[] }
+export type Member = Person & { email: string | null }
+
+export type DashboardSummary = {
+  id: string
+  title: string
+  file_name: string
+  updated_at: string
+  owner: Person
+  mine: boolean
+  shared: boolean
+}
+
+export type VersionSource = "rules" | "ai_create" | "click" | "chat" | "restore" | "copy"
+
+export type Version = {
+  version: number
+  source: VersionSource
+  by: Person | null
+  created_at: string
+  title: string
+  charts: number
+  current: boolean
+}
 
 export type Row = { x?: unknown; y: number | null; color?: unknown }
 export type ChartData = Record<string, { rows: Row[]; truncated: boolean }>

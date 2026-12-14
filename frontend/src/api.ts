@@ -6,7 +6,7 @@
 // JSON) and hands the kit an empty JSON answer in its place.
 
 import { AgentApiError, type AgentApi, type Method } from "@datamondo/agent-kit"
-import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Me, Op } from "./types"
+import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Me, Member, Op, Version } from "./types"
 
 export const SLUG = "tableau-builder"
 const PREFIX = `/api/v1/agents/${SLUG}`
@@ -111,10 +111,13 @@ export function createApi(api: AgentApi, failures: Capture) {
 
   return {
     me: () => call<Me>("GET", "/me"),
-    upload(file: File, sheet?: string) {
+    /** The AI models the organization enabled in DataMondo. */
+    models: () => call<{ models: { id: string }[] }>("GET", "/models").then((r) => r.models.map((m) => m.id)),
+    upload(file: File, sheet?: string, model?: string | null) {
       const form = new FormData()
       form.set("file", file, file.name)
       if (sheet) form.set("sheet", sheet)
+      if (model) form.set("model", model)
       return call<{ dashboard: Dashboard }>("POST", "/datasets", form).then((r) => r.dashboard)
     },
     dashboards: () => call<{ dashboards: DashboardSummary[] }>("GET", "/dashboards").then((r) => r.dashboards),
@@ -122,11 +125,12 @@ export function createApi(api: AgentApi, failures: Capture) {
     data: (id: string) => call<{ version: number; charts: ChartData }>("GET", `${dash(id)}/data`),
     edit: (id: string, ops: Op[], base: number) =>
       call<One>("POST", `${dash(id)}/ops`, { ops, base_version: base }).then((r) => r.dashboard),
-    chat: (id: string, message: string, chartId: string | null, base: number) =>
+    chat: (id: string, message: string, chartId: string | null, base: number, model?: string | null) =>
       call<{ reply: string; changed: boolean; dashboard: Dashboard }>("POST", `${dash(id)}/chat`, {
         message,
         chart_id: chartId,
         base_version: base,
+        ...(model ? { model } : {}),
       }),
     chatHistory: (id: string) => call<{ messages: ChatMessage[] }>("GET", `${dash(id)}/chat`).then((r) => r.messages),
     undo: (id: string) => call<One>("POST", `${dash(id)}/undo`).then((r) => r.dashboard),
@@ -138,6 +142,15 @@ export function createApi(api: AgentApi, failures: Capture) {
       return file
     },
     remove: (id: string) => call<null>("DELETE", dash(id)),
+    versions: (id: string) => call<{ versions: Version[] }>("GET", `${dash(id)}/versions`).then((r) => r.versions),
+    restore: (id: string, version: number, base: number) =>
+      call<One>("POST", `${dash(id)}/restore`, { version, base_version: base }).then((r) => r.dashboard),
+    copy: (id: string) => call<One>("POST", `${dash(id)}/copy`).then((r) => r.dashboard),
+    /** Colleagues from DataMondo's member directory, for the share picker. */
+    members: (search: string) =>
+      call<{ members: Member[] }>("GET", `/members?search=${encodeURIComponent(search)}`).then((r) => r.members),
+    share: (id: string, org: boolean, userIds: string[]) =>
+      call<One>("PUT", `${dash(id)}/sharing`, { org, user_ids: userIds }).then((r) => r.dashboard),
   }
 }
 

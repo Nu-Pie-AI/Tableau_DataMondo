@@ -8,7 +8,8 @@
   "backend_url": "set per environment by the deploy recipe",
   "health_path": "/health",
   "capabilities": [
-    "ai.invoke"
+    "ai.invoke",
+    "org_shared_resources"
   ],
   "status": "draft",
   "organizations": "all",

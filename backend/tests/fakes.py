@@ -91,6 +91,9 @@ class FakePlatform:
         self.answer: Callable[[MessagesRequest], MessagesResponse] | None = default_answer
         # Raised by the member directory when set (e.g. DataMondo restricting it).
         self.directory_error: Exception | None = None
+        # Dashboards registered with DataMondo (item_id -> item); raised when set.
+        self.items: dict[str, dict[str, Any]] = {}
+        self.items_error: Exception | None = None
 
     async def list_members(
         self,
@@ -111,6 +114,12 @@ class FakePlatform:
                 Member(user_id=str(user_id), display_name=display, email=f"{name}@test.local")
             )
         return found[:20]
+
+    async def register_items(self, agent_pass: AgentPass | str, items: list[dict[str, Any]]):
+        if self.items_error is not None:
+            raise self.items_error
+        for item in items:
+            self.items[item["item_id"]] = dict(item)
 
     async def list_models(self, agent_pass: AgentPass | str) -> list[ModelInfo]:
         return list(self.models)

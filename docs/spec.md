@@ -8,8 +8,11 @@ A person drops one data file (CSV or other delimited text, Excel, OpenDocument, 
 
 ## 2. Who uses it
 
-- **Members** of a DataMondo organization: upload files, build dashboards, download them. Dashboards and datasets are private to the person who made them (v1).
-- **Admins** have no extra rights in v1.
+Who someone is, their organization and their role all come from DataMondo's signed pass. Names come from DataMondo too: the pass's name, saved in `people` whenever the person changes something, and the member directory's names for the people a dashboard is shared with.
+
+- **Members** of a DataMondo organization: upload files, build dashboards, download them. A dashboard is private to the person who made it (its owner) until they share it.
+- **Sharing:** the owner shares a dashboard with the whole organization, or with colleagues they pick from DataMondo's member directory (capability `org_shared_resources`). The people it is shared with see it, its numbers and its history, download its `.twbx`, and make their own copy to change. Only the owner changes, shares or renames it.
+- **Admins** (DataMondo role `owner` or `admin`) see every dashboard in their organization and can delete any. They don't edit other people's dashboards.
 - Personal accounts (no organization) get `403 organization_required`.
 
 ## 3. Data (schema `agent_tableau_builder`)
@@ -19,29 +22,40 @@ Every table has `org_id`. Files live under `STORAGE_DIR` (a Cloud Storage bucket
 | Table | Columns | Notes |
 |---|---|---|
 | `datasets` | `id` (uuid), `org_id`, `owner_user_id`, `file_name`, `sheet`, `size_bytes`, `row_count`, `profile` (JSON, section 5.1), `storage_path`, `created_at`, `expires_at` | `storage_path` is the folder holding `source.<ext>` and `data.parquet`. `expires_at` = created + 30 days (proposal) |
-| `dashboards` | `id` (uuid), `org_id`, `owner_user_id`, `dataset_id`, `title`, `current_version`, `latest_version`, `created_at`, `updated_at` | `current_version` moves with undo and redo; a new edit after an undo drops the versions above it |
-| `dashboard_versions` | `id`, `org_id`, `dashboard_id`, `version`, `spec` (JSON, section 5.2), `source` (`rules`, `ai_create`, `click`, `chat`), `user_id`, `created_at` | Unique (`dashboard_id`, `version`) |
+| `dashboards` | `id` (uuid), `org_id`, `owner_user_id`, `dataset_id`, `title`, `current_version`, `latest_version`, `shared_with_org` (bool), `created_at`, `updated_at` | `current_version` moves with undo and redo; a new edit after an undo drops the versions above it |
+| `dashboard_versions` | `id`, `org_id`, `dashboard_id`, `version`, `spec` (JSON, section 5.2), `source` (`rules`, `ai_create`, `click`, `chat`, `restore`, `copy`), `user_id`, `created_at` | Unique (`dashboard_id`, `version`) |
 | `chat_messages` | `id`, `org_id`, `dashboard_id`, `user_id`, `role` (`person`, `agent`), `text`, `version_after`, `created_at` | |
+| `dashboard_shares` | `id`, `org_id`, `dashboard_id`, `user_id`, `created_at` | The colleagues a dashboard is shared with. Unique (`dashboard_id`, `user_id`) |
+| `people` | `org_id`, `user_id`, `name`, `updated_at` | Names from DataMondo, to show owners and who made each version. Key (`org_id`, `user_id`). No email addresses |
 | `ai_usage` | template | |
 
 ## 4. Routes and rules
 
-All routes need DataMondo's signed pass. Errors are `{"error": {"code", "message", "request_id"}}`. Every query filters by `viewer.org_id` and `owner_user_id`; someone else's dataset or dashboard is `404 dashboard_not_found` / `dataset_not_found`.
+All routes need DataMondo's signed pass. Errors are `{"error": {"code", "message", "request_id"}}`. Every query filters by `viewer.org_id`. A dashboard the person can't see (not theirs, not shared with them, and they aren't an admin) is `404 dashboard_not_found`, like one in another organization. One they can see but not change is `403 read_only` "Only <owner> can change this dashboard. Make a copy to change it."
 
 | Route | What |
 |---|---|
 | `GET /me` | `{"person", "access"}` (template) |
 | `GET /models` | Enabled AI models (template) |
 | `POST /datasets` multipart `file`, `sheet`? | Reads the file, profiles it, builds the first dashboard. 201 `{"dataset", "dashboard"}`. A multi-sheet Excel file without `sheet` uses the first sheet with data; the answer lists `dataset.sheets` so the screen can offer the others |
-| `GET /dashboards` | The person's dashboards, newest first: `{"dashboards": [{"id", "title", "file_name", "updated_at"}]}` |
-| `GET /dashboards/{id}` | `{"dashboard": {"id", "title", "version", "latest_version", "can_undo", "can_redo", "spec", "dataset": {"id", "file_name", "sheet", "sheets", "row_count", "profile"}}}` |
+| `GET /dashboards` | The dashboards the person can see, newest first: `{"dashboards": [{"id", "title", "file_name", "updated_at", "owner": {"user_id", "name"}, "mine", "shared"}]}` |
+| `GET /dashboards/{id}` | `{"dashboard": {"id", "title", "version", "latest_version", "can_undo", "can_redo", "spec", "owner", "access": {"edit", "delete", "share"}, "sharing", "dataset": {"id", "file_name", "sheet", "sheets", "row_count", "profile"}}}`. `sharing` is `{"org", "people": [{"user_id", "name"}]}` for the owner, `null` for others |
+| `GET /members?search=` | Colleagues for the share picker from DataMondo's directory (2+ characters, at most 20, the person left out): `{"members": [{"user_id", "name", "email"}]}`. Emails are shown, never stored. A directory closed to members is `403 member_directory_restricted` "Your organization hasn't opened its member list to members. Ask an admin to allow it in DataMondo, or share with the whole organization." |
+| `PUT /dashboards/{id}/sharing` `{"org", "user_ids"}` | Owner only. Replaces who the dashboard is shared with (at most 50 people). People not already shared with must be active members (`422 not_a_member`). 200 dashboard |
+| `POST /dashboards/{id}/copy` | Anyone who can see it. A new dashboard owned by the person, on a copy of the data file, with the current version as its version 1 (`source` `copy`), title "<title> (copy)". 201 dashboard |
+| `GET /dashboards/{id}/versions` | Anyone who can see it: `{"versions": [{"version", "source", "by": {"user_id", "name"}, "created_at", "title", "charts", "current"}]}`, newest first. A name no longer known is "Former member" |
+| `POST /dashboards/{id}/restore` `{"version", "base_version"}` | Owner only. Saves that version's spec as a new version (`source` `restore`), so nothing is lost. 200 dashboard |
 | `GET /dashboards/{id}/data` | `{"version", "charts": {"<chart id>": {"rows": [...], "truncated": bool}}}` (section 5.3) |
 | `POST /dashboards/{id}/ops` `{"ops", "base_version"}` | Click edits (section 6). 200 dashboard. `409 version_conflict` when `base_version` is not the current version. `422 invalid_edit` with the problems in the message |
 | `POST /dashboards/{id}/chat` `{"message", "chart_id"?, "base_version", "model"?}` | Chat edit (section 7). `{"reply", "changed": bool, "dashboard"}` |
-| `GET /dashboards/{id}/chat` | `{"messages": [{"role", "text", "created_at"}]}`, oldest first, last 100 |
+| `GET /dashboards/{id}/chat` | Owner only. `{"messages": [{"role", "text", "created_at"}]}`, oldest first, last 100 |
 | `POST /dashboards/{id}/undo`, `/redo` | Moves `current_version`. `409 nothing_to_undo` / `nothing_to_redo` |
 | `POST /dashboards/{id}/export` | Builds the `.twbx` of the current version (section 8) and answers it as `application/vnd.tableau.packaged-workbook` with a `Content-Disposition` file name. `500 export_failed` when a check fails |
-| `DELETE /dashboards/{id}` | 204. Deletes the dashboard, its versions, chat and exports, and the dataset when no other dashboard uses it |
+| `DELETE /dashboards/{id}` | The owner or an admin. 204. Deletes the dashboard, its versions, shares, chat and exports, and the dataset when no other dashboard uses it |
+
+Every change (upload, edit, undo, redo, restore, copy) tells DataMondo the dashboard's title (`register_items`, kind `dashboard`), so Platform Admin lists AI usage per dashboard. If DataMondo can't be reached the change still saves.
+
+Edits, undo, redo, chat, restore and sharing are the owner's only (`403 read_only` for others who can see it). The AI model for chat and the first dashboard is one of the models the organization enabled in DataMondo (`GET /models`); the screen lets the person pick one, and without a pick the first enabled model is used.
 
 **Limits and messages**
 
@@ -127,11 +141,11 @@ Used when the AI is not available. In order, up to 6 charts:
 ## 10. Deletion events
 
 - `organization.deleted`: delete every row of that organization in every table, and its `org/<org_id>/` folder.
-- `user.deleted`: delete that person's datasets, dashboards, versions, chat messages and files (they are private to the person). `ai_usage` rows keep the call with `user_id` cleared.
+- `user.deleted`: delete that person's datasets, dashboards (with their versions, shares and chat) and files, the shares naming them, and their `people` row. `ai_usage` rows keep the call with `user_id` cleared. Copies colleagues made of their dashboards stay: each copy has its own data file.
 
 ## 11. Screen
 
-One page: title (click to rename), Undo, Redo, "Download .twbx"; the dashboard grid; a chat panel. Empty state: a drop zone "Drop a data file" with the accepted types and the 50 MB limit. Clicking a chart selects it and opens its menu (Type, X, Y with aggregation, Color, Sort, Filter, Title, Remove). With a chart selected, the chat says "Ask about: <title>". The grid says "Preview: Tableau may differ slightly in fonts and spacing." Loading, error ("Try again"), light and dark, phone width (chat under the grid).
+One page: title (click to rename), Undo, Redo, History, Share, "Download .twbx"; the dashboard grid; a chat panel with the model picker (the organization's enabled DataMondo models). The start page lists "Your dashboards" and "Shared with you" (for admins, "In your organization"), each with its owner's name. A dashboard someone else owns opens read-only: no chart menu, chat, undo or redo; it says "Shared by <owner>. Make a copy to change it." with "Make a copy". History lists every version with who made it, when and how (Upload, AI, Click edit, Chat, Restored, Copied), and the owner can restore one. Share: "Everyone in your organization" or picked people from the member directory, with each person removable. Empty state: a drop zone "Drop a data file" with the accepted types and the 50 MB limit. Clicking a chart selects it and opens its menu (Type, X, Y with aggregation, Color, Sort, Filter, Title, Remove). With a chart selected, the chat says "Ask about: <title>". The grid says "Preview: Tableau may differ slightly in fonts and spacing." Loading, error ("Try again"), light and dark, phone width (chat under the grid).
 
 ## 12. Open points
 

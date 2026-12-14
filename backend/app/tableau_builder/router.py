@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from datamondo_agent_kit import GatewayError
-from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +34,16 @@ class ChatBody(BaseModel):
     chart_id: str | None = Field(default=None, max_length=10)
     base_version: int = Field(ge=1)
     model: str | None = Field(default=None, max_length=120)
+
+
+class SharingBody(BaseModel):
+    org: bool
+    user_ids: list[str] = Field(max_length=200)
+
+
+class RestoreBody(BaseModel):
+    version: int = Field(ge=1)
+    base_version: int = Field(ge=1)
 
 
 class OpsBody(BaseModel):
@@ -86,9 +96,11 @@ async def upload(
     service.ingest.extension_of(file.filename or "")  # refuse other types before reading
     data = await read_upload(file, state.settings.max_upload_bytes)
     first = service.ai_first_spec(session, viewer, state.platform, state.settings, model)
-    return await service.create_dataset(
+    created = await service.create_dataset(
         session, viewer, state.storage, data, file.filename or "", sheet or None, first
     )
+    await service.register(state.platform, viewer, created["dashboard"])
+    return created
 
 
 @router.get("/dashboards")
@@ -121,14 +133,13 @@ async def dashboard_data(
 async def edit(
     dashboard_id: uuid.UUID,
     body: OpsBody,
+    request: Request,
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
-    return {
-        "dashboard": await service.apply_ops(
-            session, viewer, dashboard_id, body.ops, body.base_version
-        )
-    }
+    changed = await service.apply_ops(session, viewer, dashboard_id, body.ops, body.base_version)
+    await service.register(request.app.state.platform, viewer, changed)
+    return {"dashboard": changed}
 
 
 @router.post("/dashboards/{dashboard_id}/chat")
@@ -140,10 +151,13 @@ async def chat(
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
     state = request.app.state
-    return await service.chat(
+    answer = await service.chat(
         session, viewer, state.platform, state.settings, dashboard_id, body.message,
         body.chart_id, body.base_version, body.model,
     )  # fmt: skip
+    if answer["changed"]:
+        await service.register(state.platform, viewer, answer["dashboard"])
+    return answer
 
 
 @router.get("/dashboards/{dashboard_id}/chat")
@@ -158,19 +172,84 @@ async def chat_history(
 @router.post("/dashboards/{dashboard_id}/undo")
 async def undo(
     dashboard_id: uuid.UUID,
+    request: Request,
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
-    return {"dashboard": await service.move_version(session, viewer, dashboard_id, -1)}
+    moved = await service.move_version(session, viewer, dashboard_id, -1)
+    await service.register(request.app.state.platform, viewer, moved)
+    return {"dashboard": moved}
 
 
 @router.post("/dashboards/{dashboard_id}/redo")
 async def redo(
     dashboard_id: uuid.UUID,
+    request: Request,
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
-    return {"dashboard": await service.move_version(session, viewer, dashboard_id, 1)}
+    moved = await service.move_version(session, viewer, dashboard_id, 1)
+    await service.register(request.app.state.platform, viewer, moved)
+    return {"dashboard": moved}
+
+
+@router.get("/dashboards/{dashboard_id}/versions")
+async def versions(
+    dashboard_id: uuid.UUID,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return {"versions": await service.versions(session, viewer, dashboard_id)}
+
+
+@router.post("/dashboards/{dashboard_id}/restore")
+async def restore(
+    dashboard_id: uuid.UUID,
+    body: RestoreBody,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    restored = await service.restore(session, viewer, dashboard_id, body.version, body.base_version)
+    await service.register(request.app.state.platform, viewer, restored)
+    return {"dashboard": restored}
+
+
+@router.post("/dashboards/{dashboard_id}/copy", status_code=201)
+async def copy(
+    dashboard_id: uuid.UUID,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    state = request.app.state
+    copied = await service.copy_dashboard(session, viewer, state.storage, dashboard_id)
+    await service.register(state.platform, viewer, copied)
+    return {"dashboard": copied}
+
+
+@router.get("/members")
+async def members(
+    request: Request,
+    search: str = Query(default="", max_length=100),
+    viewer: Viewer = Depends(get_viewer),
+) -> dict[str, Any]:
+    return {"members": await service.search_members(request.app.state.platform, viewer, search)}
+
+
+@router.put("/dashboards/{dashboard_id}/sharing")
+async def sharing(
+    dashboard_id: uuid.UUID,
+    body: SharingBody,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return {
+        "dashboard": await service.set_sharing(
+            session, viewer, request.app.state.platform, dashboard_id, body.org, body.user_ids
+        )
+    }
 
 
 TWBX_TYPE = "application/vnd.tableau.packaged-workbook"

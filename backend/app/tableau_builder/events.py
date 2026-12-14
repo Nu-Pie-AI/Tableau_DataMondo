@@ -8,11 +8,18 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.models import AiUsage
-from app.tableau_builder.models import ChatMessage, Dashboard, DashboardVersion, Dataset
+from app.tableau_builder.models import (
+    ChatMessage,
+    Dashboard,
+    DashboardShare,
+    DashboardVersion,
+    Dataset,
+    Person,
+)
 from app.tableau_builder.storage import Storage
 
 # Every table with org_id. Children before parents, so foreign keys never block the delete.
-ORG_TABLES = [ChatMessage, DashboardVersion, Dashboard, Dataset, AiUsage]
+ORG_TABLES = [ChatMessage, DashboardVersion, DashboardShare, Dashboard, Dataset, Person, AiUsage]
 
 
 async def delete_organization(
@@ -27,7 +34,8 @@ async def delete_organization(
 async def forget_user(
     factory: async_sessionmaker[AsyncSession], storage: Storage, user_id: uuid.UUID
 ) -> None:
-    """Dashboards and datasets are private to their maker: delete them and their files."""
+    """Delete the person's dashboards and data files, the shares naming them and their name.
+    Colleagues' copies of their dashboards stay: each has its own data file."""
     async with factory() as session, session.begin():
         datasets = (
             await session.execute(
@@ -45,8 +53,13 @@ async def forget_user(
             await session.execute(
                 delete(DashboardVersion).where(DashboardVersion.dashboard_id.in_(ids))
             )
+            await session.execute(
+                delete(DashboardShare).where(DashboardShare.dashboard_id.in_(ids))
+            )
             await session.execute(delete(Dashboard).where(Dashboard.id.in_(ids)))
         await session.execute(delete(Dataset).where(Dataset.owner_user_id == user_id))
+        await session.execute(delete(DashboardShare).where(DashboardShare.user_id == user_id))
+        await session.execute(delete(Person).where(Person.user_id == user_id))
         await session.execute(
             update(AiUsage).where(AiUsage.user_id == user_id).values(user_id=None)
         )

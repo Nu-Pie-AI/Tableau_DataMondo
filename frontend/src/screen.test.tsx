@@ -2,13 +2,16 @@ import { AgentApiError, type AgentApi } from "@datamondo/agent-kit"
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { AgentError, capturingFetch, createApi, fileName, toAgentError, WORKBOOK_TYPE } from "./api"
-import { DashboardList, formatDate } from "./App"
+import { DashboardList, formatDate, splitDashboards } from "./App"
 import { ChartCard } from "./components/ChartCard"
 import { ChartMenu } from "./components/ChartMenu"
+import { ModelPicker } from "./components/ChatPanel"
+import { when } from "./components/HistoryPanel"
+import { SharePanel } from "./components/SharePanel"
 import { TYPES_MESSAGE, fileProblem } from "./components/DropZone"
-import { changeType, describeFilter, filterTo, typesFor, xFields } from "./logic"
+import { changeType, describeFilter, describeSource, filterTo, typesFor, xFields } from "./logic"
 import { formatNumber, toVegaLite } from "./preview/vegalite"
-import type { Chart, Column, Profile } from "./types"
+import type { Chart, Column, Dashboard, DashboardSummary, Profile } from "./types"
 
 const col = (name: string, over: Partial<Column> = {}): Column => ({
   name, type: "text", role: "dimension", nulls: 0, distinct: 4, min: null, max: null, top_values: null, geo: null, ...over,
@@ -29,6 +32,10 @@ const chart = (over: Partial<Chart> = {}): Chart => ({
   color: { field: null, value: null }, sort: null, filters: [], position: { col: 0, row: 0, w: 6, h: 4 }, ...over,
 })
 const look = { dark: false, width: 300, height: 200 }
+const summary = (over: Partial<DashboardSummary> = {}): DashboardSummary => ({
+  id: "d", title: "Sales overview", file_name: "s.csv", updated_at: new Date().toISOString(),
+  owner: { user_id: "u1", name: "Ana Test" }, mine: true, shared: false, ...over,
+})
 
 function fakeKit(capture: ReturnType<typeof capturingFetch>, status: number, body: unknown, type = "application/json"): AgentApi {
   return {
@@ -162,8 +169,40 @@ describe("start", () => {
   test("dashboards list and dates", () => {
     const now = new Date(2026, 11, 5)
     expect(formatDate(new Date(2025, 10, 2).toISOString(), now)).toBe("2 Nov 2025")
-    const html = renderToStaticMarkup(<DashboardList items={[{ id: "d", title: "Sales overview", file_name: "s.csv", updated_at: new Date().toISOString() }]} onOpen={() => {}} />)
+    const html = renderToStaticMarkup(<DashboardList title="Your dashboards" items={[summary({ title: "Sales overview" })]} onOpen={() => {}} />)
     expect(html).toContain("Sales overview")
-    expect(renderToStaticMarkup(<DashboardList items={[]} onOpen={() => {}} />)).toBe("")
+    expect(renderToStaticMarkup(<DashboardList title="Your dashboards" items={[]} onOpen={() => {}} />)).toBe("")
+  })
+
+  test("own dashboards and shared ones are listed apart, with the owner's name", () => {
+    const items = [summary({ id: "a", shared: true }), summary({ id: "b", mine: false, owner: { user_id: "u2", name: "Bea Test" } })]
+    const member = splitDashboards(items, false)
+    expect(member.mine.map((d) => d.id)).toEqual(["a"])
+    expect(member.others.map((d) => d.id)).toEqual(["b"])
+    expect(member.othersTitle).toBe("Shared with you")
+    expect(splitDashboards(items, true).othersTitle).toBe("In your organization")
+    const shared = renderToStaticMarkup(<DashboardList title="Shared with you" items={member.others} onOpen={() => {}} />)
+    expect(shared).toContain("Bea Test")
+    expect(renderToStaticMarkup(<DashboardList title="Yours" items={member.mine} onOpen={() => {}} />)).toContain("Shared")
+  })
+
+  test("history labels and the model picker", () => {
+    expect(describeSource("ai_create")).toBe("Upload (AI)")
+    expect(describeSource("restore")).toBe("Restored")
+    const now = new Date(2026, 11, 14, 18, 0)
+    expect(when(new Date(2026, 11, 14, 9, 5).toISOString(), now)).toBe("Today 09:05")
+    expect(when(new Date(2026, 11, 2, 9, 5).toISOString(), now)).toBe("2 Dec 09:05")
+    const picker = renderToStaticMarkup(<ModelPicker models={["dm/a", "dm/b"]} model="dm/b" onModel={() => {}} />)
+    expect(picker).toContain('aria-label="AI model"')
+    expect(picker).toContain('<option value="dm/b" selected="">')
+  })
+
+  test("the share panel starts from who the dashboard is shared with", () => {
+    const api = { members: async () => [], share: async () => ({}) as Dashboard }
+    const dash = { id: "d", sharing: { org: true, people: [{ user_id: "u2", name: "Bea Test" }] } } as Dashboard
+    const html = renderToStaticMarkup(<SharePanel api={api} dashboard={dash} onShared={() => {}} onClose={() => {}} />)
+    expect(html).toContain("Everyone in your organization")
+    expect(html).toContain('checked=""')
+    expect(html).toContain("Bea Test")
   })
 })
