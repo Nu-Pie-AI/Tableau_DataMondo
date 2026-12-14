@@ -30,6 +30,7 @@ from app.tableau_builder.spec import (
     Theme,
     XEncoding,
     YEncoding,
+    as_profiles,
 )
 
 MAX_COLOR_VALUES = 20
@@ -103,6 +104,12 @@ class MoveChart(Op):
     position: Position
 
 
+class SetSource(Op):
+    op: Literal["set_source"]
+    chart_id: str
+    source: str = Field(pattern=r"^s[1-8]$", description="the data source key, like s2")
+
+
 class SetTheme(Op):
     op: Literal["set_theme"]
     theme: Theme
@@ -119,6 +126,7 @@ AnyOp = Annotated[
     | RemoveFilter
     | SetTitle
     | MoveChart
+    | SetSource
     | SetTheme,
     Field(discriminator="op"),
 ]
@@ -129,7 +137,7 @@ OP_MODELS: dict[str, tuple[type[Op], ...]] = {
     "set_chart_type": (SetChartType,), "set_field": (SetField,), "set_color": (SetColor,),
     "set_sort": (SetSort,), "add_filter": (AddFilter,), "remove_filter": (RemoveFilter,),
     "set_title": (SetTitle,), "move_chart": (MoveChart,), "resize_chart": (MoveChart,),
-    "set_theme": (SetTheme,),
+    "set_theme": (SetTheme,), "set_source": (SetSource,),
 }  # fmt: skip
 
 
@@ -346,8 +354,12 @@ def check_layout(charts: list[Chart]) -> list[str]:
     return problems
 
 
-def check_spec(spec: Spec, profile: dict[str, Any]) -> list[str]:
-    cols = {c["name"]: c for c in profile["columns"]}
+def columns_by_source(profiles: dict[str, Any]) -> dict[str, dict[str, dict[str, Any]]]:
+    return {k: {c["name"]: c for c in p["columns"]} for k, p in as_profiles(profiles).items()}
+
+
+def check_spec(spec: Spec, profiles: dict[str, Any]) -> list[str]:
+    by_source = columns_by_source(profiles)
     problems: list[str] = []
     if not 1 <= len(spec.charts) <= MAX_CHARTS:
         problems.append(f"a dashboard has 1 to {MAX_CHARTS} charts")
@@ -355,9 +367,15 @@ def check_spec(spec: Spec, profile: dict[str, Any]) -> list[str]:
     if len(set(ids)) != len(ids):
         problems.append("chart ids must be unique")
     for chart in spec.charts:
-        problems += check_chart(chart, cols, chart.id)
+        if chart.source not in by_source:
+            problems.append(f"{chart.id}: there is no data source {chart.source!r}")
+            continue
+        problems += check_chart(chart, by_source[chart.source], chart.id)
     for index, f in enumerate(spec.filters):
-        problems += check_filter(f, cols, f"filters[{index}]")
+        if f.source not in by_source:
+            problems.append(f"filters[{index}]: there is no data source {f.source!r}")
+            continue
+        problems += check_filter(f, by_source[f.source], f"filters[{index}]")
     problems += check_layout(spec.charts)
     return problems
 
@@ -415,12 +433,17 @@ def _adapt_to_type(chart: Chart, cols: dict[str, dict[str, Any]]) -> None:
             chart.x.date_part = "month"
 
 
-def _apply_one(spec: Spec, op: Any, cols: dict[str, dict[str, Any]], where: str) -> list[str]:
+def _apply_one(
+    spec: Spec, op: Any, by_source: dict[str, dict[str, dict[str, Any]]], where: str
+) -> list[str]:
     def chart_of(chart_id: str) -> Chart | None:
         chart = spec.chart(chart_id)
         if chart is None:
             problems.append(f"{where}: there is no chart {chart_id!r}")
         return chart
+
+    def cols_of(chart: Chart) -> dict[str, dict[str, Any]]:
+        return by_source.get(chart.source, {})
 
     problems: list[str] = []
     if isinstance(op, AddChart):
@@ -440,10 +463,10 @@ def _apply_one(spec: Spec, op: Any, cols: dict[str, dict[str, Any]], where: str)
     elif isinstance(op, SetChartType):
         if chart := chart_of(op.chart_id):
             chart.type = op.type
-            _adapt_to_type(chart, cols)
+            _adapt_to_type(chart, cols_of(chart))
     elif isinstance(op, SetField):
         if chart := chart_of(op.chart_id):
-            col = cols.get(op.field or "")
+            col = cols_of(chart).get(op.field or "")
             if op.axis == "x":
                 if op.field is None:
                     chart.x = None
@@ -474,6 +497,7 @@ def _apply_one(spec: Spec, op: Any, cols: dict[str, dict[str, Any]], where: str)
         if op.scope == "dashboard":
             spec.filters = [g for g in spec.filters if g.field != f.field] + [f]
         elif chart := chart_of(op.scope):
+            f.source = chart.source
             chart.filters = [g for g in chart.filters if g.field != f.field] + [f]
     elif isinstance(op, RemoveFilter):
         if op.scope == "dashboard":
@@ -497,18 +521,28 @@ def _apply_one(spec: Spec, op: Any, cols: dict[str, dict[str, Any]], where: str)
     elif isinstance(op, MoveChart):
         if chart := chart_of(op.chart_id):
             chart.position = op.position
+    elif isinstance(op, SetSource):
+        if op.source not in by_source:
+            problems.append(f"{where}: there is no data source {op.source!r}")
+        elif chart := chart_of(op.chart_id):
+            chart.source = op.source
+            for f in chart.filters:
+                f.source = op.source
     elif isinstance(op, SetTheme):
         spec.theme = op.theme
     return problems
 
 
-def apply(spec: Spec, ops: list[Any], profile: dict[str, Any]) -> tuple[Spec | None, list[str]]:
-    """The spec after ``ops`` (all or nothing), or None and the problems."""
-    cols = {c["name"]: c for c in profile["columns"]}
+def apply(spec: Spec, ops: list[Any], profiles: dict[str, Any]) -> tuple[Spec | None, list[str]]:
+    """The spec after ``ops`` (all or nothing), or None and the problems.
+
+    ``profiles`` are the profiles by data source key, or one profile for a one-file dashboard.
+    """
+    by_source = columns_by_source(profiles)
     new = spec.model_copy(deep=True)
     problems: list[str] = []
     for index, op in enumerate(ops):
-        problems += _apply_one(new, op, cols, f"ops[{index}]")
+        problems += _apply_one(new, op, by_source, f"ops[{index}]")
     if problems:
         return None, problems
     # Round-trip through the model so field limits (title length, etc.) are checked again.
@@ -516,5 +550,5 @@ def apply(spec: Spec, ops: list[Any], profile: dict[str, Any]) -> tuple[Spec | N
         new = Spec.model_validate(new.model_dump())
     except ValidationError as exc:
         return None, [_pydantic_problem(e) for e in exc.errors()[:8]]
-    problems = check_spec(new, profile)
+    problems = check_spec(new, profiles)
     return (None, problems) if problems else (new, [])

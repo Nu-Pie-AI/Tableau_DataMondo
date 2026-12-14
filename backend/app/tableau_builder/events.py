@@ -11,6 +11,7 @@ from app.core.models import AiUsage
 from app.tableau_builder.models import (
     ChatMessage,
     Dashboard,
+    DashboardFile,
     DashboardShare,
     DashboardVersion,
     Dataset,
@@ -19,7 +20,10 @@ from app.tableau_builder.models import (
 from app.tableau_builder.storage import Storage
 
 # Every table with org_id. Children before parents, so foreign keys never block the delete.
-ORG_TABLES = [ChatMessage, DashboardVersion, DashboardShare, Dashboard, Dataset, Person, AiUsage]
+ORG_TABLES = [
+    ChatMessage, DashboardVersion, DashboardShare, DashboardFile, Dashboard, Dataset, Person,
+    AiUsage,
+]  # fmt: skip
 
 
 async def delete_organization(
@@ -56,7 +60,13 @@ async def forget_user(
             await session.execute(
                 delete(DashboardShare).where(DashboardShare.dashboard_id.in_(ids))
             )
+            await session.execute(delete(DashboardFile).where(DashboardFile.dashboard_id.in_(ids)))
             await session.execute(delete(Dashboard).where(Dashboard.id.in_(ids)))
+        # Their files go too, so links from colleagues' dashboards to them go first.
+        if datasets:
+            await session.execute(
+                delete(DashboardFile).where(DashboardFile.dataset_id.in_([d.id for d in datasets]))
+            )
         await session.execute(delete(Dataset).where(Dataset.owner_user_id == user_id))
         await session.execute(delete(DashboardShare).where(DashboardShare.user_id == user_id))
         await session.execute(delete(Person).where(Person.user_id == user_id))

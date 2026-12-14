@@ -313,3 +313,39 @@ async def delete_dashboard(
 ) -> Response:
     await service.delete_dashboard(session, viewer, request.app.state.storage, dashboard_id)
     return Response(status_code=204)
+
+
+@router.post("/dashboards/{dashboard_id}/files")
+async def add_file(
+    dashboard_id: uuid.UUID,
+    request: Request,
+    file: UploadFile = File(...),
+    base_version: int = Form(...),
+    sheet: str | None = Form(default=None, max_length=255),
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    """Another data file for the dashboard, as its own data source (docs/spec.md section 4)."""
+    state = request.app.state
+    service.ingest.extension_of(file.filename or "")  # refuse other types before reading
+    data = await read_upload(file, state.settings.max_upload_bytes)
+    updated = await service.add_file(
+        session, viewer, state.storage, dashboard_id, data, file.filename or "", sheet or None,
+        base_version,
+    )  # fmt: skip
+    await service.register(state.platform, viewer, updated)
+    return {"dashboard": updated}
+
+
+@router.delete("/dashboards/{dashboard_id}/files/{key}")
+async def remove_file(
+    dashboard_id: uuid.UUID,
+    key: str,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    removed = await service.remove_file(
+        session, viewer, request.app.state.storage, dashboard_id, key[:4]
+    )
+    return {"dashboard": removed}

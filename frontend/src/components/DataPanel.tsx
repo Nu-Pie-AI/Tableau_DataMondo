@@ -1,12 +1,14 @@
-// The data behind a dashboard (docs/spec.md section 11): each column's type, how full it is,
+// The data behind a dashboard (docs/spec.md section 11): its data files (each its own data
+// source), and for the one picked each column's type, how full it is,
 // its range or most common values, and what stands in the way of charting it. Read from the
 // upload's profile only: counts decide, never what a column is called.
 
-import { useState } from "react"
+import { useRef, useState } from "react"
+import { ACCEPT, filesProblem } from "./DropZone"
 import { FieldMark, ROLE_LABEL, roleOf } from "./FieldMark"
 import { Icon } from "./Icon"
 import { formatNumber } from "../preview/vegalite"
-import type { Column, Profile, Spec } from "../types"
+import type { Column, Profile, Source, Spec } from "../types"
 
 export type Health = "empty" | "constant" | "sparse" | "unique" | "ok"
 
@@ -64,15 +66,44 @@ export function describeValues(c: Column): string {
   return top.length ? `most often ${top.join(", ")}` : ""
 }
 
-function usedBy(spec: Spec, name: string): number {
-  return spec.charts.filter((ch) => ch.x?.field === name || ch.y.field === name || ch.color.field === name).length
+function usedBy(spec: Spec, name: string, key = "s1"): number {
+  return spec.charts.filter((ch) => (ch.source ?? "s1") === key && (ch.x?.field === name || ch.y.field === name || ch.color.field === name)).length
 }
 
-type Props = { profile: Profile; spec: Spec; onClose: () => void }
+/** How many charts and dashboard filters use a data file. */
+export function fileUses(spec: Spec, key: string): number {
+  return spec.charts.filter((c) => (c.source ?? "s1") === key).length + spec.filters.filter((f) => (f.source ?? "s1") === key).length
+}
 
-export function DataPanel({ profile, spec, onClose }: Props) {
+type Props = {
+  sources: Source[]
+  spec: Spec
+  busy?: boolean
+  /** Adds data files (owner only). */
+  onAdd?: (files: File[]) => void
+  /** Takes an unused added file off the dashboard (owner only). */
+  onRemove?: (key: string) => void
+  onClose: () => void
+}
+
+export function DataPanel({ sources, spec, busy = false, onAdd, onRemove, onClose }: Props) {
   const [problemsOnly, setProblemsOnly] = useState(false)
+  const [picked, setPicked] = useState(sources[0]?.key ?? "s1")
+  const [problem, setProblem] = useState<string | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const source = sources.find((s) => s.key === picked) ?? sources[0]
+  const profile: Profile = source.profile
   const rows = profile.row_count
+  const key = source.key
+  const uses = fileUses(spec, key)
+
+  function take(list: FileList | null) {
+    const files = Array.from(list ?? [])
+    if (!files.length || !onAdd) return
+    const found = filesProblem(files) ?? (sources.length + files.length > 8 ? "A dashboard can use at most 8 data files." : null)
+    setProblem(found)
+    if (!found) onAdd(files)
+  }
   const columns = profile.columns.filter((c) => !problemsOnly || health(c, rows) !== "ok")
   return (
     <aside className="panel side-panel" aria-label="Data">
@@ -82,6 +113,42 @@ export function DataPanel({ profile, spec, onClose }: Props) {
           <Icon name="close" />
         </button>
       </div>
+      <ul className="files" aria-label="Data files">
+        {sources.map((s) => (
+          <li key={s.key}>
+            <button type="button" className={`file${s.key === key ? " picked" : ""}`} aria-pressed={s.key === key} onClick={() => setPicked(s.key)}>
+              <Icon name="table" size={14} />
+              <span className="file-name" title={s.file_name}>{s.file_name}</span>
+              <span className="muted small">{s.row_count.toLocaleString("en-US")} rows</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {onAdd && (
+        <div className="files-actions">
+          <button type="button" className="btn" disabled={busy || sources.length >= 8} onClick={() => input.current?.click()}>
+            <Icon name="plus" size={14} /> Add a data file
+          </button>
+          <input ref={input} type="file" accept={ACCEPT} multiple hidden onChange={(e) => (take(e.target.files), (e.target.value = ""))} />
+          {onRemove && key !== "s1" && (
+            <button
+              type="button"
+              className="btn btn-quiet"
+              disabled={busy || uses > 0}
+              title={uses > 0 ? "Charts or filters use this file" : undefined}
+              onClick={() => (onRemove(key), setPicked("s1"))}
+            >
+              Remove this file
+            </button>
+          )}
+        </div>
+      )}
+      {problem && <p className="error small" role="alert">{problem}</p>}
+      {sources.length > 1 && (
+        <p className="muted small">
+          Each file is its own data source in Tableau. {uses === 0 ? "Nothing uses this one yet." : `${uses} chart${uses === 1 ? "" : "s"} or filter${uses === 1 ? "" : "s"} use${uses === 1 ? "s" : ""} it.`}
+        </p>
+      )}
       <p className="muted small">{describeData(profile)}.</p>
       <label className="check small">
         <input type="checkbox" checked={problemsOnly} onChange={(e) => setProblemsOnly(e.target.checked)} /> Only columns with a problem
@@ -91,7 +158,7 @@ export function DataPanel({ profile, spec, onClose }: Props) {
         {columns.map((c) => {
           const h = health(c, rows)
           const filled = percentFilled(c, rows)
-          const used = usedBy(spec, c.name)
+          const used = usedBy(spec, c.name, key)
           return (
             <li key={c.name} className={`column health-${h}`}>
               <div className="column-head">

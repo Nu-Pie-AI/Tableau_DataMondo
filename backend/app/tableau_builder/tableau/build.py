@@ -7,10 +7,11 @@ import re
 import shutil
 import tempfile
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from app.tableau_builder.spec import Spec
+from app.tableau_builder.spec import FIRST_SOURCE, Spec
 from app.tableau_builder.tableau import hyper, package, twb, validate
 
 log = logging.getLogger(__name__)
@@ -45,17 +46,51 @@ def ensure_extract(parquet: Path, profile: dict[str, Any]) -> Path:
     return target
 
 
+@dataclass(frozen=True)
+class DataFile:
+    """One data source of the dashboard: its key, profile, Parquet copy and file name."""
+
+    key: str
+    profile: dict[str, Any]
+    parquet: Path
+    file_name: str
+
+
 def build_twbx(
-    spec: Spec, profile: dict[str, Any], parquet: Path, file_name: str, target: Path
+    spec: Spec,
+    profile: dict[str, Any] | list[DataFile],
+    parquet: Path | None = None,
+    file_name: str = "",
+    target: Path | None = None,
 ) -> Path:
-    """Writes ``target`` (a .twbx) and answers it. Raises ``ExportFailed`` when a check fails."""
-    extract = ensure_extract(parquet, profile)
-    data_stem = safe_stem(Path(file_name).stem, "data")
-    hyper_entry = f"Data/Extracts/{data_stem}.hyper"
-    xml, _, _ = twb.build_twb(spec, profile, caption=data_stem, hyper_path=hyper_entry)
+    """Writes ``target`` (a .twbx) and answers it. Raises ``ExportFailed`` when a check fails.
+
+    ``profile`` is the list of the dashboard's data files, or (one file) its profile followed by
+    ``parquet`` and ``file_name``."""
+    assert target is not None
+    files = (
+        profile
+        if isinstance(profile, list)
+        else [DataFile(FIRST_SOURCE, profile, parquet, file_name)]  # type: ignore[arg-type]
+    )
+    used = {c.source for c in spec.charts} | {f.source for f in spec.filters}
+    files = [f for f in files if f.key in used] or files[:1]
+    sources: list[twb.Source] = []
+    extracts: dict[str, Path] = {}
+    taken: set[str] = set()
+    for f in files:
+        stem = safe_stem(Path(f.file_name).stem, "data")
+        caption, n = stem, 2
+        while caption.casefold() in taken:
+            caption, n = f"{stem} ({n})", n + 1
+        taken.add(caption.casefold())
+        entry = f"Data/Extracts/{caption}.hyper"
+        extracts[entry] = ensure_extract(f.parquet, f.profile)
+        sources.append(twb.Source(f.key, f.profile, caption, entry))
+    xml, _, _ = twb.build_twb(spec, sources=sources)
     found = validate.problems(xml)
     if found:
         log.error("export check failed: %s", "; ".join(found[:5]))
         raise ExportFailed(found)
-    package.package(xml, f"{safe_stem(spec.title)}.twb", extract, hyper_entry, target)
+    package.package(xml, f"{safe_stem(spec.title)}.twb", extracts, "", target)
     return target

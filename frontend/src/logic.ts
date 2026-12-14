@@ -1,7 +1,7 @@
 // Screen rules without React: what the chart menu offers and the edit operations it sends
 // (docs/spec.md sections 5.2 and 11). The backend checks every operation again.
 
-import { CHART_TYPES, type Agg, type Chart, type ChartType, type Column, type Op, type Profile, type Spec, type VersionSource } from "./types"
+import { CHART_TYPES, type Agg, type Chart, type ChartType, type Column, type Dashboard, type Op, type Profile, type Source, type Spec, type VersionSource } from "./types"
 
 export const TYPE_LABEL: Record<ChartType, string> = {
   bar: "Bars", bar_horizontal: "Horizontal bars", bar_stacked: "Stacked bars", line: "Line", area: "Area",
@@ -46,6 +46,31 @@ export function colorFields(profile: Profile, chart: Chart): Column[] {
 }
 
 export const needsColorField = (type: ChartType) => type === "bar_stacked" || type === "heatmap"
+
+/** The data file a chart uses (old dashboards: the first). */
+export function sourceOf(dashboard: Dashboard, chart: Chart | null): Source {
+  const sources = dashboard.sources?.length ? dashboard.sources : [{ ...dashboard.dataset, key: "s1" }]
+  return sources.find((s) => s.key === (chart?.source ?? "s1")) ?? sources[0]
+}
+
+/** Operations to point a chart at another data file: its fields become ones of that file
+ * (the same names where the file has them) and its own filters go, since they name old fields. */
+export function moveToSource(chart: Chart, key: string, profile: Profile): Op[] {
+  const ops: Op[] = chart.filters.map((f) => ({ op: "remove_filter", scope: chart.id, filter_id: f.id }))
+  ops.push({ op: "set_source", chart_id: chart.id, source: key })
+  const has = (name: string | null | undefined) => !!name && profile.columns.some((c) => c.name === name)
+  if (chart.color.field && !has(chart.color.field)) ops.push({ op: "set_color", chart_id: chart.id, field: null, value: null })
+  if (chart.type !== "kpi" && !has(chart.x?.field)) {
+    const x = xFields(profile, chart.type)[0]
+    if (x) ops.push({ op: "set_field", chart_id: chart.id, axis: "x", field: x.name })
+  }
+  if (!has(chart.y.field)) {
+    const ys = yFields(profile, chart.type)
+    const y = ys.find((c) => c.role === "measure" && isNumber(c)) ?? ys[0]
+    if (y) ops.push({ op: "set_field", chart_id: chart.id, axis: "y", field: y.name, agg: chart.type === "scatter" ? "none" : isNumber(y) ? "sum" : "count" })
+  }
+  return ops
+}
 
 /** Operations to change a chart's type; picks fields the new type needs when the old ones don't fit. */
 export function changeType(chart: Chart, type: ChartType, profile: Profile): Op[] {

@@ -19,6 +19,7 @@ const PATHS = {
   trash: "M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12",
   chat: "M5 5h14v10H10l-5 4z",
   grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  plus: "M12 5v14M5 12h14",
 } as const
 
 export type IconName = keyof typeof PATHS

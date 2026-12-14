@@ -8,6 +8,7 @@ import asyncio
 import datetime as dt
 import logging
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -25,13 +26,21 @@ from app.tableau_builder import ai, findings, ingest, ops, query, rules
 from app.tableau_builder.models import (
     ChatMessage,
     Dashboard,
+    DashboardFile,
     DashboardShare,
     DashboardVersion,
     Dataset,
     Person,
 )
 from app.tableau_builder.profile import profile_parquet
-from app.tableau_builder.spec import MAX_TITLE, Spec
+from app.tableau_builder.spec import (
+    FIRST_SOURCE,
+    MAX_CHARTS,
+    MAX_SOURCES,
+    MAX_TITLE,
+    Spec,
+    next_source_key,
+)
 from app.tableau_builder.storage import Storage
 from app.tableau_builder.tableau import build
 
@@ -124,8 +133,10 @@ def dashboard_view(
     viewer: Viewer,
     owner_name: str = FORMER_MEMBER,
     sharing: dict[str, Any] | None = None,
+    sources: list[DataSource] | None = None,
 ) -> dict[str, Any]:
     mine = dashboard.owner_user_id == viewer.user_id
+    sources = sources or [DataSource(FIRST_SOURCE, dataset)]
     return {
         "id": str(dashboard.id),
         "title": dashboard.title,
@@ -138,6 +149,8 @@ def dashboard_view(
         "access": {"edit": mine, "delete": mine or viewer.is_admin, "share": mine},
         "sharing": sharing if mine else None,
         "dataset": dataset_view(dataset),
+        # Every data file, each its own data source; the first is "dataset" above.
+        "sources": [{"key": s.key, **dataset_view(s.dataset)} for s in sources],
         "updated_at": dashboard.updated_at.isoformat() if dashboard.updated_at else None,
     }
 
@@ -210,6 +223,7 @@ async def view(
     return dashboard_view(
         dashboard, dataset, spec, viewer=viewer,
         owner_name=owner[dashboard.owner_user_id], sharing=sharing,
+        sources=await sources_of(session, dashboard, dataset),
     )  # fmt: skip
 
 
@@ -285,6 +299,38 @@ def parquet_path(storage: Storage, dataset: Dataset) -> Path:
     return storage.absolute(dataset.storage_path) / PARQUET
 
 
+@dataclass(frozen=True)
+class DataSource:
+    """One data file of a dashboard and its key in the spec ("s1" is the first file)."""
+
+    key: str
+    dataset: Dataset
+
+
+async def sources_of(
+    session: AsyncSession, dashboard: Dashboard, first: Dataset
+) -> list[DataSource]:
+    rows = await session.execute(
+        select(DashboardFile.source_key, Dataset)
+        .join(Dataset, Dataset.id == DashboardFile.dataset_id)
+        .where(
+            DashboardFile.dashboard_id == dashboard.id,
+            DashboardFile.org_id == dashboard.org_id,
+            Dataset.org_id == dashboard.org_id,
+        )
+        .order_by(DashboardFile.source_key)
+    )
+    return [DataSource(FIRST_SOURCE, first)] + [DataSource(k, d) for k, d in rows.all()]
+
+
+def profiles_of(sources: list[DataSource]) -> dict[str, dict[str, Any]]:
+    return {s.key: s.dataset.profile for s in sources}
+
+
+def paths_of(storage: Storage, sources: list[DataSource]) -> dict[str, Path]:
+    return {s.key: parquet_path(storage, s.dataset) for s in sources}
+
+
 # ---- Upload --------------------------------------------------------------------------------
 
 
@@ -302,15 +348,11 @@ async def create_dataset(
     ``first_spec(profile, dataset_id, file_name)`` answers ``(spec, source, profile)`` (the
     profile with any columns the AI marked as codes); by default the rule-based dashboard.
     """
-    name = (file_name or "").strip().replace("\\", "/").rsplit("/", 1)[-1][:255] or "upload.csv"
-    ext = ingest.extension_of(name)
     dataset_id = uuid.uuid4()
-    folder = storage.dataset_dir(viewer.org_id, dataset_id)
+    name, folder, read, profile = await read_upload(
+        viewer, storage, dataset_id, data, file_name, sheet
+    )
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"source{ext}").write_bytes(data)
-        read = await asyncio.to_thread(ingest.to_parquet, data, name, folder / PARQUET, sheet)
-        profile = await asyncio.to_thread(profile_parquet, folder / PARQUET)
         before = new_usage(session)
         if first_spec is None:
             spec, source = rules.build(profile, str(dataset_id), name), "rules"
@@ -322,19 +364,7 @@ async def create_dataset(
         raise
 
     now = dt.datetime.now(dt.UTC)
-    dataset = Dataset(
-        id=dataset_id,
-        org_id=viewer.org_id,
-        owner_user_id=viewer.user_id,
-        file_name=name,
-        sheet=read.sheet,
-        sheets=read.sheets,
-        size_bytes=len(data),
-        row_count=read.rows,
-        profile=profile,
-        storage_path=storage.relative(folder),
-        expires_at=now + KEEP_UPLOADS,
-    )
+    dataset = new_dataset(viewer, storage, dataset_id, name, folder, read, len(data), profile)
     dashboard = Dashboard(
         id=uuid.uuid4(),
         org_id=viewer.org_id,
@@ -368,6 +398,172 @@ async def create_dataset(
         "dashboard": await view(session, viewer, dashboard, dataset, spec_json),
         "usage": usage,
     }
+
+
+def clean_name(file_name: str) -> str:
+    return (file_name or "").strip().replace("\\", "/").rsplit("/", 1)[-1][:255] or "upload.csv"
+
+
+async def read_upload(
+    viewer: Viewer,
+    storage: Storage,
+    dataset_id: uuid.UUID,
+    data: bytes,
+    file_name: str,
+    sheet: str | None,
+) -> tuple[str, Path, Any, dict[str, Any]]:
+    """Stores the upload, its clean Parquet copy and its profile (name, folder, read, profile).
+    A file that can't be read leaves nothing behind."""
+    name = clean_name(file_name)
+    ext = ingest.extension_of(name)
+    folder = storage.dataset_dir(viewer.org_id, dataset_id)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"source{ext}").write_bytes(data)
+        read = await asyncio.to_thread(ingest.to_parquet, data, name, folder / PARQUET, sheet)
+        profile = await asyncio.to_thread(profile_parquet, folder / PARQUET)
+    except BaseException:
+        storage.remove(folder)
+        raise
+    return name, folder, read, profile
+
+
+def new_dataset(
+    viewer: Viewer, storage: Storage, dataset_id: uuid.UUID, name: str, folder: Path, read: Any,
+    size: int, profile: dict[str, Any],
+) -> Dataset:  # fmt: skip
+    return Dataset(
+        id=dataset_id, org_id=viewer.org_id, owner_user_id=viewer.user_id, file_name=name,
+        sheet=read.sheet, sheets=read.sheets, size_bytes=size, row_count=read.rows,
+        profile=profile, storage_path=storage.relative(folder),
+        expires_at=dt.datetime.now(dt.UTC) + KEEP_UPLOADS,
+    )  # fmt: skip
+
+
+# ---- More data files -----------------------------------------------------------------------
+
+TOO_MANY_FILES = f"A dashboard can use at most {MAX_SOURCES} data files."
+FILE_IN_USE = (
+    "Charts or filters still use this file. Remove them, or point them at another file, first."
+)
+FILE_IN_HISTORY = (
+    "An earlier version of this dashboard uses this file, and History can bring it back, so the "
+    "file stays."
+)
+
+
+async def add_file(
+    session: AsyncSession,
+    viewer: Viewer,
+    storage: Storage,
+    dashboard_id: uuid.UUID,
+    data: bytes,
+    file_name: str,
+    sheet: str | None,
+    base_version: int,
+) -> dict[str, Any]:
+    """Adds a data file to a dashboard as its own data source (docs/spec.md section 4), with a
+    few charts of it from the rules where there is room. Saves a new version (``source``
+    ``click``), so undo takes the charts away; the file stays in the Data panel."""
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
+    check_base(dashboard, base_version)
+    sources = await sources_of(session, dashboard, dataset)
+    key = next_source_key([s.key for s in sources])
+    if key is None:
+        raise AppException("too_many_files", TOO_MANY_FILES, 422)
+    dataset_id = uuid.uuid4()
+    name, folder, read, profile = await read_upload(
+        viewer, storage, dataset_id, data, file_name, sheet
+    )
+    try:
+        added = new_dataset(viewer, storage, dataset_id, name, folder, read, len(data), profile)
+        session.add(added)
+        await session.flush()
+        session.add(DashboardFile(org_id=viewer.org_id, dashboard_id=dashboard.id,
+                                  dataset_id=dataset_id, source_key=key))  # fmt: skip
+        await session.flush()
+        sources.append(DataSource(key, added))
+        current = await spec_of(session, dashboard)
+        new = with_charts_of(current, profiles_of(sources), key, profile, name)
+        await save_version(session, viewer, dashboard, new, "click")
+    except BaseException:
+        storage.remove(folder)
+        raise
+    return await view(session, viewer, dashboard, dataset, new)
+
+
+ADDED_CHARTS = 3
+
+
+def with_charts_of(
+    spec: Spec, profiles: dict[str, Any], key: str, profile: dict[str, Any], file_name: str
+) -> Spec:
+    """``spec`` with up to three of the rules' charts for the new file (fewer when the dashboard
+    is nearly full; none when it is full or the rules find nothing worth charting)."""
+    room = min(ADDED_CHARTS, MAX_CHARTS - len(spec.charts))
+    if room <= 0:
+        return spec
+    suggested = rules.build(profile, spec.dataset_id, file_name)
+    # Charts that compare or track come first; numbers on their own are less telling.
+    picked = sorted(suggested.charts, key=lambda c: c.type == "kpi")[:room]
+    operations = [
+        ops.AddChart(op="add_chart",
+                     chart=c.model_copy(update={"id": "", "position": None, "source": key}))
+        for c in picked
+    ]  # fmt: skip
+    new, problems = ops.apply(spec, operations, profiles)
+    if new is None:  # pragma: no cover: rules only name columns of the profile
+        log.warning("charts for an added file were refused: %s", problems[:3])
+        return spec
+    return new
+
+
+async def remove_file(
+    session: AsyncSession,
+    viewer: Viewer,
+    storage: Storage,
+    dashboard_id: uuid.UUID,
+    key: str,
+) -> dict[str, Any]:
+    """Takes a data file off a dashboard when nothing in any version uses it. The first file
+    stays: the dashboard was made from it."""
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
+    link = await session.scalar(
+        select(DashboardFile).where(
+            DashboardFile.dashboard_id == dashboard.id,
+            DashboardFile.org_id == viewer.org_id,
+            DashboardFile.source_key == key,
+        )
+    )
+    if link is None:
+        if key == FIRST_SOURCE:
+            raise AppException(
+                "first_file", "The dashboard was made from this file, so it stays.", 422
+            )
+        raise AppException("file_not_found", "This dashboard has no such file.", 404)
+
+    def uses(spec: Spec) -> bool:
+        return any(c.source == key for c in spec.charts) or any(
+            f.source == key for f in spec.filters
+        )
+
+    if uses(await spec_of(session, dashboard)):
+        raise AppException("file_in_use", FILE_IN_USE, 409)
+    rows = await session.scalars(
+        select(DashboardVersion.spec).where(
+            DashboardVersion.dashboard_id == dashboard.id,
+            DashboardVersion.org_id == viewer.org_id,
+        )
+    )
+    if any(uses(Spec.model_validate(raw)) for raw in rows):
+        raise AppException("file_in_use", FILE_IN_HISTORY, 409)
+    removed = await session.get(Dataset, link.dataset_id)
+    await session.delete(link)
+    await session.flush()
+    if removed is not None:
+        await drop_if_unused(session, storage, removed)
+    spec = await spec_of(session, dashboard)
+    return await view(session, viewer, dashboard, dataset, spec)
 
 
 def ai_first_spec(
@@ -452,8 +648,9 @@ async def dashboard_data(
 ) -> dict[str, Any]:
     dashboard, dataset = await load(session, viewer, dashboard_id)
     spec = await spec_of(session, dashboard)
+    sources = await sources_of(session, dashboard, dataset)
     charts = await asyncio.to_thread(
-        query.dashboard_data, spec, dataset.profile, parquet_path(storage, dataset)
+        query.dashboard_data, spec, profiles_of(sources), paths_of(storage, sources)
     )
     return {"version": dashboard.current_version, "charts": charts}
 
@@ -470,8 +667,9 @@ async def dashboard_findings(
     """What stands out in each chart, from its own numbers (no AI)."""
     dashboard, dataset = await load(session, viewer, dashboard_id)
     spec = await spec_of(session, dashboard)
+    sources = await sources_of(session, dashboard, dataset)
     data = await asyncio.to_thread(
-        query.dashboard_data, spec, dataset.profile, parquet_path(storage, dataset)
+        query.dashboard_data, spec, profiles_of(sources), paths_of(storage, sources)
     )
     return {"version": dashboard.current_version, "findings": findings.findings(spec, data)}
 
@@ -560,7 +758,8 @@ async def apply_ops(
     parsed, problems = ops.parse_ops(raw_ops)
     if not problems:
         current = await spec_of(session, dashboard)
-        new, problems = ops.apply(current, parsed, dataset.profile)
+        sources = await sources_of(session, dashboard, dataset)
+        new, problems = ops.apply(current, parsed, profiles_of(sources))
     if problems:
         raise AppException(
             "invalid_edit", "That change doesn't fit this chart: " + "; ".join(problems[:3]), 422
@@ -603,9 +802,11 @@ async def chat(
     answer = None
     before = new_usage(session)
     if can_ask:
+        sources = await sources_of(session, dashboard, dataset)
+        files = {s.key: s.dataset.file_name for s in sources}
         answer = await run_ai_step(
-            session, viewer, platform, ai.edit_step(current, dataset.profile),
-            ai.edit_text(current, dataset.profile, message, chart_id),
+            session, viewer, platform, ai.edit_step(current, profiles_of(sources)),
+            ai.edit_text(current, profiles_of(sources), message, chart_id, files),
             model=model, settings=settings,
         )  # fmt: skip
     ai_rows = new_usage(session) - before  # before save_version's flush saves them
@@ -674,15 +875,14 @@ async def export(
     target = storage.export_dir(viewer.org_id, dashboard.id) / f"v{dashboard.current_version}.twbx"
     if not target.exists():
         partial = target.with_name(f"{uuid.uuid4().hex}.partial")
+        sources = await sources_of(session, dashboard, dataset)
+        files = [
+            build.DataFile(s.key, s.dataset.profile, parquet_path(storage, s.dataset),
+                           s.dataset.file_name)
+            for s in sources
+        ]  # fmt: skip
         try:
-            await asyncio.to_thread(
-                build.build_twbx,
-                spec,
-                dataset.profile,
-                parquet_path(storage, dataset),
-                dataset.file_name,
-                partial,
-            )
+            await asyncio.to_thread(build.build_twbx, spec, files, None, "", partial)
         except build.ExportFailed:
             partial.unlink(missing_ok=True)
             raise AppException(
@@ -698,6 +898,8 @@ async def delete_dashboard(
     session: AsyncSession, viewer: Viewer, storage: Storage, dashboard_id: uuid.UUID
 ) -> None:
     dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="delete")
+    sources = await sources_of(session, dashboard, dataset)
+    await session.execute(delete(DashboardFile).where(DashboardFile.dashboard_id == dashboard.id))
     await session.execute(delete(ChatMessage).where(ChatMessage.dashboard_id == dashboard.id))
     await session.execute(delete(DashboardShare).where(DashboardShare.dashboard_id == dashboard.id))
     await session.execute(
@@ -706,10 +908,21 @@ async def delete_dashboard(
     await session.delete(dashboard)
     await session.flush()
     storage.remove(storage.export_dir(viewer.org_id, dashboard.id))
-    others = await session.scalar(
+    for s in sources:
+        await drop_if_unused(session, storage, s.dataset)
+
+
+async def drop_if_unused(session: AsyncSession, storage: Storage, dataset: Dataset) -> None:
+    """Deletes a data file no dashboard uses any more."""
+    first = await session.scalar(
         select(func.count()).select_from(Dashboard).where(Dashboard.dataset_id == dataset.id)
     )
-    if not others:
+    linked = await session.scalar(
+        select(func.count())
+        .select_from(DashboardFile)
+        .where(DashboardFile.dataset_id == dataset.id)
+    )
+    if not first and not linked:
         await session.delete(dataset)
         await session.flush()
         storage.remove(storage.absolute(dataset.storage_path))
@@ -777,6 +990,7 @@ async def copy_dashboard(
     spec = await spec_of(session, source)
     dataset_id = uuid.uuid4()
     folder = storage.dataset_dir(viewer.org_id, dataset_id)
+    folders = [folder]
     try:
         await asyncio.to_thread(
             storage.copy_folder, storage.absolute(source_data.storage_path), folder
@@ -810,10 +1024,28 @@ async def copy_dashboard(
                 user_id=viewer.user_id,
             )  # fmt: skip
         )
+        for other in (await sources_of(session, source, source_data))[1:]:
+            other_id = uuid.uuid4()
+            other_folder = storage.dataset_dir(viewer.org_id, other_id)
+            folders.append(other_folder)
+            await asyncio.to_thread(
+                storage.copy_folder, storage.absolute(other.dataset.storage_path), other_folder
+            )
+            d = other.dataset
+            session.add(Dataset(
+                id=other_id, org_id=viewer.org_id, owner_user_id=viewer.user_id,
+                file_name=d.file_name, sheet=d.sheet, sheets=d.sheets, size_bytes=d.size_bytes,
+                row_count=d.row_count, profile=d.profile,
+                storage_path=storage.relative(other_folder), expires_at=now + KEEP_UPLOADS,
+            ))  # fmt: skip
+            await session.flush()
+            session.add(DashboardFile(org_id=viewer.org_id, dashboard_id=dashboard.id,
+                                      dataset_id=other_id, source_key=other.key))  # fmt: skip
         await remember(session, viewer.org_id, {viewer.user_id: viewer.name})
         await session.flush()
     except BaseException:
-        storage.remove(folder)
+        for f in folders:
+            storage.remove(f)
         raise
     return await view(session, viewer, dashboard, dataset, copied)
 

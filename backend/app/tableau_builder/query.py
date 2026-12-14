@@ -19,7 +19,7 @@ from dateutil.relativedelta import relativedelta
 
 from app.tableau_builder.ingest import quote
 from app.tableau_builder.profile import plain
-from app.tableau_builder.spec import Chart, Filter, Spec
+from app.tableau_builder.spec import FIRST_SOURCE, Chart, Filter, Spec, as_profiles
 
 MAX_ROWS = 5000
 
@@ -109,9 +109,9 @@ def chart_sql(spec: Spec, chart: Chart, profile: dict[str, Any], source: str) ->
     """The query for one chart: columns ``x``, ``y`` and ``color`` where used."""
     cols = {c["name"]: c for c in profile["columns"]}
     params: list[Any] = []
-    where = [
-        s for f in [*spec.filters, *chart.filters] if (s := filter_sql(f, cols, params))
-    ]  # fmt: skip
+    # Dashboard filters apply to the charts of their data source, as in Tableau.
+    applies = [f for f in spec.filters if f.source == chart.source] + chart.filters
+    where = [s for f in applies if (s := filter_sql(f, cols, params))]
     where_sql = f" WHERE {' AND '.join(where)}" if where else ""
     yq = quote(chart.y.field)
     color = chart.color.field if chart.type not in ("kpi", "map", "pie") else None
@@ -165,9 +165,19 @@ def chart_rows(
     return {"rows": rows, "truncated": truncated}
 
 
-def dashboard_data(spec: Spec, profile: dict[str, Any], path: Path) -> dict[str, Any]:
+def dashboard_data(
+    spec: Spec, profiles: dict[str, Any], paths: dict[str, Path] | Path
+) -> dict[str, Any]:
+    """Every chart's rows, each from its own data source's Parquet copy.
+
+    ``profiles`` and ``paths`` are by source key; one profile and one path mean one source."""
+    profiles = as_profiles(profiles)
+    if isinstance(paths, Path):
+        paths = {FIRST_SOURCE: paths}
     con = duckdb.connect()
     try:
-        return {c.id: chart_rows(con, spec, c, profile, path) for c in spec.charts}
+        return {
+            c.id: chart_rows(con, spec, c, profiles[c.source], paths[c.source]) for c in spec.charts
+        }
     finally:
         con.close()

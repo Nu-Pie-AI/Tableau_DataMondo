@@ -3,12 +3,14 @@
 import type { ReactNode } from "react"
 import { FieldMark, roleOf } from "./FieldMark"
 import { Icon } from "./Icon"
-import { AGG_LABEL, aggsFor, colorFields, describeFilter, needsColorField, TYPE_LABEL, typesFor, xFields, yFields, changeType } from "../logic"
-import { DATE_PARTS, PALETTE, type Chart, type Column, type Op, type Profile } from "../types"
+import { AGG_LABEL, aggsFor, colorFields, describeFilter, moveToSource, needsColorField, TYPE_LABEL, typesFor, xFields, yFields, changeType } from "../logic"
+import { DATE_PARTS, PALETTE, type Chart, type Column, type Op, type Profile, type Source } from "../types"
 
 type Props = {
   chart: Chart
   profile: Profile
+  /** The dashboard's data files; with more than one, the chart can move to another. */
+  sources?: Source[]
   clicked: unknown
   busy: boolean
   onOps: (ops: Op[]) => void
@@ -34,7 +36,7 @@ function Pill({ column, children }: { column: Column | undefined; children: Reac
   )
 }
 
-export function ChartMenu({ chart, profile, clicked, busy, onOps, onClose }: Props) {
+export function ChartMenu({ chart, profile, sources = [], clicked, busy, onOps, onClose }: Props) {
   const cols = new Map(profile.columns.map((c) => [c.name, c]))
   const x = chart.x ? cols.get(chart.x.field) : undefined
   const y = cols.get(chart.y.field)
@@ -63,6 +65,21 @@ export function ChartMenu({ chart, profile, clicked, busy, onOps, onClose }: Pro
             onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
           />
         </Field>
+        {sources.length > 1 && (
+          <Field label="Data file">
+            <select
+              value={chart.source ?? "s1"}
+              onChange={(e) => {
+                const to = sources.find((s) => s.key === e.target.value)
+                if (to) onOps(moveToSource(chart, to.key, to.profile))
+              }}
+            >
+              {sources.map((s) => (
+                <option key={s.key} value={s.key}>{s.file_name}</option>
+              ))}
+            </select>
+          </Field>
+        )}
         <Field label="Type">
           <select value={chart.type} onChange={(e) => onOps(changeType(chart, e.target.value as Chart["type"], profile))}>
             {typesFor(profile).map((t) => (

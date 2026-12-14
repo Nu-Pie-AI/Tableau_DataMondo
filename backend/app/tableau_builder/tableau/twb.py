@@ -1,8 +1,11 @@
 """Dashboard spec -> Tableau workbook XML (``.twb``), docs/spec.md section 8.
 
-Built with lxml from the spec, one function per chart type. The data source is the ``.hyper``
-extract packed next to it (``Data/Extracts/<name>.hyper``, table ``Extract.Extract``), with one
-column per profile column. Field references follow Tableau's own naming:
+Built with lxml from the spec, one function per chart type. Each data file of the dashboard is
+one data source: the ``.hyper`` extract packed next to it (``Data/Extracts/<name>.hyper``, table
+``Extract.Extract``), with one column per profile column. A sheet uses its chart's source; a
+dashboard filter goes on the sheets of its source, as Tableau's "All using this data source".
+
+Field references follow Tableau's own naming:
 ``[<derivation>:<field>:<key>]``, e.g. ``[sum:Sales:qk]``, ``[none:Region:nk]``,
 ``[tmn:Order Date:qk]`` (continuous month), ``[tmn:Order Date:ok]`` (discrete month).
 
@@ -25,7 +28,7 @@ from typing import Any
 from lxml import etree
 
 from app.tableau_builder import query
-from app.tableau_builder.spec import Chart, Filter, Spec
+from app.tableau_builder.spec import FIRST_SOURCE, Chart, Filter, Spec
 
 USER_NS = "http://www.tableausoftware.com/xml/user"
 # Written the way Tableau writes its own workbooks (checked against the Superstore sample that
@@ -100,8 +103,23 @@ def bracket(name: str) -> str:
     return "[" + name.replace("]", "]]") + "]"
 
 
-def datasource_name(dataset_id: str) -> str:
-    return "federated." + hashlib.sha1(dataset_id.encode()).hexdigest()[:28]
+def datasource_name(dataset_id: str, key: str = FIRST_SOURCE) -> str:
+    seed = dataset_id if key == FIRST_SOURCE else f"{dataset_id}/{key}"
+    return "federated." + hashlib.sha1(seed.encode()).hexdigest()[:28]
+
+
+@dataclass(frozen=True)
+class Source:
+    """One data file of the dashboard, as the workbook names it."""
+
+    key: str
+    profile: dict[str, Any]
+    caption: str
+    hyper_path: str
+
+    @property
+    def cols(self) -> dict[str, dict[str, Any]]:
+        return {c["name"]: c for c in self.profile["columns"]}
 
 
 def stable_uuid(*parts: str) -> str:
@@ -180,11 +198,11 @@ def _column_xml(parent: etree._Element, col: dict[str, Any]) -> None:
 # ---- Data source -----------------------------------------------------------------------------
 
 
-def _datasource(root: etree._Element, spec: Spec, profile: dict[str, Any], caption: str,
-                hyper_path: str) -> str:  # fmt: skip
-    ds = datasource_name(spec.dataset_id)
-    leaf = "hyper." + hashlib.sha1((spec.dataset_id + "leaf").encode()).hexdigest()[:28]
-    sources = _sub(root, "datasources")
+def _datasource(sources: etree._Element, spec: Spec, src: Source) -> str:
+    profile, caption, hyper_path = src.profile, src.caption, src.hyper_path
+    ds = datasource_name(spec.dataset_id, src.key)
+    seed = spec.dataset_id if src.key == FIRST_SOURCE else f"{spec.dataset_id}/{src.key}"
+    leaf = "hyper." + hashlib.sha1((seed + "leaf").encode()).hexdigest()[:28]
     source = _sub(sources, "datasource", {"caption": caption, "inline": "true", "name": ds,
                                           "version": WORKBOOK_VERSION})  # fmt: skip
     federated = _sub(source, "connection", {"class": "federated"})
@@ -378,7 +396,8 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     deps = _sub(view, "datasource-dependencies", {"datasource": ds})
 
     rows, columns, enc, _ = _shelves(chart, sheet)
-    slices = [_filter(view, sheet, f) for f in [*spec.filters, *chart.filters]]
+    applies = [f for f in spec.filters if f.source == chart.source] + chart.filters
+    slices = [_filter(view, sheet, f) for f in applies]
     # Sort: by the measure (computed) or by the category itself (alphabetic).
     if chart.sort is not None and chart.x is not None and chart.type not in ("kpi", "scatter"):
         x_ref = next(
@@ -638,10 +657,21 @@ def sheet_name(title: str, taken: set[str]) -> str:
 
 
 def build_twb(
-    spec: Spec, profile: dict[str, Any], *, caption: str, hyper_path: str
+    spec: Spec,
+    profile: dict[str, Any] | None = None,
+    *,
+    caption: str = "",
+    hyper_path: str = "",
+    sources: list[Source] | None = None,
 ) -> tuple[bytes, dict[str, str], str]:
-    """The workbook XML, the sheet name per chart id, and the dashboard's name."""
-    cols = {c["name"]: c for c in profile["columns"]}
+    """The workbook XML, the sheet name per chart id, and the dashboard's name.
+
+    ``sources`` lists the dashboard's data files; a one-file dashboard can pass ``profile``,
+    ``caption`` and ``hyper_path`` instead."""
+    if sources is None:
+        assert profile is not None
+        sources = [Source(FIRST_SOURCE, profile, caption, hyper_path)]
+    by_key = {s.key: s for s in sources}
     root = etree.Element(
         "workbook",
         {
@@ -655,16 +685,20 @@ def build_twb(
     for feature in FORMAT_FEATURES:
         _sub(manifest, feature)
     _sub(root, "preferences")
-    ds = _datasource(root, spec, profile, caption, hyper_path)
+    datasources = _sub(root, "datasources")
+    ds_names = {s.key: _datasource(datasources, spec, s) for s in sources}
 
     names: dict[str, str] = {}
     for chart in spec.charts:
         names[chart.id] = sheet_name(chart.title, set(names.values()))
     worksheets = _sub(root, "worksheets")
     legends = {
-        chart.id: _worksheet(worksheets, spec, chart, names[chart.id], ds, caption, cols)
+        chart.id: _worksheet(
+            worksheets, spec, chart, names[chart.id], ds_names[chart.source],
+            by_key[chart.source].caption, by_key[chart.source].cols,
+        )
         for chart in spec.charts
-    }
+    }  # fmt: skip
     dashboards = _sub(root, "dashboards")
     dashboard = _dashboard(dashboards, spec, names, legends)
 

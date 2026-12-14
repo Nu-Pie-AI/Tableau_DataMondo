@@ -1,4 +1,5 @@
-// The empty state: drop or pick one data file (the types ingest.py reads).
+// The empty state: drop or pick data files (the types ingest.py reads). The first makes the
+// dashboard; each other one joins it as its own data source.
 
 import { useRef, useState, type DragEvent } from "react"
 import { Icon } from "./Icon"
@@ -15,23 +16,36 @@ export function fileProblem(file: File): string | null {
   return null
 }
 
-export function DropZone({ busy, error, onFile }: { busy: boolean; error?: string; onFile: (file: File) => void }) {
+export const MAX_FILES = 8
+
+/** The files to upload, or the first problem: a wrong type, a file too large, too many. */
+export function filesProblem(files: File[]): string | null {
+  if (files.length > MAX_FILES) return `Drop at most ${MAX_FILES} files: a dashboard can use ${MAX_FILES} data files.`
+  for (const f of files) {
+    const found = fileProblem(f)
+    if (found) return files.length > 1 ? `${f.name}: ${found}` : found
+  }
+  return null
+}
+
+export function DropZone({ busy, error, progress, onFiles }: { busy: boolean; error?: string; progress?: string; onFiles: (files: File[]) => void }) {
   const input = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
 
-  function take(file: File | undefined) {
-    if (!file) return
-    const found = fileProblem(file)
+  function take(list: FileList | null | undefined) {
+    const files = Array.from(list ?? [])
+    if (!files.length) return
+    const found = filesProblem(files)
     setProblem(found)
-    if (!found) onFile(file)
+    if (!found) onFiles(files)
   }
 
   function drop(event: DragEvent) {
     event.preventDefault()
     event.stopPropagation() // the upload screen also takes a file dropped anywhere on it
     setOver(false)
-    take(event.dataTransfer.files[0])
+    take(event.dataTransfer.files)
   }
 
   return (
@@ -45,7 +59,7 @@ export function DropZone({ busy, error, onFile }: { busy: boolean; error?: strin
         <div className="building" aria-live="polite">
           <span className="spinner" aria-hidden="true" />
           <div>
-            <p>Reading the file…</p>
+            <p>{progress ?? "Reading the file…"}</p>
             <p className="muted">Choosing charts…</p>
           </div>
         </div>
@@ -55,16 +69,16 @@ export function DropZone({ busy, error, onFile }: { busy: boolean; error?: strin
             <Icon name="upload" size={26} />
           </span>
           <div className="drop-text">
-            <h2>Drop a data file</h2>
-            <p className="muted">Or drop it anywhere on this page. Your dashboard opens right away.</p>
+            <h2>Drop your data files</h2>
+            <p className="muted">One file or several: each becomes a data source of the same dashboard. Drop them anywhere on this page.</p>
             <p className="muted small drop-types" aria-label="Accepted files">
               CSV, TSV / TXT, Excel, OpenDocument, JSON, Parquet · up to {MAX_MB}{"\u00a0"}MB
             </p>
           </div>
           <button type="button" className="btn btn-primary" onClick={() => input.current?.click()}>
-            Choose a file
+            Choose files
           </button>
-          <input ref={input} type="file" accept={ACCEPT} hidden onChange={(e) => take(e.target.files?.[0])} />
+          <input ref={input} type="file" accept={ACCEPT} multiple hidden onChange={(e) => (take(e.target.files), (e.target.value = ""))} />
         </>
       )}
       {(problem || error) && (

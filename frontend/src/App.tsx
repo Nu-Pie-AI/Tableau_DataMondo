@@ -17,10 +17,10 @@ import { Findings } from "./components/Findings"
 import { Sketch } from "./components/Sketch"
 import { ChartMenu } from "./components/ChartMenu"
 import { ChatPanel } from "./components/ChatPanel"
-import { DropZone, fileProblem } from "./components/DropZone"
+import { DropZone, filesProblem } from "./components/DropZone"
 import { HistoryPanel } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
-import { describeFilter, suggestions } from "./logic"
+import { describeFilter, sourceOf, suggestions } from "./logic"
 import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Op } from "./types"
 
 type Load<T> = { data?: T; error?: Error; loading: boolean; reload: () => void }
@@ -128,22 +128,33 @@ export function splitDashboards(items: DashboardSummary[], isAdmin: boolean) {
   }
 }
 
-function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen: (d: Dashboard) => void }) {
+function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen: (d: Dashboard, problem?: string) => void }) {
   const list = useLoad(api.dashboards)
   const me = useLoad(api.me)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [over, setOver] = useState(false)
 
-  async function upload(file: File) {
+  const [progress, setProgress] = useState<string>()
+
+  // The first file makes the dashboard; the others join it one by one as data sources.
+  async function upload(files: File[]) {
     setBusy(true)
     setError(undefined)
+    let made: Dashboard | null = null
     try {
-      onOpen(await api.upload(file, undefined, model))
+      for (const [i, file] of files.entries()) {
+        setProgress(files.length > 1 ? `Reading ${file.name} (${i + 1} of ${files.length})…` : undefined)
+        made = made ? await api.addFile(made.id, file, made.version) : await api.upload(file, undefined, model)
+      }
+      onOpen(made!)
     } catch (e) {
-      setError((e as Error).message)
+      // A later file that fails still opens the dashboard made so far, with the problem shown.
+      if (made) onOpen(made, `${(e as Error).message} The other files are in.`)
+      else setError((e as Error).message)
     } finally {
       setBusy(false)
+      setProgress(undefined)
     }
   }
 
@@ -159,11 +170,11 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
   function dropAnywhere(event: DragEvent) {
     event.preventDefault()
     setOver(false)
-    const file = event.dataTransfer.files[0]
-    if (!file || busy) return
-    const problem = fileProblem(file)
+    const files = Array.from(event.dataTransfer.files)
+    if (!files.length || busy) return
+    const problem = filesProblem(files)
     if (problem) setError(problem)
-    else upload(file)
+    else upload(files)
   }
 
   return (
@@ -191,7 +202,7 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
           <h1>Turn a data file into a Tableau dashboard</h1>
           <p className="muted">Drop a file and your dashboard opens. Change it by chatting or by clicking a chart, then download a workbook for Tableau.</p>
         </div>
-        <DropZone busy={busy} error={error} onFile={upload} />
+        <DropZone busy={busy} error={error} progress={progress} onFiles={upload} />
       </main>
       <div className="recent" id="dashboards">
         {list.error && (
@@ -220,6 +231,8 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
 type EditorProps = {
   api: Api
   initial: Dashboard
+  /** A problem to show on opening (a later file of a multi-file upload that failed). */
+  problem?: string
   onLeave: () => void
   onOpen: (d: Dashboard) => void
   models: string[]
@@ -229,7 +242,7 @@ type EditorProps = {
 
 type Side = "chat" | "data" | "history" | "usage" | "share"
 
-function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: EditorProps) {
+function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel }: EditorProps) {
   const [dashboard, setDashboard] = useState(initial)
   // The side panel next to the icon rail: the chat (where it can be used) or one of the views.
   const [panel, setPanel] = useState<Side | null>(initial.access.edit ? "chat" : null)
@@ -243,10 +256,11 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
   const [clicked, setClicked] = useState<unknown>(undefined)
   const [busy, setBusy] = useState(false)
   const [chatBusy, setChatBusy] = useState(false)
-  const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
+  const [notice, setNotice] = useState<{ text: string; error?: boolean } | undefined>(problem ? { text: problem, error: true } : undefined)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const dark = useDark()
   const { spec, dataset } = dashboard
+  const sources = dashboard.sources?.length ? dashboard.sources : [{ ...dataset, key: "s1" }]
   const editable = dashboard.access.edit
   const chart = editable ? (spec.charts.find((c) => c.id === selected) ?? null) : null
 
@@ -299,6 +313,23 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
       setDashboard(next)
       if (selected && !next.spec.charts.some((c) => c.id === selected)) setSelected(null)
       if (done) setNotice({ text: done })
+    } catch (e) {
+      await fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function addFile(files: File[]) {
+    let current = dashboard
+    setBusy(true)
+    setNotice(undefined)
+    try {
+      for (const file of files) {
+        current = await api.addFile(current.id, file, current.version)
+        setDashboard(current)
+      }
+      setNotice({ text: files.length > 1 ? `${files.length} files added, each with a few charts.` : `${files[0].name} is added, with a few charts of it.` })
     } catch (e) {
       await fail(e)
     } finally {
@@ -415,8 +446,14 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
             <h1 className="title-input">{spec.title}</h1>
           )}
           <span className="muted small meta">
-            {dataset.file_name}
-            {dataset.sheet ? ` · ${dataset.sheet}` : ""} · {dataset.row_count.toLocaleString("en-US")} rows
+            {sources.length > 1 ? (
+              <>{dataset.file_name} and {sources.length - 1} more file{sources.length > 2 ? "s" : ""}</>
+            ) : (
+              <>
+                {dataset.file_name}
+                {dataset.sheet ? ` · ${dataset.sheet}` : ""} · {dataset.row_count.toLocaleString("en-US")} rows
+              </>
+            )}
             {!editable && ` · by ${dashboard.owner.name}`}
             {editable && <span className="saved">{busy ? " · Saving…" : " · Saved"}</span>}
           </span>
@@ -495,11 +532,20 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
                   models={models}
                   model={model}
                   onModel={onModel}
-                  suggestions={suggestions(dataset.profile, spec, chart)}
+                  suggestions={suggestions(sourceOf(dashboard, chart).profile, spec, chart)}
                 />
               )}
               {panel === "usage" && <UsagePanel api={api} dashboardId={dashboard.id} tick={usageTick} onClose={close} />}
-              {panel === "data" && <DataPanel profile={dataset.profile} spec={spec} onClose={close} />}
+              {panel === "data" && (
+                <DataPanel
+                  sources={sources}
+                  spec={spec}
+                  busy={busy}
+                  onAdd={editable ? addFile : undefined}
+                  onRemove={editable ? (key) => run(() => api.removeFile(dashboard.id, key), "The file is off the dashboard.") : undefined}
+                  onClose={close}
+                />
+              )}
               {panel === "history" && (
                 <HistoryPanel
                   api={api}
@@ -563,7 +609,7 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
                 chart={c}
                 rows={data?.charts[c.id]?.rows}
                 truncated={data?.charts[c.id]?.truncated ?? false}
-                columns={dataset.profile.columns}
+                columns={sourceOf(dashboard, c).profile.columns}
                 dark={dark}
                 selected={editable && c.id === selected}
                 onSelect={() => {
@@ -579,7 +625,7 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
         </main>
         {chart && (
           <div className="inspector">
-            <ChartMenu chart={chart} profile={dataset.profile} clicked={clicked} busy={busy} onOps={edit} onClose={() => setSelected(null)} />
+            <ChartMenu chart={chart} profile={sourceOf(dashboard, chart).profile} sources={sources} clicked={clicked} busy={busy} onOps={edit} onClose={() => setSelected(null)} />
           </div>
         )}
       </div>
@@ -589,6 +635,7 @@ function Editor({ api, initial, onLeave, onOpen, models, model, onModel }: Edito
 
 export function App({ api }: { api: Api }) {
   const [open, setOpen] = useState<Dashboard | null>(null)
+  const [problem, setProblem] = useState<string>()
   const models = useLoad(api.models)
   const [model, setModel] = useState<string | null>(null)
   return (
@@ -598,14 +645,15 @@ export function App({ api }: { api: Api }) {
           key={open.id}
           api={api}
           initial={open}
-          onLeave={() => setOpen(null)}
-          onOpen={setOpen}
+          problem={problem}
+          onLeave={() => (setProblem(undefined), setOpen(null))}
+          onOpen={(d) => (setProblem(undefined), setOpen(d))}
           models={models.data ?? []}
           model={model}
           onModel={setModel}
         />
       ) : (
-        <Start api={api} model={model} onOpen={setOpen} />
+        <Start api={api} model={model} onOpen={(d, p) => (setProblem(p), setOpen(d))} />
       )}
     </div>
   )

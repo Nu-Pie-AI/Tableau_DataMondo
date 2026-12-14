@@ -479,6 +479,14 @@ button.finding:hover { background: var(--hover); }
 .field input { width: 100%; font-weight: 400; }
 
 /* Data panel */
+/* The data files of a dashboard, each its own data source. */
+.files { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.file { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.file:hover { border-color: var(--muted); }
+.file.picked { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.files-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.files-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
 .columns { display: grid; align-content: start; gap: 0; margin: 0 -16px; padding: 0; list-style: none; }
 .column { display: grid; gap: 5px; padding: 10px 16px; border-top: 1px solid var(--line); }
 .column:last-child { border-bottom: 1px solid var(--line); }

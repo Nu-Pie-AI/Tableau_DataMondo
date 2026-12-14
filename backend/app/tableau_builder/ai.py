@@ -25,6 +25,7 @@ from app.tableau_builder.spec import (
     MAX_TITLE,
     PALETTES,
     Spec,
+    as_profiles,
     empty_spec,
 )
 
@@ -72,6 +73,10 @@ _POSITION = {
 _FILTER = {
     "type": "object",
     "properties": {
+        "source": {
+            "type": "string",
+            "description": 'The data file (data source) it uses, like "s2". Left out: "s1".',
+        },
         "field": {"type": "string"},
         "op": {"type": "string", "enum": ["in", "not_in", "between", "last_n"]},
         "values": {"type": "array", "items": {"type": ["string", "number", "boolean"]}},
@@ -85,6 +90,10 @@ _FILTER = {
 _CHART = {
     "type": "object",
     "properties": {
+        "source": {
+            "type": "string",
+            "description": 'The data file (data source) it uses, like "s2". Left out: "s1".',
+        },
         "title": {"type": "string", "description": f"At most {MAX_TITLE} characters."},
         "type": {"type": "string", "enum": list(CHART_TYPES)},
         "x": {
@@ -195,6 +204,7 @@ EDIT_TOOL = Tool(
                                 "set_title",
                                 "move_chart",
                                 "resize_chart",
+                                "set_source",
                             ],
                         },  # fmt: skip
                         "chart_id": {"type": ["string", "null"]},
@@ -211,6 +221,7 @@ EDIT_TOOL = Tool(
                         "filter_id": {"type": "string"},
                         "title": {"type": "string"},
                         "position": _POSITION,
+                        "source": {"type": "string"},
                     },
                     "required": ["op"],
                 },
@@ -227,7 +238,12 @@ EDIT_OPS_GUIDE = """Operations (each an object with "op"):
 - set_sort {chart_id, sort: {by: "x"|"y", dir: "asc"|"desc"} or null}
 - add_filter {scope: "dashboard" or a chart id, filter}; remove_filter {scope, filter_id}
 - set_title {chart_id, title}; chart_id null renames the dashboard
-- move_chart / resize_chart {chart_id, position: {col, row, w, h}}"""
+- move_chart / resize_chart {chart_id, position: {col, row, w, h}}
+- set_source {chart_id, source}: the chart uses another data file (its fields must be there)
+
+When the dashboard has several data files ("sources"), each chart and each dashboard filter
+uses one of them, named by its key ("s1", "s2", ...). A new chart or filter names its source;
+its fields must be columns of that file. A dashboard filter only filters charts of its source."""
 
 
 # ---- Checked answers -------------------------------------------------------------------------
@@ -336,6 +352,8 @@ class EditAnswer:
 
 
 def edit_step(spec: Spec, profile: dict[str, Any]) -> AiStep[EditAnswer]:
+    """``profile`` is the dashboard's one profile, or its profiles by data source key."""
+
     def check(arguments: dict[str, Any], text: str) -> tuple[EditAnswer | None, list[str]]:
         reply = arguments.get("reply")
         raw_ops = arguments.get("ops", [])
@@ -383,10 +401,28 @@ def create_text(profile: dict[str, Any], file_name: str) -> str:
     return json.dumps({"file": file_name, "profile": profile_for_ai(profile)}, default=str)
 
 
-def edit_text(spec: Spec, profile: dict[str, Any], message: str, chart_id: str | None) -> str:
+def edit_text(
+    spec: Spec,
+    profile: dict[str, Any],
+    message: str,
+    chart_id: str | None,
+    files: dict[str, str] | None = None,
+) -> str:
+    """What the model reads for an edit. With several data files: each file's key, name and
+    profile; with one, its profile as before."""
+    profiles = as_profiles(profile)
+    if len(profiles) > 1:
+        data: dict[str, Any] = {
+            "sources": [
+                {"key": k, "file": (files or {}).get(k, k), "profile": profile_for_ai(p)}
+                for k, p in profiles.items()
+            ]
+        }
+    else:
+        data = {"profile": profile_for_ai(next(iter(profiles.values())))}
     return json.dumps(
         {
-            "profile": profile_for_ai(profile),
+            **data,
             "dashboard": spec.model_dump(mode="json"),
             "selected_chart": chart_id,
             "message": message,

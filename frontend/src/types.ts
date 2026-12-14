@@ -33,8 +33,12 @@ export type Agg = (typeof AGGS)[number]
 export const DATE_PARTS = ["year", "quarter", "month", "week", "day"] as const
 export type DatePart = (typeof DATE_PARTS)[number]
 
+/** The data file a chart or dashboard filter uses: "s1" is the first file, "s2"... the ones added. */
+export type SourceKey = string
+
 export type Filter = {
   id: string
+  source?: SourceKey
   field: string
   op: "in" | "not_in" | "between" | "last_n"
   values?: (string | number | boolean)[] | null
@@ -48,6 +52,7 @@ export type Position = { col: number; row: number; w: number; h: number }
 
 export type Chart = {
   id: string
+  source?: SourceKey
   title: string
   type: ChartType
   x: { field: string; date_part: DatePart | null } | null
@@ -77,6 +82,8 @@ export type Dataset = {
   profile: Profile
 }
 
+export type Source = Dataset & { key: SourceKey }
+
 export type Dashboard = {
   id: string
   title: string
@@ -85,7 +92,10 @@ export type Dashboard = {
   can_undo: boolean
   can_redo: boolean
   spec: Spec
+  /** The first data file; the same as sources[0]. */
   dataset: Dataset
+  /** Every data file, each its own data source in the workbook. */
+  sources: Source[]
   updated_at: string | null
   /** From DataMondo: who made it. */
   owner: Person

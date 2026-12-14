@@ -128,6 +128,15 @@ export function createApi(api: AgentApi, failures: Capture) {
       if (model) form.set("model", model)
       return call<{ dashboard: Dashboard }>("POST", "/datasets", form).then((r) => r.dashboard)
     },
+    /** Another data file for the dashboard, as its own data source; adds a few charts of it. */
+    addFile(id: string, file: File, base: number) {
+      const form = new FormData()
+      form.set("file", file, file.name)
+      form.set("base_version", String(base))
+      return call<One>("POST", `${dash(id)}/files`, form).then((r) => r.dashboard)
+    },
+    removeFile: (id: string, key: string) =>
+      call<One>("DELETE", `${dash(id)}/files/${encodeURIComponent(key)}`).then((r) => r.dashboard),
     dashboards: () => call<{ dashboards: DashboardSummary[] }>("GET", "/dashboards").then((r) => r.dashboards),
     dashboard: (id: string) => call<One>("GET", dash(id)).then((r) => r.dashboard),
     data: (id: string) => call<{ version: number; charts: ChartData }>("GET", `${dash(id)}/data`),

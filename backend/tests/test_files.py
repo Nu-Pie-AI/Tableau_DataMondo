@@ -1,0 +1,312 @@
+"""Several data files on one dashboard, each its own data source (docs/spec.md sections 4, 5.2)."""
+
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+
+import pytest
+
+from app.tableau_builder import ai, ops, rules
+from app.tableau_builder.spec import Spec
+from app.tableau_builder.tableau import validate
+from tests.conftest import ORG_B
+from tests.helpers import SAMPLE_CSV
+
+REGIONS = ["Central", "East", "South", "West"]
+TARGETS = "Region,Month,Target\n" + "".join(
+    f"{r},2025-{m:02d}-01,{(i + 1) * 100 + m}\n" for i, r in enumerate(REGIONS) for m in (1, 2, 3)
+)
+TARGET_TOTAL = sum((i + 1) * 100 + m for i in range(4) for m in (1, 2, 3))
+
+
+async def upload(client, headers, data: bytes, name: str):
+    files = {"file": (name, data, "text/csv")}
+    return await client.post("/datasets", files=files, headers=headers)
+
+
+async def add(client, headers, dash: dict, data: bytes = TARGETS.encode(), name="targets.csv"):
+    files = {"file": (name, data, "text/csv")}
+    form = {"base_version": str(dash["version"])}
+    return await client.post(f"/dashboards/{dash['id']}/files", files=files, data=form,
+                             headers=headers)  # fmt: skip
+
+
+@pytest.fixture
+async def made(client, as_, platform):
+    platform.models = []  # no AI: the rule-based dashboard
+    response = await upload(client, as_("ana"), SAMPLE_CSV.read_bytes(), "orders.csv")
+    assert response.status_code == 201, response.text
+    return response.json()["dashboard"]
+
+
+@pytest.fixture
+async def two(client, as_, made):
+    response = await add(client, as_("ana"), made)
+    assert response.status_code == 200, response.text
+    return response.json()["dashboard"]
+
+
+async def edit(client, headers, dash, operations):
+    return await client.post(f"/dashboards/{dash['id']}/ops",
+                             json={"ops": operations, "base_version": dash["version"]},
+                             headers=headers)  # fmt: skip
+
+
+async def test_a_second_file_is_its_own_source_with_its_own_charts(made, two):
+    assert [s["key"] for s in two["sources"]] == ["s1", "s2"]
+    assert [s["file_name"] for s in two["sources"]] == ["orders.csv", "targets.csv"]
+    assert two["dataset"]["file_name"] == "orders.csv"  # the first file, as before
+    assert two["version"] == made["version"] + 1 and two["can_undo"]
+    added = [c for c in two["spec"]["charts"] if c["source"] == "s2"]
+    assert 1 <= len(added) <= 3
+    assert len(two["spec"]["charts"]) == len(made["spec"]["charts"]) + len(added)
+    assert all(c["source"] == "s1" for c in made["spec"]["charts"])
+
+
+async def test_each_chart_counts_its_own_file(client, as_, two):
+    ops_ = [{"op": "add_chart", "chart": {"source": "s2", "title": "Target", "type": "kpi",
+                                         "y": {"field": "Target", "agg": "sum"}}}]  # fmt: skip
+    dash = (await edit(client, as_("ana"), two, ops_)).json()["dashboard"]
+    kpi = dash["spec"]["charts"][-1]
+    data = (await client.get(f"/dashboards/{dash['id']}/data", headers=as_("ana"))).json()
+    assert data["charts"][kpi["id"]]["rows"] == [{"y": TARGET_TOTAL}]
+
+
+async def test_a_dashboard_filter_only_filters_charts_of_its_file(client, as_, two):
+    kpis = [
+        {"op": "add_chart", "chart": {"source": s, "title": t, "type": "kpi",
+                                      "y": {"field": f, "agg": "count"}}}
+        for s, t, f in (("s1", "Orders", "Order ID"), ("s2", "Targets", "Target"))
+    ]  # fmt: skip
+    dash = (await edit(client, as_("ana"), two, kpis)).json()["dashboard"]
+    west = [
+        {
+            "op": "add_filter",
+            "scope": "dashboard",
+            "filter": {"source": "s2", "field": "Region", "op": "in", "values": ["West"]},
+        }
+    ]
+    dash = (await edit(client, as_("ana"), dash, west)).json()["dashboard"]
+    orders, targets = dash["spec"]["charts"][-2:]
+    data = (await client.get(f"/dashboards/{dash['id']}/data", headers=as_("ana"))).json()
+    assert data["charts"][targets["id"]]["rows"] == [{"y": 3}]  # West's 3 months
+    assert data["charts"][orders["id"]]["rows"] == [{"y": 600}]  # the orders aren't filtered
+
+
+async def test_fields_are_checked_against_the_charts_own_file(client, as_, two):
+    wrong = [{"op": "add_chart", "chart": {"source": "s2", "title": "Sales", "type": "kpi",
+                                          "y": {"field": "Sales", "agg": "sum"}}}]  # fmt: skip
+    response = await edit(client, as_("ana"), two, wrong)
+    assert response.status_code == 422
+    assert "'Sales' is not a column" in response.json()["error"]["message"]
+    nowhere = [{"op": "set_source", "chart_id": "c1", "source": "s5"}]
+    response = await edit(client, as_("ana"), two, nowhere)
+    assert response.status_code == 422 and "no data source 's5'" in response.text
+    # c1 sums Sales: moving it to the targets file needs its fields there too.
+    moved = await edit(client, as_("ana"), two, [{"op": "set_source", "chart_id": "c1",
+                                                   "source": "s2"}])  # fmt: skip
+    assert moved.status_code == 422
+
+
+async def test_the_twbx_has_one_data_source_per_file(client, as_, two):
+    response = await client.post(f"/dashboards/{two['id']}/export", headers=as_("ana"))
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+        names = z.namelist()
+        assert "Data/Extracts/orders.hyper" in names and "Data/Extracts/targets.hyper" in names
+        twb_name = next(n for n in names if n.endswith(".twb"))
+        xml = z.read(twb_name)
+    assert validate.problems(xml) == []
+    from lxml import etree
+
+    root = etree.fromstring(xml)
+    sources = root.findall("datasources/datasource")
+    assert [d.get("caption") for d in sources] == ["orders", "targets"]
+    # Each sheet names the data source of its chart.
+    by_name = {d.get("caption"): d.get("name") for d in sources}
+    used = {w.find("table/view/datasource-dependencies").get("datasource")
+            for w in root.iterfind("worksheets/worksheet")}  # fmt: skip
+    assert used == set(by_name.values())
+    assert b'dbname="Data/Extracts/targets.hyper"' in xml
+
+
+def test_two_files_with_the_same_name_get_two_extracts(tmp_path):
+    from app.tableau_builder import ingest
+    from app.tableau_builder.profile import profile_parquet
+    from app.tableau_builder.tableau import build
+
+    files = []
+    for key, folder in (("s1", "a"), ("s2", "b")):
+        (tmp_path / folder).mkdir()
+        parquet = tmp_path / folder / "data.parquet"
+        ingest.to_parquet(SAMPLE_CSV.read_bytes(), "orders.csv", parquet)
+        files.append(build.DataFile(key, profile_parquet(parquet), parquet, "orders.csv"))
+    spec = rules.build(files[0].profile, "ds", "orders.csv")
+    spec.charts[1].source = "s2"
+    out = build.build_twbx(spec, files, target=tmp_path / "o.twbx")
+    with zipfile.ZipFile(out) as z:
+        assert sorted(n for n in z.namelist() if n.endswith(".hyper")) == [
+            "Data/Extracts/orders (2).hyper", "Data/Extracts/orders.hyper",
+        ]  # fmt: skip
+
+
+async def test_a_file_in_use_stays_and_the_first_file_always_stays(client, as_, two):
+    url = f"/dashboards/{two['id']}/files"
+    used = await client.delete(f"{url}/s2", headers=as_("ana"))
+    assert used.status_code == 409 and used.json()["error"]["code"] == "file_in_use"
+    first = await client.delete(f"{url}/s1", headers=as_("ana"))
+    assert first.status_code == 422 and first.json()["error"]["code"] == "first_file"
+    unknown = await client.delete(f"{url}/s4", headers=as_("ana"))
+    assert unknown.status_code == 404
+    # Undone, the charts are gone from the current version, but History can bring them back.
+    await client.post(f"/dashboards/{two['id']}/undo", headers=as_("ana"))
+    kept = await client.delete(f"{url}/s2", headers=as_("ana"))
+    assert kept.status_code == 409 and "earlier version" in kept.json()["error"]["message"]
+
+
+async def test_an_unused_file_can_be_removed(client, as_, platform, tmp_path):
+    platform.models = []
+    full = (await upload(client, as_("ana"), SAMPLE_CSV.read_bytes(), "orders.csv")).json()
+    dash = full["dashboard"]
+    # Fill the dashboard, so the added file gets no charts of its own.
+    room = 12 - len(dash["spec"]["charts"])
+    more = [{"op": "add_chart", "chart": {"title": f"K{i}", "type": "kpi",
+                                          "y": {"field": "Sales", "agg": "sum"}}}
+            for i in range(room)]  # fmt: skip
+    dash = (await edit(client, as_("ana"), dash, more)).json()["dashboard"]
+    dash = (await add(client, as_("ana"), dash)).json()["dashboard"]
+    assert [s["key"] for s in dash["sources"]] == ["s1", "s2"]
+    assert all(c["source"] == "s1" for c in dash["spec"]["charts"])
+    folders = sorted(p.name for p in (tmp_path / "storage").rglob("data.parquet"))
+    assert len(folders) == 2
+    removed = await client.delete(f"/dashboards/{dash['id']}/files/s2", headers=as_("ana"))
+    assert removed.status_code == 200, removed.text
+    assert [s["key"] for s in removed.json()["dashboard"]["sources"]] == ["s1"]
+    assert len(list((tmp_path / "storage").rglob("data.parquet"))) == 1
+
+
+async def test_only_the_owner_adds_files(client, as_, made):
+    other = await add(client, as_("bea"), made)
+    assert other.status_code == 404  # not shared with Bea: she can't see it
+    elsewhere = await add(client, as_("ana", org=ORG_B), made)
+    assert elsewhere.status_code == 404
+    await client.put(f"/dashboards/{made['id']}/sharing", json={"org": True, "user_ids": []},
+                     headers=as_("ana"))  # fmt: skip
+    shared = await add(client, as_("bea"), made)
+    assert shared.status_code == 403 and shared.json()["error"]["code"] == "read_only"
+
+
+async def test_a_stale_version_or_a_bad_file_adds_nothing(client, as_, made):
+    stale = await client.post(
+        f"/dashboards/{made['id']}/files", files={"file": ("t.csv", TARGETS.encode())},
+        data={"base_version": "7"}, headers=as_("ana"),
+    )  # fmt: skip
+    assert stale.status_code == 409
+    wrong = await add(client, as_("ana"), made, b"%PDF-1.4", name="report.pdf")
+    assert wrong.status_code == 415
+    dash = (await client.get(f"/dashboards/{made['id']}", headers=as_("ana"))).json()["dashboard"]
+    assert [s["key"] for s in dash["sources"]] == ["s1"] and dash["version"] == 1
+
+
+async def test_at_most_eight_files(client, as_, made):
+    dash = made
+    for n in range(7):
+        response = await add(client, as_("ana"), dash, name=f"t{n}.csv")
+        assert response.status_code == 200, response.text
+        dash = response.json()["dashboard"]
+    assert len(dash["sources"]) == 8
+    ninth = await add(client, as_("ana"), dash, name="t9.csv")
+    assert ninth.status_code == 422 and ninth.json()["error"]["code"] == "too_many_files"
+
+
+async def test_a_copy_has_its_own_copy_of_every_file(client, as_, two, tmp_path):
+    await client.put(f"/dashboards/{two['id']}/sharing", json={"org": True, "user_ids": []},
+                     headers=as_("ana"))  # fmt: skip
+    copy = (await client.post(f"/dashboards/{two['id']}/copy", headers=as_("bea"))).json()
+    copied = copy["dashboard"]
+    assert [s["file_name"] for s in copied["sources"]] == ["orders.csv", "targets.csv"]
+    assert {s["id"] for s in copied["sources"]}.isdisjoint({s["id"] for s in two["sources"]})
+    await client.delete(f"/dashboards/{two['id']}", headers=as_("ana"))
+    data = await client.get(f"/dashboards/{copied['id']}/data", headers=as_("bea"))
+    assert data.status_code == 200
+    assert len(list((tmp_path / "storage").rglob("data.parquet"))) == 2  # the copy's two
+
+
+async def test_deleting_the_dashboard_deletes_its_files(client, as_, two, tmp_path):
+    assert len(list((tmp_path / "storage").rglob("data.parquet"))) == 2
+    gone = await client.delete(f"/dashboards/{two['id']}", headers=as_("ana"))
+    assert gone.status_code == 204
+    assert list((tmp_path / "storage").rglob("data.parquet")) == []
+
+
+def test_old_specs_read_as_using_the_first_file():
+    spec = Spec.model_validate({"title": "Old", "dataset_id": "d",
+                                "filters": [{"field": "Region", "op": "in", "values": ["West"]}],
+                                "charts": [{"title": "Sales", "type": "kpi",
+                                            "y": {"field": "Sales", "agg": "sum"}}]})  # fmt: skip
+    assert spec.charts[0].source == "s1" and spec.filters[0].source == "s1"
+
+
+def test_the_ai_sees_every_file_by_key(tmp_path):
+    from tests.helpers import sample_parquet
+
+    _, profile = sample_parquet(tmp_path)
+    spec = rules.build(profile, "d", "orders.csv")
+    one = json.loads(ai.edit_text(spec, profile, "hi", None))
+    assert "profile" in one and "sources" not in one
+    target = {"name": "Target", "type": "number", "role": "measure", "nulls": 0, "distinct": 2,
+              "min": 1, "max": 2}  # fmt: skip
+    other = {"row_count": 2, "columns": [target]}
+    both = json.loads(ai.edit_text(spec, {"s1": profile, "s2": other}, "hi", None,
+                                   {"s1": "orders.csv", "s2": "targets.csv"}))  # fmt: skip
+    assert [(s["key"], s["file"]) for s in both["sources"]] == [
+        ("s1", "orders.csv"), ("s2", "targets.csv"),
+    ]  # fmt: skip
+    step = ai.edit_step(spec, {"s1": profile, "s2": other})
+    answer, problems = step.check(
+        {"reply": "Added the target.", "ops": [{"op": "add_chart", "chart": {
+            "source": "s2", "title": "Target", "type": "kpi",
+            "y": {"field": "Target", "agg": "sum"}}}]},
+        "",
+    )  # fmt: skip
+    assert problems == [] and answer.spec.charts[-1].source == "s2"
+    _, problems = step.check(
+        {"reply": "x", "ops": [{"op": "add_chart", "chart": {
+            "source": "s2", "title": "S", "type": "kpi", "y": {"field": "Sales", "agg": "sum"}}}]},
+        "",
+    )  # fmt: skip
+    assert problems and "'Sales' is not a column" in problems[0]
+
+
+def test_ops_take_one_profile_or_profiles_by_source(tmp_path):
+    from tests.helpers import sample_parquet
+
+    _, profile = sample_parquet(tmp_path)
+    spec = rules.build(profile, "d", "orders.csv")
+    title = [ops.SetTitle(op="set_title", chart_id=None, title="Same")]
+    assert ops.apply(spec, title, profile)[0] == ops.apply(spec, title, {"s1": profile})[0]
+
+
+async def test_leaving_or_closing_deletes_the_added_files_too(client, as_, signer, db, two):
+    from sqlalchemy import select
+
+    from app.tableau_builder.models import Dashboard, DashboardFile, Dataset
+    from tests.conftest import ORG_A, PEOPLE
+    from tests.test_platform import _send_event
+
+    await client.put(f"/dashboards/{two['id']}/sharing", json={"org": True, "user_ids": []},
+                     headers=as_("ana"))  # fmt: skip
+    copy = (await client.post(f"/dashboards/{two['id']}/copy", headers=as_("bea"))).json()
+    assert (await _send_event(client, signer, "user.deleted", PEOPLE["ana"])).status_code == 200
+    async with db() as session:
+        ids = [str(i) for i in (await session.scalars(select(Dashboard.id))).all()]
+        assert ids == [copy["dashboard"]["id"]]
+        assert len((await session.scalars(select(DashboardFile))).all()) == 1  # Bea's copy's
+        assert len((await session.scalars(select(Dataset))).all()) == 2
+    data = await client.get(f"/dashboards/{copy['dashboard']['id']}/data", headers=as_("bea"))
+    assert data.status_code == 200
+    assert (await _send_event(client, signer, "organization.deleted", ORG_A)).status_code == 200
+    async with db() as session:
+        assert (await session.scalars(select(DashboardFile))).all() == []

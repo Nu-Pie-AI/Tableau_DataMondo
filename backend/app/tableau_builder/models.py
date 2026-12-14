@@ -68,6 +68,27 @@ class Dashboard(Base):
     )
 
 
+class DashboardFile(Base):
+    """Another data file a dashboard uses, as its own data source (docs/spec.md section 3).
+
+    The dashboard's first file is ``dashboards.dataset_id`` (source "s1"); these are "s2" to
+    "s8", each a dataset of the same organization."""
+
+    __tablename__ = "dashboard_files"
+    __table_args__ = (UniqueConstraint("dashboard_id", "source_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[uuid.UUID] = org_column()
+    dashboard_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("dashboards.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    source_key: Mapped[str] = mapped_column(String(4), nullable=False)
+    created_at: Mapped[datetime] = created_column()
+
+
 class DashboardVersion(Base):
     __tablename__ = "dashboard_versions"
     __table_args__ = (UniqueConstraint("dashboard_id", "version"),)

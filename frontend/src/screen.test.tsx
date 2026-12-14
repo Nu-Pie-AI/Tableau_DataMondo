@@ -10,9 +10,9 @@ import { ModelPicker, modelName } from "./components/ChatPanel"
 import { when } from "./components/HistoryPanel"
 import { PersonRow, SharePanel, togglePerson } from "./components/SharePanel"
 import { Sketch, describeLayout } from "./components/Sketch"
-import { DataPanel, describeData, describeValues, filledText, health, percentFilled } from "./components/DataPanel"
-import { TYPES_MESSAGE, fileProblem } from "./components/DropZone"
-import { changeType, describeFilter, describeSource, filterTo, suggestions, typesFor, xFields } from "./logic"
+import { DataPanel, fileUses, describeData, describeValues, filledText, health, percentFilled } from "./components/DataPanel"
+import { TYPES_MESSAGE, fileProblem, filesProblem } from "./components/DropZone"
+import { changeType, describeFilter, describeSource, filterTo, moveToSource, sourceOf, suggestions, typesFor, xFields } from "./logic"
 import { flatScale, formatNumber, toVegaLite } from "./preview/vegalite"
 import type { Chart, Column, Dashboard, DashboardSummary, LayoutBox, Profile, Spec } from "./types"
 
@@ -125,7 +125,11 @@ describe("data panel", () => {
   test("the panel lists each column with its tag and use", () => {
     const spec = { spec_version: 1, title: "T", dataset_id: "d", grid: { columns: 12, row_height: 80 }, filters: [],
       charts: [chart()], theme: { palette: "tableau10", font_size: "normal" } } as Spec
-    const html = renderToStaticMarkup(<DataPanel profile={profile} spec={spec} onClose={() => {}} />)
+    const one = [{ id: "d", key: "s1", file_name: "orders.csv", sheet: null, sheets: [], row_count: 600, profile }]
+    const html = renderToStaticMarkup(<DataPanel sources={one} spec={spec} onClose={() => {}} />)
+    expect(html).toContain("orders.csv")
+    expect(html).not.toContain("Add a data file") // only the owner adds files
+    expect(html).not.toContain("its own data source") // one file: nothing to explain
     expect(html).toContain("6 columns, 600 rows: 6 ready")
     expect(html).toContain("Region")
     expect(html).toContain("in 1 chart")
@@ -361,5 +365,71 @@ describe("layout", () => {
     expect(html).toContain("What should change in this chart?")
     const plain = renderToStaticMarkup(<ChatPanel messages={[]} selectedTitle={null} busy={false} onSend={async () => true} />)
     expect(plain).not.toContain("Editing")
+  })
+})
+
+describe("several data files", () => {
+  const targets: Profile = {
+    row_count: 12,
+    columns: [
+      { name: "Region", type: "text", role: "dimension", nulls: 0, distinct: 4, min: null, max: null, top_values: [], geo: null },
+      { name: "Target", type: "number", role: "measure", nulls: 0, distinct: 12, min: 101, max: 403, top_values: [], geo: null },
+    ],
+  } as Profile
+  const sources = [
+    { id: "a", key: "s1", file_name: "orders.csv", sheet: null, sheets: [], row_count: 600, profile },
+    { id: "b", key: "s2", file_name: "targets.csv", sheet: null, sheets: [], row_count: 12, profile: targets },
+  ]
+  const spec = { spec_version: 1, title: "T", dataset_id: "d", grid: { columns: 12, row_height: 80 },
+    filters: [{ id: "f1", source: "s2", field: "Region", op: "in", values: ["West"] }],
+    charts: [chart(), { ...chart(), id: "c2", source: "s2", x: { field: "Region", date_part: null }, y: { field: "Target", agg: "sum" } }],
+    theme: { palette: "tableau10", font_size: "normal" } } as Spec
+
+  test("each chart reads its own file; old dashboards use the first", () => {
+    const dash = { dataset: sources[0], sources } as unknown as Dashboard
+    expect(sourceOf(dash, spec.charts[1]).file_name).toBe("targets.csv")
+    expect(sourceOf(dash, spec.charts[0]).file_name).toBe("orders.csv")
+    const old = { dataset: sources[0] } as unknown as Dashboard
+    expect(sourceOf(old, spec.charts[1]).key).toBe("s1")
+  })
+
+  test("moving a chart to another file keeps the fields it has, picks others, drops its own filters", () => {
+    const c = { ...chart(), filters: [{ id: "f9", field: "Category", op: "in" as const, values: ["Furniture"] }] }
+    expect(moveToSource(c, "s2", targets)).toEqual([
+      { op: "remove_filter", scope: "c1", filter_id: "f9" },
+      { op: "set_source", chart_id: "c1", source: "s2" },
+      { op: "set_field", chart_id: "c1", axis: "y", field: "Target", agg: "sum" },
+    ])
+    // The same column names carry over.
+    expect(moveToSource(spec.charts[1], "s1", profile)).toEqual([
+      { op: "set_source", chart_id: "c2", source: "s1" },
+      { op: "set_field", chart_id: "c2", axis: "y", field: "Sales", agg: "sum" },
+    ])
+  })
+
+  test("the Data panel lists every file and lets the owner add more", () => {
+    expect(fileUses(spec, "s2")).toBe(2)
+    expect(fileUses(spec, "s1")).toBe(1)
+    const html = renderToStaticMarkup(<DataPanel sources={sources} spec={spec} onAdd={() => {}} onRemove={() => {}} onClose={() => {}} />)
+    expect(html).toContain("orders.csv")
+    expect(html).toContain("targets.csv")
+    expect(html).toContain("Add a data file")
+    expect(html).toContain("Each file is its own data source in Tableau")
+    expect(html).not.toContain("Remove this file") // the first file always stays
+  })
+
+  test("chart settings offer the data files only when there are several", () => {
+    const many = renderToStaticMarkup(<ChartMenu chart={spec.charts[1]} profile={targets} sources={sources} clicked={undefined} busy={false} onOps={() => {}} onClose={() => {}} />)
+    expect(many).toContain("Data file")
+    expect(many).toContain("targets.csv")
+    const one = renderToStaticMarkup(<ChartMenu chart={spec.charts[0]} profile={profile} sources={sources.slice(0, 1)} clicked={undefined} busy={false} onOps={() => {}} onClose={() => {}} />)
+    expect(one).not.toContain("Data file")
+  })
+
+  test("several files can be dropped at once, up to eight", () => {
+    const file = (name: string) => new File(["a"], name)
+    expect(filesProblem([file("a.csv"), file("b.xlsx")])).toBeNull()
+    expect(filesProblem([file("a.csv"), file("b.pdf")])).toBe(`b.pdf: ${TYPES_MESSAGE}`)
+    expect(filesProblem(Array.from({ length: 9 }, (_, i) => file(`${i}.csv`)))).toContain("at most 8")
   })
 })

@@ -7,7 +7,7 @@ against the dataset profile in ``ops.py``.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -27,6 +27,12 @@ GRID_COLUMNS = 12
 MAX_HEIGHT = 8
 MAX_CHARTS = 12
 MAX_TITLE = 80
+# A dashboard can use several data files, each its own data source (docs/spec.md section 5.2).
+# A source is named by a key, "s1" to "s8"; "s1" is the file the dashboard was made from, so
+# specs written before there were sources still read as using it.
+MAX_SOURCES = 8
+FIRST_SOURCE = "s1"
+SOURCE_KEY = r"^s[1-8]$"
 
 # Tableau 10, the palette Tableau uses by default. The preview and the workbook share it.
 PALETTES: dict[str, list[str]] = {
@@ -70,6 +76,8 @@ class Position(Strict):
 
 class Filter(Strict):
     id: str = Field(default="", max_length=10)
+    # A dashboard filter applies to the charts of this source; a chart's filter to its chart.
+    source: str = Field(default=FIRST_SOURCE, pattern=SOURCE_KEY)
     field: str = Field(min_length=1, max_length=200)
     op: Literal["in", "not_in", "between", "last_n"]
     values: list[str | int | float | bool] | None = Field(default=None, max_length=50)
@@ -81,6 +89,7 @@ class Filter(Strict):
 
 class Chart(Strict):
     id: str = Field(default="", max_length=10)
+    source: str = Field(default=FIRST_SOURCE, pattern=SOURCE_KEY)
     title: str = Field(min_length=1, max_length=MAX_TITLE)
     type: ChartType
     x: XEncoding | None = None
@@ -112,6 +121,18 @@ class Spec(Strict):
 
     def chart(self, chart_id: str) -> Chart | None:
         return next((c for c in self.charts if c.id == chart_id), None)
+
+
+def as_profiles(profiles: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Profiles by source key. One profile on its own is the first source's."""
+    return {FIRST_SOURCE: profiles} if "columns" in profiles else profiles
+
+
+def next_source_key(taken: list[str]) -> str | None:
+    for n in range(1, MAX_SOURCES + 1):
+        if f"s{n}" not in taken:
+            return f"s{n}"
+    return None
 
 
 def empty_spec(dataset_id: str, title: str = "Dashboard") -> Spec:
