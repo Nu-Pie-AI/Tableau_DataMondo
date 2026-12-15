@@ -19,7 +19,7 @@ import { ChatPanel } from "./components/ChatPanel"
 import { DropZone, filesProblem } from "./components/DropZone"
 import { HistoryPanel } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
-import { describeFilter, sourceOf, suggestions } from "./logic"
+import { GRID_GAP_PX, describeFilter, pageStarts, sourceOf, suggestions } from "./logic"
 import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Explanation, Op } from "./types"
 
 type Load<T> = { data?: T; error?: Error; loading: boolean; reload: () => void }
@@ -637,6 +637,16 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
             </p>
           )}
           <div className="grid" style={{ gridTemplateRows: `repeat(${rows}, ${spec.grid.row_height}px)` }}>
+            {pageStarts(spec).map((row, i) => (
+              <div
+                key={`page-${row}`}
+                className="page-break"
+                style={{ top: row * (spec.grid.row_height + GRID_GAP_PX) - GRID_GAP_PX / 2 }}
+                title="The Tableau workbook puts the charts below on their own dashboard tab, so none is squeezed."
+              >
+                <span>Tableau page {i + 2}</span>
+              </div>
+            ))}
             {spec.charts.map((c) => (
               <ChartCard
                 key={c.id}

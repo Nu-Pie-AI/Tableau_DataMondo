@@ -176,3 +176,28 @@ export function suggestions(profile: Profile, spec: Spec, selected: Chart | null
   if (avg) out.push(`Add a number for the average ${avg.name}`)
   return out.slice(0, MAX_SUGGESTIONS)
 }
+
+/** The preview's gap between cards (styles.css .grid) and the height of one Tableau page:
+ * the same numbers the workbook uses (backend tableau/twb.py GRID_GAP_PX, PAGE_PX). */
+export const GRID_GAP_PX = 12
+export const PAGE_PX = 760
+
+/** Where the Tableau workbook starts a new dashboard page: the grid rows, cut between rows of
+ * charts so a page is at most PAGE_PX high (backend tableau/twb.py pages). */
+export function pageStarts(spec: Pick<Spec, "charts" | "grid">): number[] {
+  const boxes = spec.charts.flatMap((c) => (c.position ? [c.position] : []))
+  const rows = Math.max(1, ...boxes.map((p) => p.row + p.h))
+  const limit = Math.max(1, Math.floor(PAGE_PX / (spec.grid.row_height + GRID_GAP_PX)))
+  const lines = new Set(boxes.flatMap((p) => [p.row, p.row + p.h]))
+  const crossed = new Set(boxes.flatMap((p) => Array.from({ length: Math.max(0, p.h - 1) }, (_, i) => p.row + 1 + i)))
+  const cuts = [...[...lines].filter((l) => l > 0 && l < rows && !crossed.has(l)).sort((a, b) => a - b), rows]
+  const starts: number[] = []
+  let start = 0
+  while (start < rows) {
+    const fitting = cuts.filter((c) => c > start && c <= start + limit)
+    const end = fitting.length ? fitting[fitting.length - 1] : cuts.find((c) => c > start)!
+    if (end < rows) starts.push(end)
+    start = end
+  }
+  return starts
+}

@@ -43,11 +43,17 @@ FORMAT_FEATURES = (
     "WindowsPersistSimpleIdentifiers",
 )
 SOURCE_BUILD = "0.0.0 (0000.0.0.0)"
-# The dashboard sizes itself to the window ("Automatic" in Tableau): charts are tiled in rows
-# and columns that share the space. Pies can't follow (see PIE_DIAMETERS), so they are sized
-# for a small window: a laptop's dashboard area in Tableau Desktop.
-REFERENCE_WIDTH = 1200
-REFERENCE_HEIGHT = 700
+# A grid row in the workbook is the spec's row height plus the preview's gap between cards, so
+# each chart gets the height it has on screen. A dashboard taller than one screen is cut into
+# pages, one Tableau dashboard tab each ("Title", "Title (2)", ...), between rows of charts: a
+# page is at most PAGE_PX high, or one band of charts that can't be cut. Each page fills the
+# window ("Automatic"). Squeezing every chart into one window crushed them: bars with no room
+# to draw, overlapping labels.
+GRID_GAP_PX = 12  # frontend/src/styles.css .grid gap
+PAGE_PX = 760
+REFERENCE_WIDTH = 1200  # the width pies and fixed columns are sized for
+# Chart titles as the preview shows them (14 px semibold), not Tableau's large light default.
+TITLE_RUN = {"bold": "true", "fontsize": "11"}
 ZONE_SCALE = 100_000  # zone x, y, w, h are in 1/100000 of the dashboard
 HYPER_TABLE = "[Extract].[Extract]"
 
@@ -83,8 +89,8 @@ ZOOM = {"table": "fit-width"}
 # Tableau draws a pie at a fixed size, not fitted to its zone: size 1 is a small circle. Pie
 # diameters measured in Tableau Desktop 2026.3 (dashboard image exports) for the mark's "size":
 # not linear, so the size for a diameter is read off these points. Each pie gets the size that
-# fills 85% of the room under its zone's title when the dashboard is REFERENCE_WIDTH x
-# REFERENCE_HEIGHT; a bigger window leaves room to spare.
+# fills 85% of the room under its zone's title when the dashboard is REFERENCE_WIDTH wide; a
+# wider window leaves room to spare.
 PIE_DIAMETERS = ((0.79, 65), (1.7, 230), (2.0, 270), (2.4, 325))  # (size, px)
 PIE_FILL = 0.85
 # The heatmap's color ramp, low to high: Tableau's Blue-Teal ends. Written into the sheet so
@@ -387,7 +393,7 @@ def pie_size(spec: Spec, chart: Chart) -> str:
     p = chart.position
     assert p is not None
     width = p.w * REFERENCE_WIDTH / spec.grid.columns - LEGEND_PX  # a pie has a legend
-    height = p.h * REFERENCE_HEIGHT / _grid_rows(spec) - PIE_TITLE_PX
+    height = p.h * row_px(spec) - PIE_TITLE_PX
     size = _size_for_diameter(PIE_FILL * min(width, height))
     low, high = PIE_SIZES
     return f"{min(max(size, low), high):.2f}"
@@ -400,7 +406,7 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     ws = _sub(parent, "worksheet", {"name": name})
     layout = _sub(ws, "layout-options")
     title = _sub(_sub(layout, "title"), "formatted-text")
-    _sub(title, "run", text=chart.title)
+    _sub(title, "run", TITLE_RUN, text=chart.title)
     table = _sub(ws, "table")
     view = _sub(table, "view")
     _sub(_sub(view, "datasources"), "datasource", {"caption": caption, "name": ds})
@@ -490,6 +496,39 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
 # ---- Dashboard -------------------------------------------------------------------------------
 
 
+def row_px(spec: Spec) -> int:
+    """One grid row in the workbook, in pixels: the row and the gap under it."""
+    return spec.grid.row_height + GRID_GAP_PX
+
+
+def pages(spec: Spec) -> list[tuple[int, int]]:
+    """The dashboard's pages as (first grid row, end row), cut between rows of charts so each
+    is at most PAGE_PX high (a band of charts taller than that is a page of its own)."""
+    rows = _grid_rows(spec)
+    limit = max(1, PAGE_PX // row_px(spec))
+    boxes = [(p.col, p.row, p.w, p.h) for c in spec.charts if (p := c.position) is not None]
+    cuts = [*_cuts(boxes, 0, rows, horizontal=True), rows]
+    out, start = [], 0
+    while start < rows:
+        fitting = [c for c in cuts if start < c <= start + limit]
+        end = fitting[-1] if fitting else next(c for c in cuts if c > start)
+        out.append((start, end))
+        start = end
+    return out
+
+
+def _page_spec(spec: Spec, start: int, end: int) -> Spec:
+    """The charts on one page, moved up to its top."""
+    charts = [
+        c.model_copy(
+            update={"position": c.position.model_copy(update={"row": c.position.row - start})}
+        )
+        for c in spec.charts
+        if c.position is not None and start <= c.position.row < end
+    ]
+    return spec.model_copy(update={"charts": charts})
+
+
 def _grid_rows(spec: Spec) -> int:
     return max((c.position.row + c.position.h for c in spec.charts if c.position), default=1)
 
@@ -529,7 +568,7 @@ class _Tiler:
         self.legends = legends or {}
         self.columns = spec.grid.columns
         self.rows = _grid_rows(spec)
-        self.row_px = spec.grid.row_height
+        self.row_px = row_px(spec)
         self.col_px = REFERENCE_WIDTH // spec.grid.columns
         self.names = names
         self.charts = {c.id: c.position for c in spec.charts if c.position is not None}
@@ -648,9 +687,8 @@ class _Tiler:
 
 
 def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
-               legends: dict[str, str | None]) -> str:  # fmt: skip
-    """A dashboard that fills the window, laid out like the preview's grid (see _Tiler)."""
-    title = sheet_name(spec.title, set(names.values()))
+               legends: dict[str, str | None], title: str) -> str:  # fmt: skip
+    """One page: a dashboard that fills the window, laid out like the grid (see _Tiler)."""
     dash = _sub(parent, "dashboard", {"name": title})
     _sub(dash, "style")
     _sub(dash, "size", {"sizing-mode": "automatic"})
@@ -695,6 +733,9 @@ def build_twb(
         "workbook",
         {
             "source-build": SOURCE_BUILD,
+            # Numbers group as the preview shows them (23,640,042), whatever the computer's
+            # own locale (an Indian one shows 2,36,40,042).
+            "locale": "en_US",
             "source-platform": "win",
             "version": WORKBOOK_VERSION,
         },  # fmt: skip
@@ -719,17 +760,25 @@ def build_twb(
         for chart in spec.charts
     }  # fmt: skip
     dashboards = _sub(root, "dashboards")
-    dashboard = _dashboard(dashboards, spec, names, legends)
+    taken = set(names.values())
+    first = sheet_name(spec.title, taken)
+    page_specs = [_page_spec(spec, start, end) for start, end in pages(spec)]
+    titles: list[str] = []
+    for n, page in enumerate(page_specs, start=1):
+        title = first if n == 1 else sheet_name(f"{spec.title} ({n})", taken | set(titles))
+        titles.append(_dashboard(dashboards, page, names, legends, title))
+    dashboard = titles[0]
 
     windows = _sub(root, "windows", {"source-height": 30})
-    window = _sub(windows, "window", {"class": "dashboard", "maximized": "true",
-                                      "name": dashboard})  # fmt: skip
-    viewpoints = _sub(window, "viewpoints")
-    for chart in spec.charts:
-        vp = _sub(viewpoints, "viewpoint", {"name": names[chart.id]})
-        _sub(vp, "zoom", {"type": ZOOM.get(chart.type, "entire-view")})
-    _sub(window, "active", {"id": -1})
-    _sub(window, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "window", dashboard)})
+    for title, page in zip(titles, page_specs, strict=True):
+        window = _sub(windows, "window", {"class": "dashboard", "maximized": "true",
+                                          "name": title})  # fmt: skip
+        viewpoints = _sub(window, "viewpoints")
+        for chart in page.charts:
+            vp = _sub(viewpoints, "viewpoint", {"name": names[chart.id]})
+            _sub(vp, "zoom", {"type": ZOOM.get(chart.type, "entire-view")})
+        _sub(window, "active", {"id": -1})
+        _sub(window, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "window", title)})
     for chart in spec.charts:
         w = _sub(windows, "window", {"class": "worksheet", "hidden": "true",
                                      "name": names[chart.id]})  # fmt: skip

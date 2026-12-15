@@ -296,21 +296,28 @@ def test_a_pie_is_sized_to_fill_its_zone(sample):
             update={"col": 0, "row": 12, "w": 12, "h": 4})})  # fmt: skip
         return twb.pie_size(spec.model_copy(update={"charts": [moved, tall]}), moved)
 
-    # A 6 x 4 pie in a 16-row dashboard sized for 1200 x 700 (600 px wide less a 140 px
-    # legend, 175 px high less its title): a 106 px pie (85% of 125),
-    # between the measured 65 px (size 0.79) and 230 px (size 1.7).
-    assert sized(col=0, row=0, w=6, h=4) == "1.02"
+    # A 6 x 4 pie, 1200 px wide: 600 px less a 140 px legend wide, and as high as on screen
+    # (4 rows of 80 px plus the 12 px gaps, 368 px, less 50 for its title): a 270 px pie (85% of
+    # 318), the measured size 2.0.
+    assert sized(col=0, row=0, w=6, h=4) == "2.00"
     # Measured points come back exactly.
     assert twb._size_for_diameter(230) == pytest.approx(1.7)
     assert twb._size_for_diameter(325) == pytest.approx(2.4)
     # A bigger zone gets a bigger pie; the narrow side decides; within bounds.
-    assert float(sized(col=0, row=0, w=12, h=12)) > 1.02
+    assert float(sized(col=0, row=0, w=6, h=6)) > 2.0
     assert sized(col=0, row=0, w=12, h=12) == sized(col=0, row=0, w=10, h=12)
     assert sized(col=0, row=0, w=1, h=1) == "0.50"
 
 
 def _layout(spec, profile):
-    xml, names, _ = twb.build_twb(spec, profile, caption="o", hyper_path="Data/Extracts/o.hyper")
+    """The first dashboard, with paging off: these tests are about tiling one page."""
+    page_px, twb.PAGE_PX = twb.PAGE_PX, 100_000
+    try:
+        xml, names, _ = twb.build_twb(
+            spec, profile, caption="o", hyper_path="Data/Extracts/o.hyper"
+        )
+    finally:
+        twb.PAGE_PX = page_px
     assert validate.problems(xml) == []
     dash = etree.fromstring(xml).find("dashboards/dashboard")
     return dash, names
@@ -338,13 +345,13 @@ def test_the_dashboard_fills_the_window_with_tiled_rows_and_columns(sample):
     assert sorted(z.get("name") for z in zones if z.get("name") and not z.get("type-v2")) == (
         sorted(names.values())
     )
-    # A KPI row of fixed height (2 grid rows of 80 px) above the chart rows, which share the
-    # rest evenly; charts side by side share their row evenly.
+    # A KPI row of fixed height (2 grid rows of 80 px plus their 12 px gaps) above the chart
+    # rows, which share the rest evenly; charts side by side share their row evenly.
     names_of = lambda zone: [_tree(z) for z in zone]  # noqa: E731
     top = dash.find("zones/zone/zone")
     assert top.get("param") == "vert" and top.get("layout-strategy-id") is None
     kpis, charts = list(top)
-    assert (kpis.get("is-fixed"), kpis.get("fixed-size")) == ("true", "160")
+    assert (kpis.get("is-fixed"), kpis.get("fixed-size")) == ("true", "184")
     assert kpis.get("layout-strategy-id") == "distribute-evenly" and len(names_of(kpis)) == 3
     assert charts.get("layout-strategy-id") == "distribute-evenly"
     assert all(row.get("layout-strategy-id") == "distribute-evenly" for row in charts)
@@ -373,10 +380,10 @@ def test_gaps_become_blank_zones(sample):
     dash, names = _layout(spec, profile)
     a, b, c = (names[ch.id] for ch in spec.charts)
     assert _tree(dash.find("zones/zone/zone")) == ("vert", [("horz", [a, "empty", b]), c])
-    # Unequal parts: the 2-row band keeps 160 px; the 4-column parts share the row evenly.
+    # Unequal parts: the 2-row band keeps 184 px (2 x 92); the 4-column parts share the row evenly.
     top = dash.find("zones/zone/zone")
     band = top[0]
-    assert (band.get("is-fixed"), band.get("fixed-size")) == ("true", "160")
+    assert (band.get("is-fixed"), band.get("fixed-size")) == ("true", "184")
     assert band.get("layout-strategy-id") == "distribute-evenly"
 
 
@@ -438,3 +445,41 @@ def test_the_heatmap_uses_the_previews_color_ramp(sample):
     assert tuple(c.text for c in ramp.find("color-palette")) == twb.HEAT_RAMP
     preview = (Path(__file__).parents[2] / "frontend/src/preview/vegalite.ts").read_text("utf-8")
     assert all(color in preview for color in twb.HEAT_RAMP)
+
+
+def test_a_tall_dashboard_is_cut_into_pages_between_rows_of_charts(sample):
+    _, profile = sample
+    base = rules.build(profile, "ds-1", "orders.csv")
+    kpi = next(c for c in base.charts if c.type == "kpi")
+    bar = next(c for c in base.charts if c.type != "kpi")
+
+    def at(chart, cid, row, h, col=0, w=12):
+        pos = chart.position.model_copy(update={"col": col, "row": row, "w": w, "h": h})
+        return chart.model_copy(update={"id": cid, "title": cid, "position": pos})
+
+    # 92 px a row (80 + 12 gap), 760 px a page: at most 8 rows. KPIs (2 rows) and two 4-row
+    # bands (rows 2-9) can't all fit; the cut falls between the charts, never through one.
+    spec = base.model_copy(update={"charts": [
+        at(kpi, "k", 0, 2, w=3), at(bar, "a", 2, 4, w=6), at(bar, "b", 2, 4, col=6, w=6),
+        at(bar, "c", 6, 4), at(bar, "d", 10, 4), at(bar, "tall", 14, 10),
+    ]})  # fmt: skip
+    assert twb.pages(spec) == [(0, 6), (6, 14), (14, 24)]
+    xml, names, first = twb.build_twb(
+        spec, profile, caption="o", hyper_path="Data/Extracts/o.hyper"
+    )
+    assert validate.problems(xml) == []
+    root = etree.fromstring(xml)
+    dashes = root.findall("dashboards/dashboard")
+    title = spec.title
+    assert [d.get("name") for d in dashes] == [title, f"{title} (2)", f"{title} (3)"]
+    assert first == title
+    on = [sorted(z.get("name") for z in d.iter("zone") if z.get("name")) for d in dashes]
+    assert on == [["a", "b", "k"], ["c", "d"], ["tall"]]
+    # Each page fills the window and has its own tab.
+    assert all(d.find("size").get("sizing-mode") == "automatic" for d in dashes)
+    tabs = [w.get("name") for w in root.iterfind("windows/window") if w.get("class") == "dashboard"]
+    assert tabs == [d.get("name") for d in dashes]
+    # Numbers group the US way whatever the computer's locale; titles are bold and small.
+    assert root.get("locale") == "en_US"
+    run = root.find("worksheets/worksheet/layout-options/title/formatted-text/run")
+    assert (run.get("bold"), run.get("fontsize")) == ("true", "11")

@@ -624,3 +624,13 @@ describe("number formats and moving charts between files", () => {
     ])
   })
 })
+
+describe("Tableau pages", () => {
+  test("the preview marks where the workbook starts a new page, between rows of charts", async () => {
+    const { pageStarts } = await import("./logic")
+    const at = (row: number, h: number, col = 0, w = 12) => ({ position: { row, h, col, w } })
+    const charts = [at(0, 2, 0, 3), at(2, 4, 0, 6), at(2, 4, 6, 6), at(6, 4), at(10, 4), at(14, 10)]
+    expect(pageStarts({ charts, grid: { columns: 12, row_height: 80 } } as never)).toEqual([6, 14])
+    expect(pageStarts({ charts: charts.slice(0, 3), grid: { columns: 12, row_height: 80 } } as never)).toEqual([])
+  })
+})
