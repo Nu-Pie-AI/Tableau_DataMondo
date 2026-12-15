@@ -232,38 +232,59 @@ textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid v
 .continue-text { display: grid; gap: 2px; }
 .continue-title { font-size: 14px; font-weight: 600; }
 
-.composer-wrap { display: grid; gap: 14px; }
-.composer {
-  border: 1px solid var(--line-strong); border-radius: 18px; background: var(--bg); overflow: hidden;
-  box-shadow: 0 1px 2px rgb(16 24 40 / 0.04), 0 8px 24px rgb(16 24 40 / 0.05); transition: border-color 0.15s;
+/* The start box: 1, your data; 2, what it should show (optional); then Build. Its own class
+   names: "composer" is the editor's chat box. */
+.starter-wrap { display: grid; gap: 12px; width: 100%; max-width: 760px; }
+.starter {
+  display: grid; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); overflow: hidden;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.04), 0 8px 24px rgb(16 24 40 / 0.05); transition: border-color 0.15s, box-shadow 0.15s;
 }
-.composer.over, .composer:focus-within { border-color: var(--signal); }
-.composer-files { padding: 14px 14px 0; }
-.drop-strip {
-  display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; text-align: left; font-size: 14px; color: var(--text);
-  border: 1.5px dashed color-mix(in oklab, var(--signal) 45%, var(--line-strong)); border-radius: 12px;
-  background: color-mix(in oklab, var(--signal) 5%, var(--bg)); cursor: pointer;
+.starter.over { border-color: var(--signal); box-shadow: 0 0 0 3px color-mix(in oklab, var(--signal) 20%, transparent); }
+.starter-step { display: grid; gap: 10px; padding: 18px 20px; }
+.starter-step + .starter-step { border-top: 1px solid var(--line); }
+.step-label { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.step-num {
+  display: grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  background: color-mix(in oklab, var(--signal) 16%, var(--bg)); color: var(--accent-text);
 }
-.drop-strip > svg { flex: none; color: var(--signal); }
-.drop-strip strong { font-weight: 600; }
-.drop-strip:hover { background: color-mix(in oklab, var(--signal) 9%, var(--bg)); }
+.step-note { margin-left: auto; font-size: 12px; font-weight: 400; }
+.drop-area {
+  display: flex; align-items: center; gap: 14px; width: 100%; padding: 16px; text-align: left; color: var(--text); font-size: 14px;
+  border: 1.5px dashed var(--line-strong); border-radius: 12px; background: var(--bg-sunk); cursor: pointer; transition: border-color 0.15s, background 0.15s;
+}
+.drop-area:hover, .starter.over .drop-area { border-color: var(--signal); background: color-mix(in oklab, var(--signal) 6%, var(--bg)); }
+.drop-area-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 10px; background: color-mix(in oklab, var(--signal) 14%, var(--bg)); color: var(--accent-text); }
+.drop-area-text { display: grid; gap: 2px; }
+.drop-area-text strong { font-weight: 600; }
+.drop-area .link { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
 .attached { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.attached-file { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-sunk); }
-.attached-ext { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 0 4px; border-radius: 7px; background: color-mix(in oklab, var(--signal) 14%, var(--bg)); color: var(--accent-text); font-size: 10px; font-weight: 700; }
+.attached-file { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-sunk); }
+.attached-ext { display: grid; place-items: center; min-width: 34px; height: 32px; padding: 0 4px; border-radius: 7px; background: color-mix(in oklab, var(--signal) 14%, var(--bg)); color: var(--accent-text); font-size: 10px; font-weight: 700; }
 .attached-text { display: grid; }
 .attached-name { font-size: 13px; font-weight: 600; }
-.composer textarea {
-  display: block; width: 100%; min-height: 96px; padding: 16px 18px 8px; border: 0; outline: 0; resize: none;
-  font: inherit; font-size: 16px; line-height: 1.55; color: var(--text); background: transparent;
+.add-file {
+  display: inline-flex; align-items: center; gap: 6px; height: 46px; padding: 0 12px; border: 1.5px dashed var(--line-strong); border-radius: 10px;
+  background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer;
 }
-.composer textarea::placeholder { color: var(--muted); }
-.composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px 12px; }
-.composer-hint { flex: 1 1 auto; min-width: 0; }
+.add-file:hover { border-color: var(--signal); color: var(--text); }
+.starter-text {
+  display: block; width: 100%; min-height: 84px; padding: 10px 12px; resize: vertical;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--bg-sunk); color: var(--text);
+  font: inherit; font-size: 15px; line-height: 1.5; transition: border-color 0.15s, background 0.15s;
+}
+.starter-text:focus { outline: none; border-color: var(--signal); background: var(--bg); }
+.starter-text::placeholder { color: var(--muted); }
+.starter-try { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.try-pill {
+  height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg);
+  color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.try-pill:hover { border-color: var(--signal); background: color-mix(in oklab, var(--signal) 6%, var(--bg)); }
+.starter-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--line); background: var(--bg-sunk); }
+.starter-foot p { margin: 0; flex: 1 1 260px; }
 .composer-progress { display: inline-flex; align-items: center; gap: 8px; color: var(--text); }
 .build-btn { height: 40px; padding: 0 16px; font-size: 14px; }
-.build-btn:disabled { background: var(--bg-sunk); border-color: var(--line); color: var(--muted); opacity: 1; }
-.ideas { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.ideas .idea { height: 34px; font-size: 13px; font-weight: 400; }
+.build-btn:disabled { background: var(--bg); border-color: var(--line); color: var(--muted); opacity: 1; }
 
 .library { display: grid; gap: 20px; }
 .library-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }

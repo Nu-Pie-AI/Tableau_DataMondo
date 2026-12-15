@@ -64,14 +64,21 @@ export function Composer({ busy, progress, error, onBuild, attached, onAttached,
   const ready = attached.length > 0 && !busy
 
   return (
-    <section className="composer-wrap" aria-label="New dashboard">
+    <section className="starter-wrap" aria-label="New dashboard">
       <div
-        className={`composer${over ? " over" : ""}`}
+        className={`starter${over ? " over" : ""}`}
         onDragOver={(e) => (e.preventDefault(), setOver(true))}
         onDragLeave={() => setOver(false)}
         onDrop={drop}
       >
-        <div className="composer-files">
+        <div className="starter-step">
+          <p className="step-label">
+            <span className="step-num">1</span> Your data
+            <span className="muted step-note">
+              Up to {MAX_FILES} files, {MAX_MB}
+              {"\u00a0"}MB each
+            </span>
+          </p>
           {attached.length > 0 ? (
             <ul className="attached" aria-label="Attached files">
               {attached.map((f, i) => (
@@ -81,7 +88,10 @@ export function Composer({ busy, progress, error, onBuild, attached, onAttached,
                   </span>
                   <span className="attached-text">
                     <span className="attached-name">{f.name}</span>
-                    <span className="muted small">{fileSize(f.size)}</span>
+                    <span className="muted small">
+                      {fileSize(f.size)}
+                      {i === 0 && attached.length > 1 ? " · main file" : ""}
+                    </span>
                   </span>
                   <button
                     type="button"
@@ -94,51 +104,71 @@ export function Composer({ busy, progress, error, onBuild, attached, onAttached,
                   </button>
                 </li>
               ))}
+              {attached.length < MAX_FILES && (
+                <li>
+                  <button type="button" className="add-file" disabled={busy} onClick={() => input.current?.click()}>
+                    <Icon name="plus" size={14} /> Add a file
+                  </button>
+                </li>
+              )}
             </ul>
           ) : (
-            <button type="button" className="drop-strip" disabled={busy} onClick={() => input.current?.click()}>
-              <Icon name="upload" size={20} />
-              <span>
-                <strong>Drop data files</strong> or click to browse. CSV, TSV / TXT, Excel, OpenDocument, JSON, Parquet, up to {MAX_MB}
-                {"\u00a0"}MB each.
+            <button type="button" className="drop-area" disabled={busy} onClick={() => input.current?.click()}>
+              <span className="drop-area-icon">
+                <Icon name="upload" size={20} />
+              </span>
+              <span className="drop-area-text">
+                <span>
+                  <strong>Drop data files here</strong> or <span className="link">browse</span>
+                </span>
+                <span className="muted small">CSV, TSV / TXT, Excel, OpenDocument, JSON, Parquet. Each file becomes a data source.</span>
               </span>
             </button>
           )}
         </div>
-        <label htmlFor="describe" className="sr-only">
-          Describe the dashboard you want (optional)
-        </label>
-        <textarea
-          id="describe"
-          ref={box}
-          rows={3}
-          value={text}
-          disabled={busy}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && ready) onBuild(attached, text.trim())
-          }}
-          placeholder="Describe the dashboard you want (optional), e.g. monthly revenue by region with a filter for product category and a top 10 customers table"
-        />
-        <div className="composer-bar">
-          <button type="button" className="btn" disabled={busy || attached.length >= MAX_FILES} onClick={() => input.current?.click()}>
-            <Icon name="attach" size={16} /> Attach data
-          </button>
-          <span className="muted small composer-hint">
+
+        <div className="starter-step">
+          <label className="step-label" htmlFor="describe">
+            <span className="step-num">2</span> What should it show?
+            <span className="muted step-note">Optional</span>
+          </label>
+          <textarea
+            id="describe"
+            className="starter-text"
+            ref={box}
+            rows={3}
+            value={text}
+            disabled={busy}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && ready) onBuild(attached, text.trim())
+            }}
+            aria-describedby="describe-help"
+            placeholder="e.g. Monthly revenue by region, a filter for product category, and a top 10 customers table"
+          />
+          <div className="starter-try">
+            <span className="muted small">Try:</span>
+            {Object.entries(IDEAS).map(([label, ask]) => (
+              <button key={label} type="button" className="try-pill" disabled={busy} onClick={() => (setText(ask), box.current?.focus())}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="starter-foot">
+          <p className="muted small" id="describe-help">
             {busy ? (
               <span className="composer-progress" role="status">
                 <span className="spinner" aria-hidden="true" /> {progress ?? "Reading the file…"}
               </span>
+            ) : text.trim() ? (
+              "We draft the dashboard from your data, then the assistant changes it to match your description."
             ) : (
-              attached.length ? "Each file becomes a data source in the same dashboard." : "Attach a data file to build. Each file becomes a data source."
+              "We draft the dashboard from your data. You can change it by chatting or clicking."
             )}
-          </span>
-          <button
-            type="button"
-            className="btn btn-primary build-btn"
-            disabled={!ready}
-            onClick={() => onBuild(attached, text.trim())}
-          >
+          </p>
+          <button type="button" className="btn btn-primary build-btn" disabled={!ready} onClick={() => onBuild(attached, text.trim())}>
             Build dashboard <Icon name="arrow" size={16} />
           </button>
         </div>
@@ -159,14 +189,6 @@ export function Composer({ busy, progress, error, onBuild, attached, onAttached,
           {error}
         </p>
       )}
-      <div className="ideas">
-        <span className="muted small">Start from:</span>
-        {Object.entries(IDEAS).map(([label, ask]) => (
-          <button key={label} type="button" className="btn idea" disabled={busy} onClick={() => (setText(ask), box.current?.focus())}>
-            {label}
-          </button>
-        ))}
-      </div>
     </section>
   )
 }
