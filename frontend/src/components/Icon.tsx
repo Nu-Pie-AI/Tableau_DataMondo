@@ -20,6 +20,18 @@ const PATHS = {
   chat: "M5 5h14v10H10l-5 4z",
   grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   plus: "M12 5v14M5 12h14",
+  more: "M6 12h.01M12 12h.01M18 12h.01",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+  undock: "M14 4h6v6M20 4l-8 8M10 5H5v14h14v-5",
+  dock: "M4 4h16v16H4zM9.5 4v16",
+  collapse: "M15 18l-6-6 6-6M5 5v14",
+  expand: "M9 18l6-6-6-6M19 5v14",
+  sparkle: "M12 4l1.8 4.6L18.5 10l-4.7 1.6L12 16l-1.8-4.4L5.5 10l4.7-1.4zM18.5 15.5l.8 2 2 .7-2 .8-.8 2-.7-2-2-.8 2-.7z",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  stack: "M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4",
+  formula: "M5 5h14v14H5zM8.5 9h7M8.5 12.5h7M8.5 16h3",
+  settings: "M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4",
+  eye: "M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
 } as const
 
 export type IconName = keyof typeof PATHS

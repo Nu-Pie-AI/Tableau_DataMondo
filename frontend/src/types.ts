@@ -20,7 +20,18 @@ export type Column = {
   max: string | number | null
   top_values: { value: string | number | boolean; count: number }[] | null
   geo: "country" | "state" | null
+  /** Field settings (docs/spec.md section 5.5): the name shown, hidden, default aggregation, format. */
+  label?: string
+  hidden?: boolean
+  default_agg?: Agg
+  format?: FieldFormat
+  /** A calculated field's formula, in Tableau's syntax. */
+  formula?: string
 }
+
+export type FieldFormat = "integer" | "decimal" | "percent"
+export type FieldSetting = { source: SourceKey; field: string; label?: string | null; role?: "dimension" | "measure" | null; hidden: boolean; agg?: Agg | null; format?: FieldFormat | null }
+export type CalcField = { source: SourceKey; name: string; formula: string }
 
 export type Profile = { row_count: number; columns: Column[] }
 
@@ -71,6 +82,8 @@ export type Spec = {
   filters: Filter[]
   charts: Chart[]
   theme: { palette: "tableau10"; font_size: "small" | "normal" | "large" }
+  fields?: FieldSetting[]
+  calcs?: CalcField[]
 }
 
 export type Dataset = {
@@ -155,3 +168,15 @@ export type Op = { op: string } & Record<string, unknown>
 export const PALETTE = [
   "#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f", "#edc948", "#b07aa1", "#ff9da7", "#9c755f", "#bab0ac",
 ]
+
+/** "Explain this chart" (docs/spec.md section 7): what it shows and the points that stand out. */
+export type Explanation = {
+  version: number
+  chart_id: string
+  summary: string | null
+  unusual: { x: unknown; color: unknown; why: string }[]
+  message: string | null
+  usage: Usage | null
+}
+
+export type RowsPage = { key: SourceKey; offset: number; columns: string[]; rows: unknown[][]; total: number }

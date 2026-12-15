@@ -1,8 +1,9 @@
 // One chart on the dashboard grid: Vega-Lite for drawn charts, HTML for numbers and tables.
 
-import { useEffect, useRef, useState } from "react"
-import { formatNumber, formatValue, toVegaLite, yTitle } from "../preview/vegalite"
-import type { Chart, Column, Row } from "../types"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { formatNumber, formatValue, shownName, toVegaLite, yTitle } from "../preview/vegalite"
+import { Icon } from "./Icon"
+import type { Chart, Column, Explanation, Row } from "../types"
 
 type Props = {
   chart: Chart
@@ -14,6 +15,13 @@ type Props = {
   onSelect: () => void
   /** A mark was clicked: selects the chart and remembers the value (for "Filter to ..."). */
   onMarkClick: (chartId: string, value: unknown) => void
+  /** The selected chart's toolbar: explain it (anyone), settings and remove (owner). */
+  onExplain?: () => void
+  onSettings?: () => void
+  onRemove?: () => void
+  /** "Explain this chart": loading, or its answer. */
+  explanation?: Explanation | "loading"
+  onCloseExplanation?: () => void
 }
 
 function useSize<T extends HTMLElement>() {
@@ -32,24 +40,24 @@ function useSize<T extends HTMLElement>() {
   return [ref, size] as const
 }
 
-export function KpiValue({ chart, rows }: { chart: Chart; rows: Row[] }) {
+export function KpiValue({ chart, rows, columns }: { chart: Chart; rows: Row[]; columns?: Column[] }) {
   return (
     <div className="kpi">
       <strong className="kpi-value">{formatNumber(rows[0]?.y ?? null)}</strong>
-      <span className="muted small">{yTitle(chart)}</span>
+      <span className="muted small">{yTitle(chart, columns)}</span>
     </div>
   )
 }
 
-export function TableView({ chart, rows }: { chart: Chart; rows: Row[] }) {
+export function TableView({ chart, rows, columns }: { chart: Chart; rows: Row[]; columns?: Column[] }) {
   return (
     <div className="table-wrap">
       <table className="data-table">
         <thead>
           <tr>
-            <th scope="col">{chart.x?.field}</th>
-            {chart.color.field && <th scope="col">{chart.color.field}</th>}
-            <th scope="col" className="num">{yTitle(chart)}</th>
+            <th scope="col">{chart.x ? shownName(columns, chart.x.field) : ""}</th>
+            {chart.color.field && <th scope="col">{shownName(columns, chart.color.field)}</th>}
+            <th scope="col" className="num">{yTitle(chart, columns)}</th>
           </tr>
         </thead>
         <tbody>
@@ -66,14 +74,14 @@ export function TableView({ chart, rows }: { chart: Chart; rows: Row[] }) {
   )
 }
 
-function VegaView({ chart, rows, columns, dark, onMarkClick }: Pick<Props, "chart" | "columns" | "dark" | "onMarkClick"> & { rows: Row[] }) {
+function VegaView({ chart, rows, columns, dark, onMarkClick, highlight }: Pick<Props, "chart" | "columns" | "dark" | "onMarkClick"> & { rows: Row[]; highlight?: unknown[] }) {
   const [box, size] = useSize<HTMLDivElement>()
   const target = useRef<HTMLDivElement>(null)
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     if (!target.current || size.width < 40 || size.height < 40) return
-    const spec = toVegaLite(chart, rows, columns, { dark, width: size.width, height: size.height })
+    const spec = toVegaLite(chart, rows, columns, { dark, width: size.width, height: size.height, highlight })
     if (!spec) return
     let finalize: (() => void) | undefined
     let live = true
@@ -96,7 +104,7 @@ function VegaView({ chart, rows, columns, dark, onMarkClick }: Pick<Props, "char
       live = false
       finalize?.()
     }
-  }, [chart, rows, columns, dark, size.width, size.height, onMarkClick])
+  }, [chart, rows, columns, dark, size.width, size.height, onMarkClick, highlight])
 
   return (
     <div className="vega-box" ref={box}>
@@ -105,8 +113,41 @@ function VegaView({ chart, rows, columns, dark, onMarkClick }: Pick<Props, "char
   )
 }
 
+/** What "Explain this chart" found: a few sentences and the points that stand out. */
+function ExplainBox({ explanation, onClose }: { explanation: Explanation | "loading"; onClose?: () => void }) {
+  return (
+    <div className="explain" role="status" onClick={(e) => e.stopPropagation()}>
+      <span className="explain-head">
+        <Icon name="sparkle" size={14} />
+        <strong className="small">{explanation === "loading" ? "Reading the chart…" : "What this shows"}</strong>
+        {onClose && explanation !== "loading" && (
+          <button type="button" className="btn btn-quiet btn-icon" aria-label="Close the explanation" onClick={onClose}>
+            <Icon name="close" size={14} />
+          </button>
+        )}
+      </span>
+      {explanation !== "loading" && (
+        <>
+          {explanation.summary ? <p className="small">{explanation.summary}</p> : <p className="small muted">{explanation.message}</p>}
+          {explanation.unusual.length > 0 && (
+            <ul className="unusual small">
+              {explanation.unusual.map((u, i) => (
+                <li key={i}>
+                  <strong>{formatValue(u.x)}{u.color != null ? ` · ${formatValue(u.color)}` : ""}</strong> {u.why}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 export function ChartCard(props: Props) {
-  const { chart, rows, truncated, selected, onSelect } = props
+  const { chart, rows, truncated, selected, onSelect, explanation } = props
+  const highlight = useMemo(() => (explanation && explanation !== "loading" && explanation.unusual.length ? explanation.unusual.map((u) => u.x) : undefined), [explanation])
+  const stop = (run?: () => void) => (e: { stopPropagation: () => void }) => (e.stopPropagation(), run?.())
   return (
     <section
       className={`chart-card type-${chart.type}${selected ? " selected" : ""}`}
@@ -120,17 +161,37 @@ export function ChartCard(props: Props) {
         <h3>{chart.title}</h3>
         {truncated && <span className="muted small">Top 5,000 shown</span>}
         {chart.type === "map" && <span className="muted small">Shows as a map in Tableau</span>}
+        {selected && (
+          <span className="chart-tools" role="toolbar" aria-label={`${chart.title} tools`}>
+            {props.onExplain && chart.type !== "table" && (
+              <button type="button" className="btn btn-quiet small" onClick={stop(props.onExplain)} disabled={explanation === "loading"}>
+                <Icon name="sparkle" size={14} /> Explain
+              </button>
+            )}
+            {props.onSettings && (
+              <button type="button" className="btn btn-quiet btn-icon" aria-label="Chart settings" title="Chart settings" onClick={stop(props.onSettings)}>
+                <Icon name="settings" size={15} />
+              </button>
+            )}
+            {props.onRemove && (
+              <button type="button" className="btn btn-quiet btn-icon btn-danger" aria-label="Remove chart" title="Remove chart" onClick={stop(props.onRemove)}>
+                <Icon name="trash" size={15} />
+              </button>
+            )}
+          </span>
+        )}
       </header>
+      {explanation && <ExplainBox explanation={explanation} onClose={props.onCloseExplanation} />}
       {!rows ? (
         <div className="chart-loading" aria-busy="true" />
       ) : rows.length === 0 ? (
         <p className="muted small chart-empty">No data for these filters.</p>
       ) : chart.type === "kpi" ? (
-        <KpiValue chart={chart} rows={rows} />
+        <KpiValue chart={chart} rows={rows} columns={props.columns} />
       ) : chart.type === "table" ? (
-        <TableView chart={chart} rows={rows} />
+        <TableView chart={chart} rows={rows} columns={props.columns} />
       ) : (
-        <VegaView chart={chart} rows={rows} columns={props.columns} dark={props.dark} onMarkClick={props.onMarkClick} />
+        <VegaView chart={chart} rows={rows} columns={props.columns} dark={props.dark} onMarkClick={props.onMarkClick} highlight={highlight} />
       )}
     </section>
   )

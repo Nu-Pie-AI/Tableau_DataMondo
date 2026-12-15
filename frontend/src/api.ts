@@ -6,7 +6,7 @@
 // JSON) and hands the kit an empty JSON answer in its place.
 
 import { AgentApiError, type AgentApi, type Method } from "@datamondo/agent-kit"
-import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Finding, Me, Member, Op, Summary, Usage, UsageReport, Version } from "./types"
+import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Explanation, Finding, Me, Member, Op, RowsPage, Summary, Usage, UsageReport, Version } from "./types"
 
 export const SLUG = "tableau-builder"
 const PREFIX = `/api/v1/agents/${SLUG}`
@@ -223,6 +223,23 @@ export function createApi(api: AgentApi, failures: Capture) {
       call<One>("POST", `${dash(id)}/restore`, { version, base_version: base }).then((r) => r.dashboard),
     copy: (id: string) => call<One>("POST", `${dash(id)}/copy`).then((r) => r.dashboard),
     /** Colleagues from DataMondo's member directory, for the share picker. */
+    explain: (id: string, chartId: string, model?: string | null) =>
+      call<Explanation>("POST", `${dash(id)}/charts/${encodeURIComponent(chartId)}/explain`, { model: model ?? null }),
+    rows: (id: string, key: string, search = "", offset = 0, limit = 50) =>
+      call<RowsPage>(
+        "GET",
+        `${dash(id)}/files/${encodeURIComponent(key)}/rows?search=${encodeURIComponent(search)}&offset=${offset}&limit=${limit}`,
+      ),
+    calcFromWords: (id: string, source: string, message: string, base: number, model?: string | null) =>
+      call<{ dashboard: Dashboard | null; name?: string; formula?: string; message: string | null; usage: Usage | null }>(
+        "POST",
+        `${dash(id)}/calcs/from-words`,
+        { source, message, base_version: base, model: model ?? null },
+      ),
+    link: (id: string, main: string, other: string, on: [string, string][]) =>
+      call<{ key: string; dashboard: Dashboard }>("POST", `${dash(id)}/files/link`, { main, other, on }),
+    stack: (id: string, keys: string[]) =>
+      call<{ key: string; dashboard: Dashboard }>("POST", `${dash(id)}/files/stack`, { keys }),
     members: (search: string) =>
       call<{ members: Member[] }>("GET", `/members?search=${encodeURIComponent(search)}`).then((r) => r.members),
     share: (id: string, org: boolean, userIds: string[]) =>

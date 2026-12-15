@@ -13,7 +13,8 @@ import { Sketch, describeLayout } from "./components/Sketch"
 import { DataPanel, fileUses, describeData, describeValues, filledText, health, percentFilled } from "./components/DataPanel"
 import { TYPES_MESSAGE, fileProblem, filesProblem } from "./components/DropZone"
 import { changeType, describeFilter, describeSource, filterTo, moveToSource, sourceOf, suggestions, typesFor, xFields } from "./logic"
-import { flatScale, formatNumber, toVegaLite } from "./preview/vegalite"
+import { flatScale, formatNumber, shownName, toVegaLite, yTitle } from "./preview/vegalite"
+import { LinkForm, StackForm, fieldHint, visibleFields } from "./components/DataPane"
 import type { Chart, Column, Dashboard, DashboardSummary, LayoutBox, Profile, Spec } from "./types"
 
 const col = (name: string, over: Partial<Column> = {}): Column => ({
@@ -509,5 +510,85 @@ describe("whole first, pieces when DataMondo refuses", () => {
     await api.addFile("d", book, 3, (p) => progress.push(p))
     expect(seen).toEqual(["/dashboards/d/files refused", "/uploads", "/uploads/<id>/pieces#0", "/uploads/<id>/pieces#1", "/uploads/<id>/pieces#2", "/dashboards/d/files"])
     expect(progress.at(-1)).toBe(1)
+  })
+})
+
+describe("the Data pane", () => {
+  test("hints say what matters: a problem first, then calculated, aggregation or values", () => {
+    expect(fieldHint(col("Notes", { nulls: 450 }), 600)).toBe("75% empty")
+    expect(fieldHint(col("Margin", { type: "number", role: "measure", distinct: 500, formula: "[A] / [B]" }), 600)).toBe("calculated")
+    expect(fieldHint(col("Sales", { type: "number", role: "measure", distinct: 600, default_agg: "avg" }), 600)).toBe("average")
+    expect(fieldHint(col("Sales", { type: "number", role: "measure", distinct: 600 }), 600)).toBe("sum")
+    expect(fieldHint(col("Region"), 600)).toBe("4 values")
+  })
+
+  test("search finds names and labels; hidden fields only when asked", () => {
+    const cols = [col("Region", { label: "Sales area" }), col("State", { hidden: true }), col("Category")]
+    expect(visibleFields(cols, "area", false).map((c) => c.name)).toEqual(["Region"])
+    expect(visibleFields(cols, "", false).map((c) => c.name)).toEqual(["Region", "Category"])
+    expect(visibleFields(cols, "", true).map((c) => c.name)).toEqual(["Region", "State", "Category"])
+  })
+
+  const two = [
+    { id: "a", key: "s1", file_name: "orders.csv", sheet: null, sheets: [], row_count: 600, profile },
+    { id: "b", key: "s2", file_name: "targets.csv", sheet: null, sheets: [], row_count: 4, profile: { row_count: 4, columns: [col("Region"), col("Target", { type: "number", role: "measure" })] } },
+  ]
+
+  test("linking starts on a field both files have", () => {
+    const html = renderToStaticMarkup(<LinkForm sources={two} main="s1" busy={false} onLink={async () => {}} onCancel={() => {}} />)
+    expect(html).toContain("orders.csv")
+    expect(html).toMatch(/<option value="Region" selected="">Region<\/option>/)
+    expect(html).toContain("Link files")
+  })
+
+  test("stacking needs two files ticked", () => {
+    const html = renderToStaticMarkup(<StackForm sources={two} busy={false} onStack={async () => {}} onCancel={() => {}} />)
+    expect((html.match(/checked=""/g) ?? []).length).toBe(2)
+    expect(html).toContain("Stack files")
+  })
+})
+
+describe("field labels and explanations in the preview", () => {
+  const labelled = profile.columns.map((c) => (c.name === "Sales" ? { ...c, label: "Revenue" } : c))
+
+  test("charts use a field's label", () => {
+    expect(shownName(labelled, "Sales")).toBe("Revenue")
+    expect(shownName(labelled, "Region")).toBe("Region")
+    expect(yTitle(chart(), labelled)).toBe("Sum of Revenue")
+    const spec = toVegaLite(chart(), [{ x: "West", y: 1 }], labelled, look) as never as { encoding: { y: { title: string } } }
+    expect(spec.encoding.y.title).toBe("Sum of Revenue")
+  })
+
+  test("points an explanation names stay bright, the others fade", () => {
+    const spec = toVegaLite(chart(), [{ x: "West", y: 1 }, { x: "East", y: 2 }], profile.columns, { ...look, highlight: ["West"] }) as never as {
+      encoding: { opacity: { condition: { test: string }; value: number } }
+    }
+    expect(spec.encoding.opacity.condition.test).toContain('"West"')
+    expect(spec.encoding.opacity.value).toBe(0.3)
+    const plain = toVegaLite(chart(), [{ x: "West", y: 1 }], profile.columns, look) as never as { encoding: Record<string, unknown> }
+    expect(plain.encoding.opacity).toBeUndefined()
+  })
+
+  test("the selected chart shows its tools and its explanation", () => {
+    const html = renderToStaticMarkup(
+      <ChartCard
+        chart={chart()}
+        rows={[{ x: "West", y: 1 }]}
+        truncated={false}
+        columns={profile.columns}
+        dark={false}
+        selected
+        onSelect={() => {}}
+        onMarkClick={() => {}}
+        onExplain={() => {}}
+        onSettings={() => {}}
+        explanation={{ version: 1, chart_id: "c1", summary: "West leads.", unusual: [{ x: "West", color: null, why: "Twice the rest." }], message: null, usage: null }}
+      />,
+    )
+    expect(html).toContain("Explain")
+    expect(html).toContain("Chart settings")
+    expect(html).toContain("West leads.")
+    expect(html).toContain("Twice the rest.")
+    expect(html).not.toContain("Remove chart") // only the owner gets it
   })
 })

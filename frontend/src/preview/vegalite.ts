@@ -5,15 +5,27 @@
 import type { TopLevelSpec } from "vega-lite"
 import { PALETTE, type Chart, type Column, type Row } from "../types"
 
-export type Look = { dark: boolean; width: number; height: number }
+export type Look = {
+  dark: boolean
+  width: number
+  height: number
+  /** Points to mark (from "Explain this chart"): their x values; the others fade. */
+  highlight?: unknown[]
+}
+
+/** The name a field shows under: its label (docs/spec.md section 5.5), else the column name. */
+export function shownName(columns: Pick<Column, "name" | "label">[] | undefined, field: string): string {
+  return columns?.find((c) => c.name === field)?.label || field
+}
 
 const AGG_LABEL: Record<string, string> = {
   sum: "Sum of", avg: "Average", count: "Count of", countd: "Distinct count of", min: "Min", max: "Max", none: "",
 }
 
-export function yTitle(chart: Chart): string {
+export function yTitle(chart: Chart, columns?: Pick<Column, "name" | "label">[]): string {
   const label = AGG_LABEL[chart.y.agg] ?? ""
-  return label ? `${label} ${chart.y.field}` : chart.y.field
+  const name = shownName(columns, chart.y.field)
+  return label ? `${label} ${name}` : name
 }
 
 const TIME_UNIT: Record<string, string> = {
@@ -43,8 +55,8 @@ const isDate = (col: Column | undefined) => col?.type === "date" || col?.type ==
 
 /** The x encoding for a category or a truncated date. */
 function xEncoding(chart: Chart, cols: Map<string, Column>, ordinal: boolean) {
-  const field = chart.x!.field
-  const col = cols.get(field)
+  const col = cols.get(chart.x!.field)
+  const field = col?.label || chart.x!.field
   const sort = chart.sort ? (chart.sort.by === "y" ? (chart.sort.dir === "asc" ? "y" : "-y") : chart.sort.dir === "asc" ? "ascending" : "descending") : null
   if (isDate(col) && chart.x!.date_part) {
     const unit = TIME_UNIT[chart.x!.date_part]
@@ -53,8 +65,8 @@ function xEncoding(chart: Chart, cols: Map<string, Column>, ordinal: boolean) {
   return { field: "x", type: "nominal", title: field, sort: sort ?? null, axis: { labelLimit: 140 } }
 }
 
-function colorEncoding(chart: Chart) {
-  if (chart.color.field) return { color: { field: "color", type: "nominal", title: chart.color.field } }
+function colorEncoding(chart: Chart, cols: Map<string, Column>) {
+  if (chart.color.field) return { color: { field: "color", type: "nominal", title: cols.get(chart.color.field)?.label || chart.color.field } }
   return {}
 }
 
@@ -62,10 +74,10 @@ function fixedColor(chart: Chart) {
   return chart.color.value ? { color: chart.color.value } : {}
 }
 
-const tooltip = (chart: Chart, extra: object[] = []) => [
-  ...(chart.x ? [{ field: "x", title: chart.x.field }] : []),
-  ...(chart.color.field ? [{ field: "color", title: chart.color.field }] : []),
-  { field: "y", title: yTitle(chart), format: ",.2~f" },
+const tooltip = (chart: Chart, cols: Map<string, Column>, extra: object[] = []) => [
+  ...(chart.x ? [{ field: "x", title: cols.get(chart.x.field)?.label || chart.x.field }] : []),
+  ...(chart.color.field ? [{ field: "color", title: cols.get(chart.color.field)?.label || chart.color.field }] : []),
+  { field: "y", title: yTitle(chart, [...cols.values()]), format: ",.2~f" },
   ...extra,
 ]
 
@@ -89,7 +101,13 @@ export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: L
     config: config(look),
     autosize: { type: "fit", contains: "padding" },
   } as const
-  const y = { field: "y", type: "quantitative", title: yTitle(chart), axis: { format: "~s" }, ...flatScale(rows) }
+  const nm = (field: string) => cols.get(field)?.label || field
+  const y = { field: "y", type: "quantitative", title: yTitle(chart, columns), axis: { format: "~s" }, ...flatScale(rows) }
+  // Points "Explain this chart" names stay bright; the rest fade.
+  const marked = look.highlight?.length ? look.highlight.map((v) => (v == null ? "Null" : String(v))) : null
+  const fade = marked
+    ? { opacity: { condition: { test: `indexof(${JSON.stringify(marked)}, '' + datum.x) >= 0`, value: 1 }, value: 0.3 } }
+    : {}
 
   switch (chart.type) {
     case "kpi":
@@ -101,37 +119,37 @@ export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: L
       const x = xEncoding(chart, cols, true) as { type: string; axis?: object }
       const many = new Set(rows.map((r) => r.x)).size > 6
       if (x.type === "nominal" && many) x.axis = { labelAngle: -40, labelLimit: 90 }
-      return { ...base, mark: { type: "bar", ...fixedColor(chart) }, encoding: { x, y, ...colorEncoding(chart), tooltip: tooltip(chart) } } as TopLevelSpec
+      return { ...base, mark: { type: "bar", ...fixedColor(chart) }, encoding: { x, y, ...colorEncoding(chart, cols), ...fade, tooltip: tooltip(chart, cols) } } as TopLevelSpec
     }
     case "bar_horizontal": {
       // The category sits on y here, so "by value" means sorting by the x channel.
       const x = xEncoding(chart, cols, true) as { sort?: unknown }
       if (x.sort === "y" || x.sort === "-y") x.sort = x.sort === "y" ? "x" : "-x"
-      return { ...base, mark: { type: "bar", ...fixedColor(chart) }, encoding: { y: x, x: y, ...colorEncoding(chart), tooltip: tooltip(chart) } } as TopLevelSpec
+      return { ...base, mark: { type: "bar", ...fixedColor(chart) }, encoding: { y: x, x: y, ...colorEncoding(chart, cols), ...fade, tooltip: tooltip(chart, cols) } } as TopLevelSpec
     }
     case "line":
     case "area":
       return {
         ...base,
-        mark: { type: chart.type, point: chart.type === "line" && rows.length < 40, ...fixedColor(chart) },
-        encoding: { x: xEncoding(chart, cols, false), y, ...colorEncoding(chart), tooltip: tooltip(chart) },
+        mark: { type: chart.type, point: (chart.type === "line" && rows.length < 40) || !!marked, ...fixedColor(chart) },
+        encoding: { x: xEncoding(chart, cols, false), y, ...colorEncoding(chart, cols), tooltip: tooltip(chart, cols) },
       } as TopLevelSpec
     case "scatter":
       return {
         ...base,
         mark: { type: "circle", opacity: 0.7, ...fixedColor(chart) },
         encoding: {
-          x: { field: "x", type: "quantitative", title: chart.x!.field, axis: { format: "~s" } },
-          y: { field: "y", type: "quantitative", title: chart.y.field, axis: { format: "~s" } },
-          ...colorEncoding(chart),
-          tooltip: [{ field: "x", title: chart.x!.field }, { field: "y", title: chart.y.field }],
+          x: { field: "x", type: "quantitative", title: nm(chart.x!.field), axis: { format: "~s" } },
+          y: { field: "y", type: "quantitative", title: nm(chart.y.field), axis: { format: "~s" } },
+          ...colorEncoding(chart, cols),
+          tooltip: [{ field: "x", title: nm(chart.x!.field) }, { field: "y", title: nm(chart.y.field) }],
         },
       } as TopLevelSpec
     case "pie":
       return {
         ...base,
         mark: { type: "arc", innerRadius: 0 },
-        encoding: { theta: { field: "y", type: "quantitative", stack: true }, color: { field: "x", type: "nominal", title: chart.x!.field }, tooltip: tooltip(chart) },
+        encoding: { theta: { field: "y", type: "quantitative", stack: true }, color: { field: "x", type: "nominal", title: nm(chart.x!.field) }, ...fade, tooltip: tooltip(chart, cols) },
       } as TopLevelSpec
     case "heatmap":
       return {
@@ -139,9 +157,9 @@ export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: L
         mark: { type: "rect" },
         encoding: {
           x: xEncoding(chart, cols, true),
-          y: { field: "color", type: "nominal", title: chart.color.field },
-          color: { field: "y", type: "quantitative", title: yTitle(chart), scale: { range: HEAT_RAMP, interpolate: "rgb" } },
-          tooltip: tooltip(chart),
+          y: { field: "color", type: "nominal", title: nm(chart.color.field ?? "") },
+          color: { field: "y", type: "quantitative", title: yTitle(chart, columns), scale: { range: HEAT_RAMP, interpolate: "rgb" } },
+          tooltip: tooltip(chart, cols),
         },
       } as TopLevelSpec
     case "map":
@@ -150,7 +168,7 @@ export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: L
       return {
         ...base,
         mark: { type: "bar", ...fixedColor(chart) },
-        encoding: { y: { field: "x", type: "nominal", title: chart.x!.field, sort: "-x" }, x: y, tooltip: tooltip(chart) },
+        encoding: { y: { field: "x", type: "nominal", title: nm(chart.x!.field), sort: "-x" }, x: y, ...fade, tooltip: tooltip(chart, cols) },
       } as TopLevelSpec
   }
 }

@@ -4,15 +4,14 @@
 // organization and the AI models come from DataMondo; a dashboard someone shared opens
 // read-only, with "Make a copy".
 
-import { Splitter, savedWidth } from "./components/Splitter"
 import { formatTokens, UsagePanel } from "./components/UsagePanel"
 import { useCallback, useEffect, useState, type DragEvent } from "react"
 import type { Api } from "./api"
 import { AgentError } from "./api"
 import { Avatar } from "./components/Avatar"
-import { Icon, type IconName } from "./components/Icon"
+import { Icon } from "./components/Icon"
 import { ChartCard } from "./components/ChartCard"
-import { DataPanel } from "./components/DataPanel"
+import { DataPane, type PaneMode } from "./components/DataPane"
 import { Findings } from "./components/Findings"
 import { Sketch } from "./components/Sketch"
 import { ChartMenu } from "./components/ChartMenu"
@@ -21,7 +20,7 @@ import { DropZone, filesProblem } from "./components/DropZone"
 import { HistoryPanel } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
 import { describeFilter, sourceOf, suggestions } from "./logic"
-import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Op } from "./types"
+import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Explanation, Op } from "./types"
 
 type Load<T> = { data?: T; error?: Error; loading: boolean; reload: () => void }
 
@@ -252,14 +251,28 @@ type EditorProps = {
   onModel: (m: string) => void
 }
 
-type Side = "chat" | "data" | "history" | "usage" | "share"
+/** What the right-hand column shows: the assistant, the selected chart's settings, or a view. */
+type Right = "chat" | "chart" | "history" | "share" | "usage"
+
+const PANE_KEY = "tableau-builder.data-pane-mode"
+type PaneState = PaneMode | "hidden"
+function readPane(): PaneState {
+  try {
+    const saved = localStorage.getItem(PANE_KEY)
+    return saved === "floating" || saved === "hidden" ? saved : "docked"
+  } catch {
+    return "docked"
+  }
+}
 
 function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel }: EditorProps) {
   const [dashboard, setDashboard] = useState(initial)
-  // The side panel next to the icon rail: the chat (where it can be used) or one of the views.
-  const [panel, setPanel] = useState<Side | null>(initial.access.edit ? "chat" : null)
+  const editable = dashboard.access.edit
+  // The layout: the Data pane on the left (docked, floating or hidden), the dashboard, and the
+  // assistant on the right; the selected chart's settings and the views share that column.
+  const [pane, setPaneState] = useState<PaneState>(readPane)
+  const [right, setRight] = useState<Right | null>(editable ? "chat" : null)
   const [usageTick, setUsageTick] = useState(0)
-  const [chatWidth, setChatWidth] = useState(savedWidth)
   const [tokens, setTokens] = useState<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [data, setData] = useState<{ version: number; charts: ChartData }>()
@@ -270,11 +283,21 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
   const [chatBusy, setChatBusy] = useState(false)
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | undefined>(problem ? { text: problem, error: true } : undefined)
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [explained, setExplained] = useState<Record<string, Explanation | "loading">>({})
   const dark = useDark()
   const { spec, dataset } = dashboard
   const sources = dashboard.sources?.length ? dashboard.sources : [{ ...dataset, key: "s1" }]
-  const editable = dashboard.access.edit
-  const chart = editable ? (spec.charts.find((c) => c.id === selected) ?? null) : null
+  const picked = spec.charts.find((c) => c.id === selected) ?? null
+  const chart = editable ? picked : null
+
+  const setPane = (next: PaneState) => {
+    setPaneState(next)
+    try {
+      localStorage.setItem(PANE_KEY, next)
+    } catch {
+      /* private mode: the choice lasts until the page closes */
+    }
+  }
 
   useEffect(() => {
     let live = true
@@ -288,12 +311,15 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
     }
   }, [api, dashboard.id, dashboard.version])
 
+  // An explanation is of the chart as it was: a new version forgets them.
+  useEffect(() => setExplained({}), [dashboard.version])
+
   useEffect(() => {
     if (!editable) return
     api.chatHistory(dashboard.id).then(setMessages, () => setMessages([]))
   }, [api, dashboard.id, editable])
 
-  // The running token total on the Usage button (owner and admins; others get a 404 and no button).
+  // The running token total (owner and admins; others get a 404 and no button).
   const seesUsage = editable || dashboard.access.delete
   useEffect(() => {
     if (!seesUsage) return
@@ -306,7 +332,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
       live = false
     }
   }, [api, dashboard.id, seesUsage, usageTick])
-  const spent = () => setUsageTick((t) => t + 1)
+  const spent = useCallback(() => setUsageTick((t) => t + 1), [])
 
   const fail = useCallback(
     async (error: unknown) => {
@@ -317,16 +343,34 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
     [api, dashboard.id],
   )
 
+  function show(next: Dashboard, done?: string) {
+    setDashboard(next)
+    if (selected && !next.spec.charts.some((c) => c.id === selected)) setSelected(null)
+    setNotice(done ? { text: done } : undefined)
+  }
+
   async function run(change: () => Promise<Dashboard>, done?: string) {
     setBusy(true)
     setNotice(undefined)
     try {
-      const next = await change()
-      setDashboard(next)
-      if (selected && !next.spec.charts.some((c) => c.id === selected)) setSelected(null)
-      if (done) setNotice({ text: done })
+      show(await change(), done)
     } catch (e) {
       await fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** Edits from the Data pane: the problem comes back in words, to show next to the field. */
+  async function tryEdit(ops: Op[]): Promise<string | null> {
+    setBusy(true)
+    try {
+      show(await api.edit(dashboard.id, ops, dashboard.version))
+      return null
+    } catch (e) {
+      const err = e as AgentError
+      if (err.code === "version_conflict") setDashboard(await api.dashboard(dashboard.id))
+      return err.message
     } finally {
       setBusy(false)
     }
@@ -375,6 +419,21 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
     }
   }
 
+  async function explain(chartId: string) {
+    setExplained((x) => ({ ...x, [chartId]: "loading" }))
+    try {
+      const answer = await api.explain(dashboard.id, chartId, model)
+      setExplained((x) => ({ ...x, [chartId]: answer }))
+      if (answer.usage?.calls) spent()
+    } catch (e) {
+      setExplained((x) => {
+        const { [chartId]: _gone, ...rest } = x
+        return rest
+      })
+      await fail(e)
+    }
+  }
+
   async function download() {
     setBusy(true)
     setNotice({ text: "Building the Tableau file…" })
@@ -416,29 +475,14 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
     setSelected(chartId)
     setClicked(value)
   }, [])
-  // The icon rail, then the side panel it opens (its width set by the drag handle), the
-  // dashboard, and on the right the selected chart's settings.
-  const views: { id: Side; label: string; icon: IconName; extra?: React.ReactNode }[] = [
-    ...(editable ? [{ id: "chat" as const, label: "Chat", icon: "chat" as const }] : []),
-    { id: "data", label: "Data", icon: "table" },
-    { id: "history", label: "History", icon: "history" },
-    ...(seesUsage && tokens !== null
-      ? [{ id: "usage" as const, label: `${formatTokens(tokens)} tokens`, icon: "tokens" as const }]
-      : []),
-    ...(dashboard.access.share
-      ? [
-          {
-            id: "share" as const,
-            label: "Share",
-            icon: "share" as const,
-            extra: dashboard.sharing && (dashboard.sharing.org || dashboard.sharing.people.length > 0) && <span className="dot" aria-label="(shared)" title="Shared" />,
-          },
-        ]
-      : []),
-  ]
-  const columns = ["56px", panel ? `${chatWidth}px 12px` : "", "minmax(0, 1fr)", chart ? "300px" : ""].join(" ").replace(/\s+/g, " ").trim()
+
+  const toggle = (view: Right) => setRight((r) => (r === view ? (editable && view !== "chat" ? "chat" : null) : view))
+  const backToChat = () => setRight(editable ? "chat" : null)
+  const shownRight: Right | null = right === "chart" && !chart ? (editable ? "chat" : null) : right
+  const docked = pane === "docked"
+  const columns = [docked ? "290px" : "40px", "minmax(0, 1fr)", shownRight ? "340px" : ""].join(" ").trim()
   const rows = Math.max(1, ...spec.charts.map((c) => (c.position ? c.position.row + c.position.h : 1)))
-  const close = () => setPanel(null)
+  const shared = dashboard.sharing && (dashboard.sharing.org || dashboard.sharing.people.length > 0)
 
   return (
     <div className="editor">
@@ -462,7 +506,9 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
           )}
           <span className="muted small meta">
             {sources.length > 1 ? (
-              <>{dataset.file_name} and {sources.length - 1} more file{sources.length > 2 ? "s" : ""}</>
+              <>
+                {dataset.file_name} and {sources.length - 1} more file{sources.length > 2 ? "s" : ""}
+              </>
             ) : (
               <>
                 {dataset.file_name}
@@ -483,6 +529,19 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
                 <Icon name="redo" />
               </button>
             </span>
+          )}
+          <button type="button" className="btn btn-quiet" aria-pressed={shownRight === "history"} onClick={() => toggle("history")}>
+            <Icon name="history" /> History
+          </button>
+          {seesUsage && tokens !== null && (
+            <button type="button" className="btn btn-quiet" aria-pressed={shownRight === "usage"} onClick={() => toggle("usage")} title="AI tokens used on this dashboard">
+              <Icon name="tokens" /> {formatTokens(tokens)}
+            </button>
+          )}
+          {dashboard.access.share && (
+            <button type="button" className="btn btn-quiet" aria-pressed={shownRight === "share"} onClick={() => toggle("share")}>
+              <Icon name="share" /> Share{shared && <span className="dot" aria-label="(shared)" title="Shared" />}
+            </button>
           )}
           {dashboard.access.delete &&
             (confirmDelete ? (
@@ -516,80 +575,45 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
         </div>
       )}
       <div className="workspace" style={{ gridTemplateColumns: columns }}>
-        <nav className="rail" aria-label="Side panels">
-          {views.map((v) => (
+        {docked ? (
+          <DataPane
+            api={api}
+            dashboard={dashboard}
+            sources={sources}
+            editable={editable}
+            busy={busy}
+            mode="docked"
+            onMode={setPane}
+            onCollapse={() => setPane("hidden")}
+            edit={tryEdit}
+            onDashboard={show}
+            onAdd={addFile}
+            onRemove={(key) => run(() => api.removeFile(dashboard.id, key), "The file is off the dashboard.")}
+            chart={chart}
+            model={model}
+            onSpent={spent}
+          />
+        ) : (
+          <nav className="pane-strip" aria-label="Data pane">
             <button
-              key={v.id}
               type="button"
-              className="rail-btn"
-              aria-pressed={panel === v.id}
-              title={v.id === "usage" ? "AI tokens used on this dashboard" : v.label}
-              onClick={() => setPanel((p) => (p === v.id ? null : v.id))}
+              className="strip-btn"
+              aria-pressed={pane === "floating"}
+              title={pane === "floating" ? "Dock the Data pane" : "Show the Data pane"}
+              onClick={() => setPane("docked")}
             >
-              <span className="rail-icon">
-                <Icon name={v.icon} size={18} />
-                {v.extra}
-              </span>
-              <span className="rail-label">{v.label}</span>
+              <Icon name={pane === "floating" ? "dock" : "expand"} size={16} />
+              <span>Data</span>
             </button>
-          ))}
-        </nav>
-        {panel && (
-          <>
-            <aside className="side" aria-label="Side panel">
-              {panel === "chat" && editable && (
-                <ChatPanel
-                  messages={messages}
-                  selectedTitle={chart?.title ?? null}
-                  onClearSelection={() => setSelected(null)}
-                  busy={chatBusy}
-                  onSend={send}
-                  models={models}
-                  model={model}
-                  onModel={onModel}
-                  suggestions={suggestions(sourceOf(dashboard, chart).profile, spec, chart)}
-                />
-              )}
-              {panel === "usage" && <UsagePanel api={api} dashboardId={dashboard.id} tick={usageTick} onClose={close} />}
-              {panel === "data" && (
-                <DataPanel
-                  sources={sources}
-                  spec={spec}
-                  busy={busy}
-                  onAdd={editable ? addFile : undefined}
-                  onRemove={editable ? (key) => run(() => api.removeFile(dashboard.id, key), "The file is off the dashboard.") : undefined}
-                  onClose={close}
-                />
-              )}
-              {panel === "history" && (
-                <HistoryPanel
-                  api={api}
-                  dashboard={dashboard}
-                  busy={busy}
-                  onRestore={(version) => run(() => api.restore(dashboard.id, version, dashboard.version), `Version ${version} is back.`)}
-                  onClose={close}
-                />
-              )}
-              {panel === "share" && (
-                <SharePanel
-                  api={api}
-                  dashboard={dashboard}
-                  onShared={(next) => {
-                    setDashboard(next)
-                    setPanel(null)
-                    setNotice({ text: "Sharing saved." })
-                  }}
-                  onClose={close}
-                />
-              )}
-            </aside>
-            <Splitter width={chatWidth} onWidth={setChatWidth} />
-          </>
+          </nav>
         )}
         <main className="canvas">
           {notice && (
             <p className={notice.error ? "notice error" : "notice"} role={notice.error ? "alert" : "status"}>
               {notice.text}
+              <button type="button" className="btn btn-quiet btn-icon" aria-label="Dismiss" onClick={() => setNotice(undefined)}>
+                <Icon name="close" size={14} />
+              </button>
             </p>
           )}
           {spec.filters.length > 0 && (
@@ -597,21 +621,16 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
               {spec.filters.map((f) => (
                 <li key={f.id}>
                   {describeFilter(f)}
-                  <button type="button" className="btn btn-quiet small" disabled={busy} onClick={() => edit([{ op: "remove_filter", scope: "dashboard", filter_id: f.id }])}>
-                    Remove
-                  </button>
+                  {editable && (
+                    <button type="button" className="btn btn-quiet small" disabled={busy} onClick={() => edit([{ op: "remove_filter", scope: "dashboard", filter_id: f.id }])}>
+                      Remove
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
           )}
-          <Findings
-            api={api}
-            dashboardId={dashboard.id}
-            version={dashboard.version}
-            model={model}
-            onPick={editable ? (id) => (setClicked(undefined), setSelected(id)) : undefined}
-            onSpent={spent}
-          />
+          <Findings api={api} dashboardId={dashboard.id} version={dashboard.version} model={model} onPick={(id) => (setClicked(undefined), setSelected(id))} onSpent={spent} />
           {dataError && (
             <p className="error" role="alert">
               {dataError}
@@ -626,24 +645,99 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
                 truncated={data?.charts[c.id]?.truncated ?? false}
                 columns={sourceOf(dashboard, c).profile.columns}
                 dark={dark}
-                selected={editable && c.id === selected}
+                selected={c.id === selected}
                 onSelect={() => {
-                  if (!editable) return
                   if (c.id !== selected) setClicked(undefined)
                   setSelected(c.id)
                 }}
                 onMarkClick={onMarkClick}
+                onExplain={() => explain(c.id)}
+                onSettings={editable ? () => setRight("chart") : undefined}
+                onRemove={editable ? () => edit([{ op: "remove_chart", chart_id: c.id }]) : undefined}
+                explanation={explained[c.id]}
+                onCloseExplanation={() =>
+                  setExplained((x) => {
+                    const { [c.id]: _gone, ...rest } = x
+                    return rest
+                  })
+                }
               />
             ))}
           </div>
           <p className="muted small preview-note">Preview: Tableau may differ slightly in fonts and spacing.</p>
         </main>
-        {chart && (
-          <div className="inspector">
-            <ChartMenu chart={chart} profile={sourceOf(dashboard, chart).profile} sources={sources} clicked={clicked} busy={busy} onOps={edit} onClose={() => setSelected(null)} />
-          </div>
+        {shownRight && (
+          <aside className="right" aria-label="Assistant and settings">
+            {editable && (shownRight === "chat" || shownRight === "chart") && (
+              <div className="tabs" role="tablist" aria-label="Right panel">
+                <button type="button" role="tab" className="tab" aria-selected={shownRight === "chat"} onClick={() => setRight("chat")}>
+                  <Icon name="chat" size={14} /> Assistant
+                </button>
+                <button type="button" role="tab" className="tab" aria-selected={shownRight === "chart"} disabled={!chart} title={chart ? undefined : "Select a chart first"} onClick={() => setRight("chart")}>
+                  <Icon name="settings" size={14} /> Chart
+                </button>
+              </div>
+            )}
+            {shownRight === "chat" && editable && (
+              <ChatPanel
+                messages={messages}
+                selectedTitle={chart?.title ?? null}
+                onClearSelection={() => setSelected(null)}
+                busy={chatBusy}
+                onSend={send}
+                models={models}
+                model={model}
+                onModel={onModel}
+                suggestions={suggestions(sourceOf(dashboard, chart).profile, spec, chart)}
+              />
+            )}
+            {shownRight === "chart" && chart && (
+              <ChartMenu chart={chart} profile={sourceOf(dashboard, chart).profile} sources={sources} clicked={clicked} busy={busy} onOps={edit} onClose={() => (setSelected(null), backToChat())} />
+            )}
+            {shownRight === "usage" && <UsagePanel api={api} dashboardId={dashboard.id} tick={usageTick} onClose={backToChat} />}
+            {shownRight === "history" && (
+              <HistoryPanel
+                api={api}
+                dashboard={dashboard}
+                busy={busy}
+                onRestore={(version) => run(() => api.restore(dashboard.id, version, dashboard.version), `Version ${version} is back.`)}
+                onClose={backToChat}
+              />
+            )}
+            {shownRight === "share" && (
+              <SharePanel
+                api={api}
+                dashboard={dashboard}
+                onShared={(next) => {
+                  setDashboard(next)
+                  backToChat()
+                  setNotice({ text: "Sharing saved." })
+                }}
+                onClose={backToChat}
+              />
+            )}
+          </aside>
         )}
       </div>
+      {pane === "floating" && (
+        <DataPane
+          api={api}
+          dashboard={dashboard}
+          sources={sources}
+          editable={editable}
+          busy={busy}
+          mode="floating"
+          onMode={setPane}
+          onCollapse={() => setPane("hidden")}
+          edit={tryEdit}
+          onDashboard={show}
+          onAdd={addFile}
+          onRemove={(key) => run(() => api.removeFile(dashboard.id, key), "The file is off the dashboard.")}
+          chart={chart}
+          model={model}
+          onSpent={spent}
+        />
+      )}
     </div>
   )
 }
