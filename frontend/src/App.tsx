@@ -153,8 +153,10 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
     try {
       for (const [i, file] of files.entries()) {
         current = file
-        setProgress(files.length > 1 ? `Reading ${file.name} (${i + 1} of ${files.length})…` : undefined)
-        made = made ? await api.addFile(made.id, file, made.version) : await api.upload(file, undefined, model)
+        const label = files.length > 1 ? `${file.name} (${i + 1} of ${files.length})` : file.name
+        setProgress(`Reading ${label}…`)
+        const sent = (done: number) => setProgress(done < 1 ? `Sending ${label}: ${Math.round(done * 100)}%` : `Reading ${label}…`)
+        made = made ? await api.addFile(made.id, file, made.version, sent) : await api.upload(file, undefined, model, sent)
       }
       onOpen(made!)
     } catch (e) {

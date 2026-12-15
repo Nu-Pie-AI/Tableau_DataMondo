@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import Viewer, get_viewer
 from app.core.exceptions import AppException
-from app.tableau_builder import service
+from app.tableau_builder import pieces, service
 
 router = APIRouter()
 
@@ -113,10 +113,62 @@ async def read_upload(file: UploadFile, limit: int, encoding: str | None = None)
     return data
 
 
+async def received(
+    state: Any,
+    viewer: Viewer,
+    file: UploadFile | None,
+    upload_id: uuid.UUID | None,
+    file_name: str | None,
+    encoding: str | None,
+) -> tuple[bytes, str]:
+    """The uploaded file and its name: sent whole (``file``), or in pieces (``upload_id`` and
+    ``file_name``). Compressed text files are unpacked."""
+    limit = state.settings.max_upload_bytes
+    if file is not None:
+        name = file.filename or ""
+        service.ingest.extension_of(name)  # refuse other types before reading
+        return await read_upload(file, limit, encoding), name
+    if upload_id is None or not file_name:
+        raise AppException("no_file", "Send a file.", 422)
+    service.ingest.extension_of(file_name)
+    data = pieces.take(state.storage, viewer, upload_id)
+    if encoding == "gzip":
+        return gunzip(data, limit), file_name
+    if encoding:
+        raise AppException("encoding", "Files come plain or compressed with gzip.", 422)
+    if len(data) > limit:
+        raise AppException("file_too_large", TOO_LARGE.format(mb=limit // (1024 * 1024)), 413)
+    return data, file_name
+
+
+@router.post("/uploads", status_code=201)
+async def start_upload(request: Request, viewer: Viewer = Depends(get_viewer)) -> dict[str, Any]:
+    """Starts an upload sent in pieces (a file larger than DataMondo passes in one request)."""
+    return {"upload_id": str(pieces.start(request.app.state.storage, viewer))}
+
+
+@router.post("/uploads/{upload_id}/pieces")
+async def add_piece(
+    upload_id: uuid.UUID,
+    request: Request,
+    index: int = Form(...),
+    piece: UploadFile = File(...),
+    viewer: Viewer = Depends(get_viewer),
+) -> dict[str, Any]:
+    data = await piece.read(pieces.MAX_PIECE + 1)
+    state = request.app.state
+    held = pieces.add(
+        state.storage, viewer, upload_id, index, data, state.settings.max_upload_bytes
+    )
+    return {"bytes": held}
+
+
 @router.post("/datasets", status_code=201)
 async def upload(
     request: Request,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(default=None),
+    upload_id: uuid.UUID | None = Form(default=None),
+    file_name: str | None = Form(default=None, max_length=255),
     sheet: str | None = Form(default=None, max_length=255),
     model: str | None = Form(default=None, max_length=120),
     encoding: str | None = Form(default=None, max_length=10),
@@ -124,11 +176,10 @@ async def upload(
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
     state = request.app.state
-    service.ingest.extension_of(file.filename or "")  # refuse other types before reading
-    data = await read_upload(file, state.settings.max_upload_bytes, encoding)
+    data, name = await received(state, viewer, file, upload_id, file_name, encoding)
     first = service.ai_first_spec(session, viewer, state.platform, state.settings, model)
     created = await service.create_dataset(
-        session, viewer, state.storage, data, file.filename or "", sheet or None, first
+        session, viewer, state.storage, data, name, sheet or None, first
     )
     await service.register(state.platform, viewer, created["dashboard"])
     return created
@@ -350,8 +401,10 @@ async def delete_dashboard(
 async def add_file(
     dashboard_id: uuid.UUID,
     request: Request,
-    file: UploadFile = File(...),
     base_version: int = Form(...),
+    file: UploadFile | None = File(default=None),
+    upload_id: uuid.UUID | None = Form(default=None),
+    file_name: str | None = Form(default=None, max_length=255),
     sheet: str | None = Form(default=None, max_length=255),
     encoding: str | None = Form(default=None, max_length=10),
     viewer: Viewer = Depends(get_viewer),
@@ -359,11 +412,9 @@ async def add_file(
 ) -> dict[str, Any]:
     """Another data file for the dashboard, as its own data source (docs/spec.md section 4)."""
     state = request.app.state
-    service.ingest.extension_of(file.filename or "")  # refuse other types before reading
-    data = await read_upload(file, state.settings.max_upload_bytes, encoding)
+    data, name = await received(state, viewer, file, upload_id, file_name, encoding)
     updated = await service.add_file(
-        session, viewer, state.storage, dashboard_id, data, file.filename or "", sheet or None,
-        base_version,
+        session, viewer, state.storage, dashboard_id, data, name, sheet or None, base_version,
     )  # fmt: skip
     await service.register(state.platform, viewer, updated)
     return {"dashboard": updated}

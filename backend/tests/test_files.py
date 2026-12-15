@@ -346,3 +346,110 @@ async def test_a_compressed_upload_cannot_unpack_past_the_limit(client, as_, mad
     other = await client.post("/datasets", files={"file": ("x.csv", b"a\n1", "text/csv")},
                               data={"encoding": "br"}, headers=as_("ana"))  # fmt: skip
     assert other.status_code == 422
+
+
+async def send_in_pieces(client, headers, data: bytes, size: int = 512 * 1024) -> str:
+    start = await client.post("/uploads", headers=headers)
+    assert start.status_code == 201, start.text
+    upload_id = start.json()["upload_id"]
+    for index in range(0, max(1, -(-len(data) // size))):
+        piece = data[index * size : (index + 1) * size]
+        r = await client.post(f"/uploads/{upload_id}/pieces", data={"index": str(index)},
+                              files={"piece": ("blob", piece)}, headers=headers)  # fmt: skip
+        assert r.status_code == 200, r.text
+    return upload_id
+
+
+async def test_a_file_sent_in_pieces_reads_like_one_sent_whole(client, as_, platform, made):
+    """DataMondo refuses big requests, so the screen sends large files in pieces."""
+    from tests.helpers import excel_bytes
+
+    platform.models = []
+    rows = [["Region", "Sales"]] + [[f"R{i % 7}", i] for i in range(40000)]
+    book = excel_bytes({"Empty": [["x"]], "Sales": rows})
+    assert len(book) > 4 * 100 * 1024  # really several pieces
+    upload_id = await send_in_pieces(client, as_("ana"), book, size=100 * 1024)
+    made2 = await client.post("/datasets", data={"upload_id": upload_id, "file_name": "big.xlsx",
+                                                 "sheet": "Sales"}, headers=as_("ana"))  # fmt: skip
+    assert made2.status_code == 201, made2.text
+    dataset = made2.json()["dashboard"]["dataset"]
+    assert dataset["row_count"] == 40000 and dataset["sheet"] == "Sales"
+    # Used once: the pieces are gone.
+    again = await client.post("/datasets", data={"upload_id": upload_id, "file_name": "big.xlsx"},
+                              headers=as_("ana"))  # fmt: skip
+    assert again.status_code == 404 and again.json()["error"]["code"] == "upload_not_found"
+    # And as an added file, compressed text in pieces.
+    import gzip
+
+    upload_id = await send_in_pieces(client, as_("ana"), gzip.compress(TARGETS.encode()), size=40)
+    added = await client.post(
+        f"/dashboards/{made['id']}/files",
+        data={"upload_id": upload_id, "file_name": "targets.csv", "encoding": "gzip",
+              "base_version": str(made["version"])}, headers=as_("ana"),
+    )  # fmt: skip
+    assert added.status_code == 200, added.text
+    assert added.json()["dashboard"]["sources"][1]["row_count"] == 12
+
+
+async def test_pieces_belong_to_whoever_started_the_upload(client, as_):
+    upload_id = await send_in_pieces(client, as_("ana"), b"a,b\n1,2\n")
+    for other in (as_("bea"), as_("ana", org=ORG_B)):
+        piece = await client.post(f"/uploads/{upload_id}/pieces", data={"index": "1"},
+                                  files={"piece": ("blob", b"x")}, headers=other)  # fmt: skip
+        assert piece.status_code == 404
+        used = await client.post("/datasets", data={"upload_id": upload_id, "file_name": "a.csv"},
+                                 headers=other)  # fmt: skip
+        assert used.status_code == 404
+    mine = await client.post("/datasets", data={"upload_id": upload_id, "file_name": "a.csv"},
+                             headers=as_("ana"))  # fmt: skip
+    assert mine.status_code == 201, mine.text
+
+
+async def test_pieces_are_checked(client, as_):
+    upload_id = (await client.post("/uploads", headers=as_("ana"))).json()["upload_id"]
+    url = f"/uploads/{upload_id}/pieces"
+    too_big = b"x" * (1024 * 1024 + 1)
+    big = await client.post(url, data={"index": "0"}, files={"piece": ("b", too_big)},
+                            headers=as_("ana"))  # fmt: skip
+    assert big.status_code == 413
+    bad = await client.post(url, data={"index": "-1"}, files={"piece": ("b", b"x")},
+                            headers=as_("ana"))  # fmt: skip
+    assert bad.status_code == 422
+    await client.post(
+        url, data={"index": "0"}, files={"piece": ("b", b"a,b\n")}, headers=as_("ana")
+    )
+    await client.post(
+        url, data={"index": "2"}, files={"piece": ("b", b"1,2\n")}, headers=as_("ana")
+    )
+    gap = await client.post("/datasets", data={"upload_id": upload_id, "file_name": "a.csv"},
+                            headers=as_("ana"))  # fmt: skip
+    assert gap.status_code == 422 and gap.json()["error"]["code"] == "upload_incomplete"
+    pdf = await client.post("/datasets", data={"upload_id": upload_id, "file_name": "a.pdf"},
+                            headers=as_("ana"))  # fmt: skip
+    assert pdf.status_code == 415
+    nothing = await client.post("/datasets", data={}, headers=as_("ana"))
+    assert nothing.status_code == 422
+
+
+async def test_pieces_cannot_add_up_past_the_limit(client, as_):
+    client.app.state.settings.max_upload_bytes = 2 * 1024 * 1024
+    upload_id = (await client.post("/uploads", headers=as_("ana"))).json()["upload_id"]
+    url = f"/uploads/{upload_id}/pieces"
+    piece = b"x" * (1024 * 1024)
+    for i in (0, 1):
+        r = await client.post(url, data={"index": str(i)}, files={"piece": ("b", piece)},
+                              headers=as_("ana"))  # fmt: skip
+        assert r.status_code == 200
+    over = await client.post(url, data={"index": "2"}, files={"piece": ("b", b"x")},
+                             headers=as_("ana"))  # fmt: skip
+    assert over.status_code == 413 and over.json()["error"]["code"] == "file_too_large"
+
+
+async def test_a_person_leaving_takes_their_unfinished_uploads(client, as_, signer, tmp_path):
+    from tests.conftest import PEOPLE
+    from tests.test_platform import _send_event
+
+    await send_in_pieces(client, as_("ana"), b"a,b\n1,2\n")
+    assert list((tmp_path / "storage").rglob("*.part"))
+    assert (await _send_event(client, signer, "user.deleted", PEOPLE["ana"])).status_code == 200
+    assert list((tmp_path / "storage").rglob("*.part")) == []

@@ -77,3 +77,6 @@ async def forget_user(
         storage.remove(storage.export_dir(dashboard.org_id, dashboard.id))
     for dataset in datasets:
         storage.remove(storage.dataset_dir(dataset.org_id, dataset.id))
+    # Pieces of uploads they never finished, in any organization.
+    for unfinished in storage.root.glob(f"org/*/uploads/{user_id}"):
+        storage.remove(unfinished)

@@ -1,7 +1,7 @@
 import { AgentApiError, type AgentApi } from "@datamondo/agent-kit"
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
-import { AgentError, capturingFetch, createApi, fileName, packFile, toAgentError, TOO_LARGE_FOR_DATAMONDO, WORKBOOK_TYPE } from "./api"
+import { AgentError, capturingFetch, createApi, fileName, packFile, PIECE, piecesOf, toAgentError, TOO_LARGE_FOR_DATAMONDO, WORKBOOK_TYPE } from "./api"
 import { DashboardList, addedMessage, formatDate, splitDashboards } from "./App"
 import { initials } from "./components/Avatar"
 import { ChartCard } from "./components/ChartCard"
@@ -459,5 +459,55 @@ describe("files too large for DataMondo", () => {
     expect(addedMessage(files, files[2], "Too large.")).toBe("Added 2 of 3 files. big.csv wasn't added: Too large.")
     expect(addedMessage(files, files[0], "Too large.")).toBe("Added none of 3 files. a.csv wasn't added: Too large.")
     expect(addedMessage([files[2]], files[2], "Too large.")).toBe("big.csv wasn't added: Too large.")
+  })
+})
+
+describe("large files go in pieces", () => {
+  test("a body is cut into ordered pieces that join back exactly", async () => {
+    const bytes = new Uint8Array(PIECE * 2 + 123).map((_, i) => i % 251)
+    const parts = piecesOf(new Blob([bytes]))
+    expect(parts.map((p) => p.size)).toEqual([PIECE, PIECE, 123])
+    const joined = new Uint8Array(await new Blob(parts).arrayBuffer())
+    expect(joined).toEqual(bytes)
+    expect(piecesOf(new Blob([new Uint8Array(10)]))).toHaveLength(1)
+  })
+
+  test("a 50 MB file is about a hundred pieces, each well under DataMondo's limit", () => {
+    expect(Math.ceil((50 * 1024 * 1024) / PIECE)).toBe(100)
+    expect(PIECE).toBeLessThan(1024 * 1024)
+  })
+})
+
+describe("whole first, pieces when DataMondo refuses", () => {
+  type Req = { method: string; path: string; body?: unknown }
+  const fake = (limit: number) => {
+    const seen: string[] = []
+    const request = async ({ method, path, body }: Req) => {
+      const size = body instanceof FormData ? [...body.values()].reduce((n: number, v: unknown) => n + (v instanceof Blob ? v.size : String(v).length), 0) : 0
+      if (size > limit) {
+        seen.push(`${path} refused`)
+        throw new AgentApiError("http", 413, undefined)
+      }
+      seen.push(path.replace(/[0-9a-f-]{36}/, "<id>") + (body instanceof FormData && body.get("index") !== null ? `#${body.get("index")}` : ""))
+      if (path === "/uploads") return { upload_id: "11111111-2222-3333-4444-555555555555" }
+      return { dashboard: { id: "d" } }
+    }
+    const api = createApi({ request } as unknown as AgentApi, { take: () => undefined, takeWorkbook: () => undefined } as never)
+    return { api, seen }
+  }
+  const book = new File([new Uint8Array(PIECE * 2 + 10)], "book.xlsx")
+
+  test("a file DataMondo lets through goes in one request", async () => {
+    const { api, seen } = fake(100 * 1024 * 1024)
+    await api.upload(book)
+    expect(seen).toEqual(["/datasets"])
+  })
+
+  test("a refused file goes again in pieces, then by its upload id", async () => {
+    const { api, seen } = fake(1024 * 1024)
+    const progress: number[] = []
+    await api.addFile("d", book, 3, (p) => progress.push(p))
+    expect(seen).toEqual(["/dashboards/d/files refused", "/uploads", "/uploads/<id>/pieces#0", "/uploads/<id>/pieces#1", "/uploads/<id>/pieces#2", "/dashboards/d/files"])
+    expect(progress.at(-1)).toBe(1)
   })
 })

@@ -98,7 +98,7 @@ const PLAIN: Partial<Record<string, string>> = {
 
 /** DataMondo refused the request for its size before it reached the agent. */
 export const TOO_LARGE_FOR_DATAMONDO =
-  "This file is too large for DataMondo to pass on, even compressed. Try a smaller file, or save it as CSV."
+  "DataMondo didn't pass this request on: it was too large. Try again; if it keeps happening, tell your admin."
 
 const TEXT_FILE = /\.(csv|tsv|txt|json|jsonl|ndjson)$/i
 
@@ -115,13 +115,15 @@ export async function packFile(file: File): Promise<{ body: Blob; encoding: stri
   }
 }
 
-async function fileForm(file: File, fields: Record<string, string | null | undefined>): Promise<FormData> {
-  const { body, encoding } = await packFile(file)
-  const form = new FormData()
-  form.set("file", body, file.name)
-  if (encoding) form.set("encoding", encoding)
-  for (const [k, v] of Object.entries(fields)) if (v) form.set(k, v)
-  return form
+/** When DataMondo refuses a whole file for its size, it goes again as numbered pieces of this
+ * size, each well under any limit DataMondo sets. */
+export const PIECE = 512 * 1024
+
+/** The pieces of a body, in order. */
+export function piecesOf(body: Blob, size = PIECE): Blob[] {
+  const out: Blob[] = []
+  for (let at = 0; at < body.size; at += size) out.push(body.slice(at, at + size))
+  return out
 }
 
 export function toAgentError(error: unknown, body?: ErrorBody): AgentError {
@@ -146,21 +148,47 @@ export function createApi(api: AgentApi, failures: Capture) {
   }
 
   const dash = (id: string) => `/dashboards/${encodeURIComponent(id)}`
+
   type One = { dashboard: Dashboard }
+
+  /** Sends a file to ``path`` with ``fields``: whole when DataMondo lets it through (its size
+   * limit for this agent is meant to be 52 MB), else as an upload in pieces it does let through,
+   * named by the final request. onProgress gets the share of pieces sent, 0 to 1. */
+  async function sendFile<T>(path: string, file: File, fields: Record<string, string | null | undefined>, onProgress?: (done: number) => void): Promise<T> {
+    const { body, encoding } = await packFile(file)
+    const form = (put: (f: FormData) => void) => {
+      const f = new FormData()
+      put(f)
+      if (encoding) f.set("encoding", encoding)
+      for (const [k, v] of Object.entries(fields)) if (v) f.set(k, v)
+      return f
+    }
+    try {
+      return await call<T>("POST", path, form((f) => f.set("file", body, file.name)))
+    } catch (e) {
+      if ((e as AgentError).code !== "too_large_for_datamondo" || body.size <= PIECE) throw e
+    }
+    const { upload_id } = await call<{ upload_id: string }>("POST", "/uploads")
+    const parts = piecesOf(body)
+    for (const [index, part] of parts.entries()) {
+      const piece = new FormData()
+      piece.set("index", String(index))
+      piece.set("piece", part, "piece")
+      await call<unknown>("POST", `/uploads/${upload_id}/pieces`, piece)
+      onProgress?.((index + 1) / parts.length)
+    }
+    return call<T>("POST", path, form((f) => (f.set("upload_id", upload_id), f.set("file_name", file.name))))
+  }
 
   return {
     me: () => call<Me>("GET", "/me"),
     /** The AI models the organization enabled in DataMondo. */
     models: () => call<{ models: { id: string }[] }>("GET", "/models").then((r) => r.models.map((m) => m.id)),
-    async upload(file: File, sheet?: string, model?: string | null) {
-      const form = await fileForm(file, { sheet, model })
-      return call<{ dashboard: Dashboard }>("POST", "/datasets", form).then((r) => r.dashboard)
-    },
+    upload: (file: File, sheet?: string, model?: string | null, onProgress?: (done: number) => void) =>
+      sendFile<{ dashboard: Dashboard }>("/datasets", file, { sheet, model }, onProgress).then((r) => r.dashboard),
     /** Another data file for the dashboard, as its own data source; adds a few charts of it. */
-    async addFile(id: string, file: File, base: number) {
-      const form = await fileForm(file, { base_version: String(base) })
-      return call<One>("POST", `${dash(id)}/files`, form).then((r) => r.dashboard)
-    },
+    addFile: (id: string, file: File, base: number, onProgress?: (done: number) => void) =>
+      sendFile<One>(`${dash(id)}/files`, file, { base_version: String(base) }, onProgress).then((r) => r.dashboard),
     removeFile: (id: string, key: string) =>
       call<One>("DELETE", `${dash(id)}/files/${encodeURIComponent(key)}`).then((r) => r.dashboard),
     dashboards: () => call<{ dashboards: DashboardSummary[] }>("GET", "/dashboards").then((r) => r.dashboards),
