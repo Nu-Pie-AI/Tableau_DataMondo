@@ -100,6 +100,36 @@ class Chart(Strict):
     position: Position | None = None
 
 
+FieldFormat = Literal["integer", "decimal", "percent"]
+MAX_CALCS = 30
+MAX_FIELD_SETTINGS = 300
+
+
+class FieldSetting(Strict):
+    """How one column of a data source shows (docs/spec.md section 5.5): its name on screen and in
+    Tableau, dimension or measure, hidden from the Data pane, default aggregation and format."""
+
+    source: str = Field(default=FIRST_SOURCE, pattern=SOURCE_KEY)
+    field: str = Field(min_length=1, max_length=200)
+    label: str | None = Field(default=None, max_length=MAX_TITLE)
+    role: Literal["dimension", "measure"] | None = None
+    hidden: bool = False
+    agg: Agg | None = None
+    format: FieldFormat | None = None
+
+
+class CalcField(Strict):
+    """A calculated field: a formula over one data source's columns (``formula.py``).
+
+    ``column`` is its profile entry, worked out from the data when it was added; the data file
+    never changes, so it stays right."""
+
+    source: str = Field(default=FIRST_SOURCE, pattern=SOURCE_KEY)
+    name: str = Field(min_length=1, max_length=MAX_TITLE)
+    formula: str = Field(min_length=1, max_length=1000)
+    column: dict[str, Any] = Field(default_factory=dict)
+
+
 class Grid(Strict):
     columns: Literal[12] = 12
     row_height: int = Field(default=80, ge=40, le=200)
@@ -118,6 +148,8 @@ class Spec(Strict):
     filters: list[Filter] = Field(default_factory=list, max_length=20)
     charts: Annotated[list[Chart], Field(max_length=MAX_CHARTS)] = Field(default_factory=list)
     theme: Theme = Field(default_factory=Theme)
+    fields: list[FieldSetting] = Field(default_factory=list, max_length=MAX_FIELD_SETTINGS)
+    calcs: list[CalcField] = Field(default_factory=list, max_length=MAX_CALCS)
 
     def chart(self, chart_id: str) -> Chart | None:
         return next((c for c in self.charts if c.id == chart_id), None)

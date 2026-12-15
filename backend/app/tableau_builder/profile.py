@@ -63,52 +63,67 @@ def profile_parquet(path: Path) -> dict[str, Any]:
     con = duckdb.connect()
     try:
         source = f"read_parquet('{str(path).replace(chr(39), chr(39) * 2)}')"
-        described = con.execute(f"DESCRIBE SELECT * FROM {source}").fetchall()
-        rows = con.execute(f"SELECT count(*) FROM {source}").fetchone()[0]
-        columns = []
-        for name, duck_type, *_ in described:
-            kind = column_type(duck_type)
-            q = quote(name)
-            ranged = kind in ("integer", "number", "date", "datetime")
-            stats = con.execute(
-                f"SELECT count(*) - count({q}), count(DISTINCT {q})"
-                + (f", min({q}), max({q})" if ranged else ", NULL, NULL")
-                + f" FROM {source}"
-            ).fetchone()
-            nulls, distinct, low, high = stats
-            top = None
-            if kind in ("text", "boolean"):
-                top = [
-                    {"value": plain(v), "count": c}
-                    for v, c in con.execute(
-                        f"SELECT {q}, count(*) AS c FROM {source} WHERE {q} IS NOT NULL "
-                        f"GROUP BY 1 ORDER BY c DESC, 1 LIMIT {TOP_VALUES}"
-                    ).fetchall()
-                ]
-            place = None
-            if kind == "text" and 2 <= distinct <= GEO_MAX_DISTINCT:
-                values = [
-                    v for (v,) in con.execute(
-                        f"SELECT DISTINCT {q} FROM {source} WHERE {q} IS NOT NULL"
-                    ).fetchall()
-                ]  # fmt: skip
-                place = geo.detect(values)
-            columns.append(
-                {
-                    "name": name,
-                    "type": kind,
-                    "role": _role(kind, distinct, rows, low, high),
-                    "nulls": nulls,
-                    "distinct": distinct,
-                    "min": plain(low),
-                    "max": plain(high),
-                    "top_values": top,
-                    "geo": place,
-                }
-            )
-        return {"row_count": rows, "columns": columns}
+        return profile_relation(con, source)
     finally:
         con.close()
+
+
+def profile_calc(path: Path, name: str, sql: str) -> dict[str, Any]:
+    """The profile entry of a calculated field: its values worked out over the whole file."""
+    con = duckdb.connect()
+    try:
+        parquet = f"read_parquet('{str(path).replace(chr(39), chr(39) * 2)}')"
+        relation = f"(SELECT {sql} AS {quote(name)} FROM {parquet})"
+        return profile_relation(con, relation)["columns"][0]
+    finally:
+        con.close()
+
+
+def profile_relation(con: duckdb.DuckDBPyConnection, source: str) -> dict[str, Any]:
+    described = con.execute(f"DESCRIBE SELECT * FROM {source}").fetchall()
+    rows = con.execute(f"SELECT count(*) FROM {source}").fetchone()[0]
+    columns = []
+    for name, duck_type, *_ in described:
+        kind = column_type(duck_type)
+        q = quote(name)
+        ranged = kind in ("integer", "number", "date", "datetime")
+        stats = con.execute(
+            f"SELECT count(*) - count({q}), count(DISTINCT {q})"
+            + (f", min({q}), max({q})" if ranged else ", NULL, NULL")
+            + f" FROM {source}"
+        ).fetchone()
+        nulls, distinct, low, high = stats
+        top = None
+        if kind in ("text", "boolean"):
+            top = [
+                {"value": plain(v), "count": c}
+                for v, c in con.execute(
+                    f"SELECT {q}, count(*) AS c FROM {source} WHERE {q} IS NOT NULL "
+                    f"GROUP BY 1 ORDER BY c DESC, 1 LIMIT {TOP_VALUES}"
+                ).fetchall()
+            ]
+        place = None
+        if kind == "text" and 2 <= distinct <= GEO_MAX_DISTINCT:
+            values = [
+                v for (v,) in con.execute(
+                    f"SELECT DISTINCT {q} FROM {source} WHERE {q} IS NOT NULL"
+                ).fetchall()
+            ]  # fmt: skip
+            place = geo.detect(values)
+        columns.append(
+            {
+                "name": name,
+                "type": kind,
+                "role": _role(kind, distinct, rows, low, high),
+                "nulls": nulls,
+                "distinct": distinct,
+                "min": plain(low),
+                "max": plain(high),
+                "top_values": top,
+                "geo": place,
+            }
+        )
+    return {"row_count": rows, "columns": columns}
 
 
 def columns_by_name(profile: dict[str, Any]) -> dict[str, dict[str, Any]]:

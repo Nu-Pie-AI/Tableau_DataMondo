@@ -17,6 +17,7 @@ from typing import Any
 import duckdb
 from dateutil.relativedelta import relativedelta
 
+from app.tableau_builder import fields
 from app.tableau_builder.ingest import quote
 from app.tableau_builder.profile import plain
 from app.tableau_builder.spec import FIRST_SOURCE, Chart, Filter, Spec, as_profiles
@@ -150,10 +151,19 @@ def parquet_source(path: Path) -> str:
     return "read_parquet('" + str(path).replace("'", "''") + "')"
 
 
+def source_sql(path: Path, profile: dict[str, Any]) -> str:
+    """The rows of a data file, with its calculated fields as extra columns."""
+    calcs = [c for c in profile["columns"] if c.get("sql")]
+    if not calcs:
+        return parquet_source(path)
+    extra = ", ".join(f"{c['sql']} AS {quote(c['name'])}" for c in calcs)
+    return f"(SELECT *, {extra} FROM {parquet_source(path)})"
+
+
 def chart_rows(
     con: duckdb.DuckDBPyConnection, spec: Spec, chart: Chart, profile: dict[str, Any], path: Path
 ) -> dict[str, Any]:
-    sql, params = chart_sql(spec, chart, profile, parquet_source(path))
+    sql, params = chart_sql(spec, chart, profile, source_sql(path, profile))
     has_color = chart.color.field is not None and chart.type not in ("kpi", "map", "pie")
     count = con.execute(f"SELECT count(*) FROM ({sql})", params).fetchone()[0]
     truncated = count > MAX_ROWS
@@ -171,7 +181,7 @@ def dashboard_data(
     """Every chart's rows, each from its own data source's Parquet copy.
 
     ``profiles`` and ``paths`` are by source key; one profile and one path mean one source."""
-    profiles = as_profiles(profiles)
+    profiles = fields.effective(spec, as_profiles(profiles))
     if isinstance(paths, Path):
         paths = {FIRST_SOURCE: paths}
     con = duckdb.connect()

@@ -14,15 +14,21 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from app.tableau_builder import fields, formula
 from app.tableau_builder.spec import (
     GRID_COLUMNS,
+    MAX_CALCS,
     MAX_CHARTS,
+    MAX_TITLE,
     PALETTES,
     Agg,
+    CalcField,
     Chart,
     ChartType,
     ColorEncoding,
     DatePart,
+    FieldFormat,
+    FieldSetting,
     Filter,
     Position,
     Sort,
@@ -115,6 +121,36 @@ class SetTheme(Op):
     theme: Theme
 
 
+class SetFieldOptions(Op):
+    """Changes how a field shows. Leave a value out to keep it; "" or "auto" clears it."""
+
+    op: Literal["set_field_options"]
+    source: str = Field(default="s1", pattern=r"^s[1-8]$")
+    field: str = Field(min_length=1, max_length=200)
+    label: str | None = Field(default=None, max_length=MAX_TITLE)
+    role: Literal["dimension", "measure", "auto"] | None = None
+    hidden: bool | None = None
+    agg: Agg | Literal["auto"] | None = None
+    format: FieldFormat | Literal["auto"] | None = None
+
+
+class AddCalc(Op):
+    """Adds a calculated field, or changes the formula of one with that name. ``column`` is
+    filled in by the server from the data; anything sent in it is replaced."""
+
+    op: Literal["add_calc"]
+    source: str = Field(default="s1", pattern=r"^s[1-8]$")
+    name: str = Field(min_length=1, max_length=MAX_TITLE)
+    formula: str = Field(min_length=1, max_length=formula.MAX_FORMULA)
+    column: dict[str, Any] | None = None
+
+
+class RemoveCalc(Op):
+    op: Literal["remove_calc"]
+    source: str = Field(default="s1", pattern=r"^s[1-8]$")
+    name: str = Field(min_length=1, max_length=MAX_TITLE)
+
+
 AnyOp = Annotated[
     AddChart
     | RemoveChart
@@ -127,7 +163,10 @@ AnyOp = Annotated[
     | SetTitle
     | MoveChart
     | SetSource
-    | SetTheme,
+    | SetTheme
+    | SetFieldOptions
+    | AddCalc
+    | RemoveCalc,
     Field(discriminator="op"),
 ]
 OPS = TypeAdapter(list[AnyOp])
@@ -138,6 +177,7 @@ OP_MODELS: dict[str, tuple[type[Op], ...]] = {
     "set_sort": (SetSort,), "add_filter": (AddFilter,), "remove_filter": (RemoveFilter,),
     "set_title": (SetTitle,), "move_chart": (MoveChart,), "resize_chart": (MoveChart,),
     "set_theme": (SetTheme,), "set_source": (SetSource,),
+    "set_field_options": (SetFieldOptions,), "add_calc": (AddCalc,), "remove_calc": (RemoveCalc,),
 }  # fmt: skip
 
 
@@ -359,7 +399,7 @@ def columns_by_source(profiles: dict[str, Any]) -> dict[str, dict[str, dict[str,
 
 
 def check_spec(spec: Spec, profiles: dict[str, Any]) -> list[str]:
-    by_source = columns_by_source(profiles)
+    by_source = columns_by_source(fields.effective(spec, profiles))
     problems: list[str] = []
     if not 1 <= len(spec.charts) <= MAX_CHARTS:
         problems.append(f"a dashboard has 1 to {MAX_CHARTS} charts")
@@ -530,7 +570,78 @@ def _apply_one(
                 f.source = op.source
     elif isinstance(op, SetTheme):
         spec.theme = op.theme
+    elif isinstance(op, SetFieldOptions):
+        problems += _set_field_options(spec, op, by_source, where)
+    elif isinstance(op, AddCalc):
+        problems += _add_calc(spec, op, by_source, where)
+    elif isinstance(op, RemoveCalc):
+        before = len(spec.calcs)
+        spec.calcs = [c for c in spec.calcs if not (c.source == op.source and c.name == op.name)]
+        if len(spec.calcs) == before:
+            problems.append(f"{where}: there is no calculated field {op.name!r}")
+        spec.fields = [f for f in spec.fields if not (f.source == op.source and f.field == op.name)]
     return problems
+
+
+def _set_field_options(
+    spec: Spec, op: SetFieldOptions, by_source: dict[str, dict[str, dict[str, Any]]], where: str
+) -> list[str]:
+    col = by_source.get(op.source, {}).get(op.field)
+    if col is None:
+        return [f"{where}: {op.field!r} is not a field of data source {op.source!r}"]
+    numeric = col["type"] in NUMERIC
+    if op.role not in (None, "auto") and not numeric:
+        return [f"{where}: only number fields can switch between dimension and measure"]
+    if op.format not in (None, "auto") and not numeric:
+        return [f"{where}: only number fields have a number format"]
+    if op.agg not in (None, "auto", "none") and not _agg_fits(col, op.agg):
+        return [f"{where}: {op.field!r} is {col['type']}; its aggregation is count or countd"]
+    if op.agg == "none":
+        return [f"{where}: the default aggregation can't be none"]
+    current = next((f for f in spec.fields if f.source == op.source and f.field == op.field),
+                   FieldSetting(source=op.source, field=op.field))  # fmt: skip
+    data = current.model_dump()
+    if op.label is not None:
+        label = " ".join(op.label.split())
+        data["label"] = label if label and label != op.field else None
+    if op.role is not None:
+        data["role"] = None if op.role == "auto" else op.role
+    if op.hidden is not None:
+        data["hidden"] = op.hidden
+    if op.agg is not None:
+        data["agg"] = None if op.agg == "auto" else op.agg
+    if op.format is not None:
+        data["format"] = None if op.format == "auto" else op.format
+    setting = FieldSetting.model_validate(data)
+    others = [f for f in spec.fields if not (f.source == op.source and f.field == op.field)]
+    empty = not (setting.label or setting.role or setting.hidden or setting.agg or setting.format)
+    spec.fields = others if empty else others + [setting]
+    return []
+
+
+def _add_calc(
+    spec: Spec, op: AddCalc, by_source: dict[str, dict[str, dict[str, Any]]], where: str
+) -> list[str]:
+    cols = by_source.get(op.source)
+    if cols is None:
+        return [f"{where}: there is no data source {op.source!r}"]
+    name = " ".join(op.name.split())
+    existing = next((c for c in spec.calcs if c.source == op.source and c.name == name), None)
+    if name in cols and existing is None:
+        return [f"{where}: {name!r} is already a field of this data; pick another name"]
+    if existing is None and len(spec.calcs) >= MAX_CALCS:
+        return [f"{where}: a dashboard has at most {MAX_CALCS} calculated fields"]
+    data_cols = {k: v for k, v in cols.items() if not v.get("formula")}
+    try:
+        compiled = formula.compile_formula(op.formula, data_cols)
+    except formula.FormulaError as exc:
+        return [f"{where}: {exc}"]
+    if not op.column:
+        return [f"{where}: the calculated field's values weren't worked out"]
+    calc = CalcField(source=op.source, name=name, formula=compiled.tableau, column=op.column)
+    others = [c for c in spec.calcs if not (c.source == op.source and c.name == name)]
+    spec.calcs = others + [calc]
+    return []
 
 
 def apply(spec: Spec, ops: list[Any], profiles: dict[str, Any]) -> tuple[Spec | None, list[str]]:
@@ -538,10 +649,11 @@ def apply(spec: Spec, ops: list[Any], profiles: dict[str, Any]) -> tuple[Spec | 
 
     ``profiles`` are the profiles by data source key, or one profile for a one-file dashboard.
     """
-    by_source = columns_by_source(profiles)
     new = spec.model_copy(deep=True)
     problems: list[str] = []
     for index, op in enumerate(ops):
+        # Field settings and calculated fields change what the next operation sees.
+        by_source = columns_by_source(fields.effective(new, profiles))
         problems += _apply_one(new, op, by_source, f"ops[{index}]")
     if problems:
         return None, problems

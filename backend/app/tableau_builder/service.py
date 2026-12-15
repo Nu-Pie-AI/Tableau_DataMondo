@@ -22,7 +22,7 @@ from app.core.ai_step import run_ai_step
 from app.core.config import Settings
 from app.core.exceptions import AppException
 from app.core.models import AiUsage
-from app.tableau_builder import ai, findings, ingest, ops, query, rules
+from app.tableau_builder import ai, combine, fields, findings, formula, ingest, ops, query, rules
 from app.tableau_builder.models import (
     ChatMessage,
     Dashboard,
@@ -32,7 +32,7 @@ from app.tableau_builder.models import (
     Dataset,
     Person,
 )
-from app.tableau_builder.profile import profile_parquet
+from app.tableau_builder.profile import plain, profile_calc, profile_parquet
 from app.tableau_builder.spec import (
     FIRST_SOURCE,
     MAX_CHARTS,
@@ -137,6 +137,11 @@ def dashboard_view(
 ) -> dict[str, Any]:
     mine = dashboard.owner_user_id == viewer.user_id
     sources = sources or [DataSource(FIRST_SOURCE, dataset)]
+    # Each file's fields as the dashboard shows them: calculated fields added, settings applied.
+    shown = fields.effective(Spec.model_validate(spec), profiles_of(sources))
+    for profile in shown.values():
+        for col in profile["columns"]:
+            col.pop("sql", None)
     return {
         "id": str(dashboard.id),
         "title": dashboard.title,
@@ -150,7 +155,9 @@ def dashboard_view(
         "sharing": sharing if mine else None,
         "dataset": dataset_view(dataset),
         # Every data file, each its own data source; the first is "dataset" above.
-        "sources": [{"key": s.key, **dataset_view(s.dataset)} for s in sources],
+        "sources": [
+            {"key": s.key, **dataset_view(s.dataset), "profile": shown[s.key]} for s in sources
+        ],  # fmt: skip
         "updated_at": dashboard.updated_at.isoformat() if dashboard.updated_at else None,
     }
 
@@ -745,12 +752,38 @@ def check_base(dashboard: Dashboard, base_version: int) -> None:
         )
 
 
+async def with_calc_columns(
+    storage: Storage, spec: Spec, parsed: list[Any], sources: list[DataSource]
+) -> None:
+    """Works out each new calculated field's values from its data file (``AddCalc.column``);
+    whatever the request sent there is replaced. A formula that doesn't fit is left for
+    ``ops.apply`` to explain."""
+    by_key = {s.key: s for s in sources}
+    for op in parsed:
+        if not isinstance(op, ops.AddCalc):
+            continue
+        op.column = None
+        source = by_key.get(op.source)
+        if source is None:
+            continue
+        cols = {c["name"]: c for c in source.dataset.profile["columns"]}
+        try:
+            compiled = formula.compile_formula(op.formula, cols)
+        except formula.FormulaError:
+            continue
+        name = " ".join(op.name.split())
+        op.column = await asyncio.to_thread(
+            profile_calc, parquet_path(storage, source.dataset), name, compiled.sql
+        )
+
+
 async def apply_ops(
     session: AsyncSession,
     viewer: Viewer,
     dashboard_id: uuid.UUID,
     raw_ops: Any,
     base_version: int,
+    storage: Storage | None = None,
 ) -> dict[str, Any]:
     """Click edits: operations from the screen, no AI."""
     dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
@@ -759,6 +792,8 @@ async def apply_ops(
     if not problems:
         current = await spec_of(session, dashboard)
         sources = await sources_of(session, dashboard, dataset)
+        if storage is not None:
+            await with_calc_columns(storage, current, parsed, sources)
         new, problems = ops.apply(current, parsed, profiles_of(sources))
     if problems:
         raise AppException(
@@ -806,7 +841,8 @@ async def chat(
         files = {s.key: s.dataset.file_name for s in sources}
         answer = await run_ai_step(
             session, viewer, platform, ai.edit_step(current, profiles_of(sources)),
-            ai.edit_text(current, profiles_of(sources), message, chart_id, files),
+            ai.edit_text(current, fields.effective(current, profiles_of(sources)), message,
+                         chart_id, files),
             model=model, settings=settings,
         )  # fmt: skip
     ai_rows = new_usage(session) - before  # before save_version's flush saves them
@@ -1147,3 +1183,257 @@ async def register(platform: Any, viewer: Viewer, dashboard: dict[str, Any]) -> 
         await platform.register_items(viewer.agent_pass, [item])
     except GatewayError as exc:
         log.warning("register_items failed (%s)", exc.code)
+
+
+# ---- Calculated fields from plain words (docs/spec.md section 7) --------------------------
+
+CALC_UNAVAILABLE = (
+    "The AI isn't available right now. Write the formula yourself, like [Sales] - [Cost]."
+)
+CALC_FAILED = "The AI couldn't write that formula. Try saying it another way, or write it yourself."
+
+
+async def calc_from_words(
+    session: AsyncSession,
+    viewer: Viewer,
+    platform: Any,
+    settings: Settings,
+    storage: Storage,
+    dashboard_id: uuid.UUID,
+    source: str,
+    message: str,
+    base_version: int,
+    model: str | None,
+) -> dict[str, Any]:
+    """The AI writes a formula for what the person described; code checks it against the data
+    file's columns, works out its values and adds it as a calculated field."""
+    message = message.strip()
+    if not 1 <= len(message) <= MAX_MESSAGE:
+        raise AppException("message_length", f"Write between 1 and {MAX_MESSAGE} characters.", 422)
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
+    check_base(dashboard, base_version)
+    current = await spec_of(session, dashboard)
+    sources = await sources_of(session, dashboard, dataset)
+    by_key = {s.key: s for s in sources}
+    if source not in by_key:
+        raise AppException("file_not_found", "This dashboard has no such file.", 404)
+    if not await ai.can_ask(platform, viewer):
+        return {"dashboard": None, "message": CALC_UNAVAILABLE, "usage": None}
+    cols = {c["name"]: c for c in by_key[source].dataset.profile["columns"]}
+    calc_names = {c.name for c in current.calcs if c.source == source}
+    before = new_usage(session)
+    answer = await run_ai_step(
+        session, viewer, platform, ai.formula_step(cols, calc_names),
+        ai.formula_text(cols, message), model=model, settings=settings,
+    )  # fmt: skip
+    ai_rows = new_usage(session) - before
+    if answer is None:
+        await session.flush()
+        return {"dashboard": None, "message": CALC_FAILED, "usage": spent(ai_rows, dashboard.id)}
+    op = ops.AddCalc(op="add_calc", source=source, name=answer.name, formula=answer.formula)
+    await with_calc_columns(storage, current, [op], sources)
+    new, problems = ops.apply(current, [op], profiles_of(sources))
+    if new is None:  # pragma: no cover: the AI step checked the formula
+        raise AppException(
+            "invalid_edit", "That field doesn't fit: " + "; ".join(problems[:3]), 422
+        )
+    await save_version(session, viewer, dashboard, new, "chat")
+    return {
+        "dashboard": await view(session, viewer, dashboard, dataset, new),
+        "name": answer.name,
+        "formula": answer.formula,
+        "message": None,
+        "usage": spent(ai_rows, dashboard.id),
+    }
+
+
+# ---- Explain a chart (docs/spec.md section 7) ---------------------------------------------
+
+EXPLAIN_UNAVAILABLE = "The AI isn't available right now, so it can't explain this chart."
+EXPLAIN_FAILED = "The AI couldn't explain this chart this time. Try again."
+EXPLAIN_NOTHING = "This chart has no values to explain yet."
+
+
+async def explain_chart(
+    session: AsyncSession,
+    viewer: Viewer,
+    platform: Any,
+    settings: Settings,
+    storage: Storage,
+    dashboard_id: uuid.UUID,
+    chart_id: str,
+    model: str | None,
+) -> dict[str, Any]:
+    """What a chart shows in plain words, and the points that stand out. The AI decides what is
+    unusual; code checks each point is in the chart and each number is one of its own."""
+    dashboard, dataset = await load(session, viewer, dashboard_id)
+    spec = await spec_of(session, dashboard)
+    chart = spec.chart(chart_id)
+    if chart is None:
+        raise AppException("chart_not_found", "This chart isn't on the dashboard anymore.", 404)
+    sources = await sources_of(session, dashboard, dataset)
+    data = await asyncio.to_thread(
+        query.dashboard_data, spec.model_copy(update={"charts": [chart]}),
+        profiles_of(sources), paths_of(storage, sources),
+    )  # fmt: skip
+    rows = data[chart.id]["rows"]
+    base = {"version": dashboard.current_version, "chart_id": chart.id, "summary": None,
+            "unusual": [], "usage": None}  # fmt: skip
+    if not rows or chart.type == "table":
+        return {**base, "message": EXPLAIN_NOTHING}
+    if not await ai.can_ask(platform, viewer):
+        return {**base, "message": EXPLAIN_UNAVAILABLE}
+    before = new_usage(session)
+    answer = await run_ai_step(
+        session, viewer, platform, ai.explain_step(chart, rows), ai.explain_text(chart, rows),
+        model=model, settings=settings,
+    )  # fmt: skip
+    usage = spent(new_usage(session) - before, dashboard.id)
+    await session.flush()
+    if answer is None:
+        return {**base, "message": EXPLAIN_FAILED, "usage": usage}
+    return {**base, "summary": answer.summary, "unusual": answer.unusual, "message": None,
+            "usage": usage}  # fmt: skip
+
+
+# ---- Rows of a data file (docs/spec.md section 4.4) -----------------------------------------
+
+MAX_PAGE = 200
+
+
+async def source_rows(
+    session: AsyncSession,
+    viewer: Viewer,
+    storage: Storage,
+    dashboard_id: uuid.UUID,
+    key: str,
+    search: str,
+    offset: int,
+    limit: int,
+) -> dict[str, Any]:
+    """A page of a data file's rows, calculated fields included; ``search`` keeps the rows with
+    that text in any field."""
+    dashboard, dataset = await load(session, viewer, dashboard_id)
+    spec = await spec_of(session, dashboard)
+    sources = {s.key: s for s in await sources_of(session, dashboard, dataset)}
+    if key not in sources:
+        raise AppException("file_not_found", "This dashboard has no such file.", 404)
+    profile = fields.effective(spec, {key: sources[key].dataset.profile})[key]
+    path = parquet_path(storage, sources[key].dataset)
+    limit = max(1, min(limit, MAX_PAGE))
+    offset = max(0, offset)
+    search = search.strip()[:200]
+
+    def read() -> dict[str, Any]:
+        import duckdb
+
+        con = duckdb.connect()
+        try:
+            source = query.source_sql(path, profile)
+            names = [c["name"] for c in profile["columns"]]
+            where, params = "", []
+            if search:
+                tests = [f"CAST({ingest.quote(n)} AS VARCHAR) ILIKE ?" for n in names]
+                where = " WHERE " + " OR ".join(tests)
+                params = [f"%{search}%"] * len(names)
+            total = con.execute(f"SELECT count(*) FROM {source}{where}", params).fetchone()[0]
+            result = con.execute(
+                f"SELECT {', '.join(ingest.quote(n) for n in names)} FROM {source}{where} "
+                f"LIMIT {limit} OFFSET {offset}",
+                params,
+            ).fetchall()
+            return {"columns": names, "rows": [[plain(v) for v in r] for r in result],
+                    "total": total}  # fmt: skip
+        finally:
+            con.close()
+
+    return {"key": key, "offset": offset, **await asyncio.to_thread(read)}
+
+
+# ---- Linking and stacking files (docs/spec.md section 4.3) ----------------------------------
+
+
+async def _combined_source(
+    session: AsyncSession,
+    viewer: Viewer,
+    storage: Storage,
+    dashboard: Dashboard,
+    dataset: Dataset,
+    sources: list[DataSource],
+    name: str,
+    write: Any,
+) -> dict[str, Any]:
+    """Writes a combined file with ``write(target) -> rows`` and adds it as a data source."""
+    key = next_source_key([s.key for s in sources])
+    if key is None:
+        raise AppException("too_many_files", TOO_MANY_FILES, 422)
+    dataset_id = uuid.uuid4()
+    folder = storage.dataset_dir(viewer.org_id, dataset_id)
+    try:
+        rows = await asyncio.to_thread(write, folder / PARQUET)
+        profile = await asyncio.to_thread(profile_parquet, folder / PARQUET)
+        read = ingest.Ingested(rows=rows, columns=[c["name"] for c in profile["columns"]])
+        size = (folder / PARQUET).stat().st_size
+        combined = new_dataset(viewer, storage, dataset_id, name[:255], folder, read, size, profile)
+        session.add(combined)
+        await session.flush()
+        session.add(DashboardFile(org_id=viewer.org_id, dashboard_id=dashboard.id,
+                                  dataset_id=dataset_id, source_key=key))  # fmt: skip
+        dashboard.updated_at = dt.datetime.now(dt.UTC)
+        await session.flush()
+    except BaseException:
+        storage.remove(folder)
+        raise
+    spec = await spec_of(session, dashboard)
+    return {"key": key, "dashboard": await view(session, viewer, dashboard, dataset, spec)}
+
+
+async def link_files(
+    session: AsyncSession,
+    viewer: Viewer,
+    storage: Storage,
+    dashboard_id: uuid.UUID,
+    main_key: str,
+    other_key: str,
+    keys: list[tuple[str, str]],
+) -> dict[str, Any]:
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
+    sources = await sources_of(session, dashboard, dataset)
+    by_key = {s.key: s for s in sources}
+    if main_key not in by_key or other_key not in by_key:
+        raise AppException("file_not_found", "This dashboard has no such file.", 404)
+    if main_key == other_key:
+        raise AppException("link_same", "Pick two different files to link.", 422)
+    main, other = by_key[main_key].dataset, by_key[other_key].dataset
+    left = combine.Side(parquet_path(storage, main), main.profile, main.file_name)
+    right = combine.Side(parquet_path(storage, other), other.profile, other.file_name)
+    name = f"{main.file_name} + {other.file_name}"
+    return await _combined_source(
+        session, viewer, storage, dashboard, dataset, sources, name,
+        lambda target: combine.link(left, right, keys, target),
+    )  # fmt: skip
+
+
+async def stack_files(
+    session: AsyncSession,
+    viewer: Viewer,
+    storage: Storage,
+    dashboard_id: uuid.UUID,
+    keys: list[str],
+) -> dict[str, Any]:
+    dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
+    sources = await sources_of(session, dashboard, dataset)
+    by_key = {s.key: s for s in sources}
+    keys = list(dict.fromkeys(keys))
+    if any(k not in by_key for k in keys):
+        raise AppException("file_not_found", "This dashboard has no such file.", 404)
+    sides = [
+        combine.Side(parquet_path(storage, by_key[k].dataset), by_key[k].dataset.profile,
+                     by_key[k].dataset.file_name)
+        for k in keys
+    ]  # fmt: skip
+    name = " + ".join(by_key[k].dataset.file_name for k in keys)
+    return await _combined_source(
+        session, viewer, storage, dashboard, dataset, sources, name,
+        lambda target: combine.stack(sides, target),
+    )  # fmt: skip

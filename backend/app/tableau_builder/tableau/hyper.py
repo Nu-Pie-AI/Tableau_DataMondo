@@ -39,7 +39,7 @@ BATCH = 50_000
 
 def write_hyper(parquet: Path, profile: dict[str, Any], target: Path) -> int:
     """Writes the extract; answers the number of rows written."""
-    columns = profile["columns"]
+    columns = [c for c in profile["columns"] if not c.get("formula")]
     definition = TableDefinition(
         TABLE,
         [TableDefinition.Column(c["name"], SQL_TYPES[c["type"]](), NULLABLE) for c in columns],

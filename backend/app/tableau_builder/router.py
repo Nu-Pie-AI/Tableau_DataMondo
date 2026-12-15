@@ -257,7 +257,9 @@ async def edit(
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
-    changed = await service.apply_ops(session, viewer, dashboard_id, body.ops, body.base_version)
+    changed = await service.apply_ops(
+        session, viewer, dashboard_id, body.ops, body.base_version, request.app.state.storage
+    )
     await service.register(request.app.state.platform, viewer, changed)
     return {"dashboard": changed}
 
@@ -432,3 +434,97 @@ async def remove_file(
         session, viewer, request.app.state.storage, dashboard_id, key[:4]
     )
     return {"dashboard": removed}
+
+
+class CalcBody(BaseModel):
+    source: str = Field(default="s1", pattern=r"^s[1-8]$")
+    message: str = Field(max_length=4000)
+    base_version: int = Field(ge=1)
+    model: str | None = Field(default=None, max_length=120)
+
+
+@router.post("/dashboards/{dashboard_id}/calcs/from-words")
+async def calc_from_words(
+    dashboard_id: uuid.UUID,
+    body: CalcBody,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    state = request.app.state
+    answer = await service.calc_from_words(
+        session, viewer, state.platform, state.settings, state.storage, dashboard_id,
+        body.source, body.message, body.base_version, body.model,
+    )  # fmt: skip
+    if answer["dashboard"] is not None:
+        await service.register(state.platform, viewer, answer["dashboard"])
+    return answer
+
+
+@router.post("/dashboards/{dashboard_id}/charts/{chart_id}/explain")
+async def explain_chart(
+    dashboard_id: uuid.UUID,
+    chart_id: str,
+    body: SummaryBody,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    state = request.app.state
+    return await service.explain_chart(
+        session, viewer, state.platform, state.settings, state.storage, dashboard_id,
+        chart_id[:10], body.model,
+    )  # fmt: skip
+
+
+@router.get("/dashboards/{dashboard_id}/files/{key}/rows")
+async def source_rows(
+    dashboard_id: uuid.UUID,
+    key: str,
+    request: Request,
+    search: str = Query(default="", max_length=200),
+    offset: int = Query(default=0, ge=0, le=100_000_000),
+    limit: int = Query(default=50, ge=1, le=200),
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return await service.source_rows(
+        session, viewer, request.app.state.storage, dashboard_id, key[:4], search, offset, limit
+    )
+
+
+class LinkBody(BaseModel):
+    main: str = Field(pattern=r"^s[1-8]$")
+    other: str = Field(pattern=r"^s[1-8]$")
+    on: list[tuple[str, str]] = Field(min_length=1, max_length=3)
+
+
+@router.post("/dashboards/{dashboard_id}/files/link", status_code=201)
+async def link_files(
+    dashboard_id: uuid.UUID,
+    body: LinkBody,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return await service.link_files(
+        session, viewer, request.app.state.storage, dashboard_id, body.main, body.other,
+        [(a[:200], b[:200]) for a, b in body.on],
+    )  # fmt: skip
+
+
+class StackBody(BaseModel):
+    keys: list[str] = Field(min_length=2, max_length=8)
+
+
+@router.post("/dashboards/{dashboard_id}/files/stack", status_code=201)
+async def stack_files(
+    dashboard_id: uuid.UUID,
+    body: StackBody,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return await service.stack_files(
+        session, viewer, request.app.state.storage, dashboard_id, [k[:4] for k in body.keys]
+    )

@@ -27,7 +27,7 @@ from typing import Any
 
 from lxml import etree
 
-from app.tableau_builder import query
+from app.tableau_builder import fields, query
 from app.tableau_builder.spec import FIRST_SOURCE, Chart, Filter, Spec
 
 USER_NS = "http://www.tableausoftware.com/xml/user"
@@ -66,6 +66,8 @@ AGG_PREFIX = {"sum": "sum", "avg": "avg", "count": "cnt", "countd": "ctd", "min"
               "max": "max"}  # fmt: skip
 AGG_DERIVATION = {"sum": "Sum", "avg": "Avg", "count": "Count", "countd": "CountD",
                   "min": "Min", "max": "Max"}  # fmt: skip
+# Number formats a field can have (docs/spec.md section 5.5), as Tableau writes them.
+FORMATS = {"integer": "n#,##0;-#,##0", "decimal": "n#,##0.00;-#,##0.00", "percent": "p0.0%"}
 DATE_PREFIX = {"year": "tyr", "quarter": "tqr", "month": "tmn", "week": "twk", "day": "tdy"}
 DATE_DERIVATION = {"year": "Year-Trunc", "quarter": "Quarter-Trunc", "month": "Month-Trunc",
                    "week": "Week-Trunc", "day": "Day-Trunc"}  # fmt: skip
@@ -190,9 +192,21 @@ def _column_xml(parent: etree._Element, col: dict[str, Any]) -> None:
         kind = "nominal"
     attrs = {"datatype": DATATYPE[col["type"]], "name": bracket(col["name"]), "role": role,
              "type": kind}  # fmt: skip
+    if col.get("label"):
+        attrs["caption"] = col["label"]
+    elif col.get("formula"):
+        attrs["caption"] = col["name"]
+    if col.get("default_agg") in AGG_DERIVATION:
+        attrs["aggregation"] = AGG_DERIVATION[col["default_agg"]]
+    if col.get("format") in FORMATS:
+        attrs["default-format"] = FORMATS[col["format"]]
+    if col.get("hidden"):
+        attrs["hidden"] = "true"
     if col.get("geo") in GEO_ROLE:
         attrs["semantic-role"] = GEO_ROLE[col["geo"]]
-    _sub(parent, "column", attrs)
+    column = _sub(parent, "column", attrs)
+    if col.get("formula"):
+        _sub(column, "calculation", {"class": "tableau", "formula": col["formula"]})
 
 
 # ---- Data source -----------------------------------------------------------------------------
@@ -216,7 +230,8 @@ def _datasource(sources: etree._Element, spec: Spec, src: Source) -> str:
     _sub(federated, "relation", {"connection": leaf, "name": "Extract", "table": HYPER_TABLE,
                                  "type": "table"})  # fmt: skip
     records = _sub(federated, "metadata-records")
-    for ordinal, col in enumerate(profile["columns"]):
+    stored = [c for c in profile["columns"] if not c.get("formula")]
+    for ordinal, col in enumerate(stored):
         record = _sub(records, "metadata-record", {"class": "column"})
         _sub(record, "remote-name", text=col["name"])
         _sub(record, "remote-type", text=str(REMOTE_TYPE[col["type"]]))
@@ -671,6 +686,10 @@ def build_twb(
     if sources is None:
         assert profile is not None
         sources = [Source(FIRST_SOURCE, profile, caption, hyper_path)]
+    # Calculated fields and field settings (docs/spec.md section 5.5) become columns' formulas,
+    # captions, formats and roles.
+    shown = fields.effective(spec, {s.key: s.profile for s in sources})
+    sources = [Source(s.key, shown[s.key], s.caption, s.hyper_path) for s in sources]
     by_key = {s.key: s for s in sources}
     root = etree.Element(
         "workbook",

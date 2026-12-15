@@ -16,7 +16,7 @@ from typing import Any
 from datamondo_agent_kit import Tool
 
 from app.core.ai_step import AiStep
-from app.tableau_builder import ops
+from app.tableau_builder import findings, formula, ops
 from app.tableau_builder.findings import numbers_in
 from app.tableau_builder.spec import (
     AGGS,
@@ -24,6 +24,7 @@ from app.tableau_builder.spec import (
     DATE_PARTS,
     MAX_TITLE,
     PALETTES,
+    Chart,
     Spec,
     as_profiles,
     empty_spec,
@@ -52,6 +53,10 @@ def profile_for_ai(profile: dict[str, Any]) -> dict[str, Any]:
             item["place"] = c["geo"]
         if c.get("code"):
             item["code"] = True
+        if c.get("label"):
+            item["shown_as"] = c["label"]
+        if c.get("formula"):
+            item["calculated"] = c["formula"]
         columns.append(item)
     return {"row_count": profile["row_count"], "columns": columns}
 
@@ -484,3 +489,195 @@ def summary_step(facts: list[str]) -> AiStep[str]:
 
 def summary_text(title: str, facts: list[str]) -> str:
     return json.dumps({"dashboard": title, "findings": facts})
+
+
+# ---- Calculated field from plain words (docs/spec.md section 7) ---------------------------
+
+FORMULA_TOOL = Tool(
+    name="submit_formula",
+    description="Submit a calculated field for what the person described.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "A short name for the new field."},
+            "formula": {
+                "type": "string",
+                "description": "The formula in Tableau's syntax, fields in brackets: "
+                "[Sales] - [Cost].",
+            },
+        },
+        "required": ["name", "formula"],
+    },
+)
+
+
+@dataclass(frozen=True, slots=True)
+class FormulaAnswer:
+    name: str
+    formula: str
+
+
+def formula_step(cols: dict[str, dict[str, Any]], calc_names: set[str]) -> AiStep[FormulaAnswer]:
+    """``cols`` are the data file's own columns; a formula may only use them."""
+    data_cols = {k: v for k, v in cols.items() if not v.get("formula")}
+
+    def check(arguments: dict[str, Any], text: str) -> tuple[FormulaAnswer | None, list[str]]:
+        name = " ".join(str(arguments.get("name") or "").split())
+        text_formula = str(arguments.get("formula") or "")
+        problems: list[str] = []
+        if not 1 <= len(name) <= 80:
+            problems.append("name must be 1 to 80 characters")
+        elif name in data_cols:
+            problems.append(f"{name!r} is already a column; pick another name")
+        try:
+            compiled = formula.compile_formula(text_formula, data_cols)
+        except formula.FormulaError as exc:
+            problems.append(f"formula: {exc}")
+        if problems:
+            return None, problems
+        return FormulaAnswer(name=name, formula=compiled.tableau), []
+
+    allowed = ", ".join(sorted(formula.FUNCTIONS))
+    return AiStep(
+        name="calc_field",
+        tool=FORMULA_TOOL,
+        instructions=(
+            "You turn a person's description of a new field into a Tableau formula. You get "
+            "the data file's columns and their types. Use only these columns, written in "
+            "brackets like [Sales]. The formula works row by row: no SUM, AVG or other "
+            "aggregations (the chart picks those). You can use + - * /, comparisons, AND, OR, "
+            "NOT, IF ... THEN ... ELSEIF ... ELSE ... END, 'text', numbers, #2025-01-31# and "
+            f"these functions: {allowed}. DATEDIFF's first value is 'day', 'month' or 'year'. "
+            "Give the field a short, clear name. Existing calculated fields: "
+            + (", ".join(sorted(calc_names)) or "none")
+            + "; using one of their names replaces it."
+        ),
+        check=check,
+    )
+
+
+def formula_text(cols: dict[str, dict[str, Any]], message: str) -> str:
+    data = profile_for_ai({"row_count": 0, "columns": [c for c in cols.values()
+                                                        if not c.get("formula")]})  # fmt: skip
+    return json.dumps({"columns": data["columns"], "request": message}, default=str)
+
+
+# ---- Explain a chart (docs/spec.md section 7) ---------------------------------------------
+
+MAX_EXPLAIN = 600
+MAX_UNUSUAL = 5
+EXPLAIN_ROWS = 80
+
+EXPLAIN_TOOL = Tool(
+    name="submit_explanation",
+    description="Explain what the chart shows and point out unusual values.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "summary": {
+                "type": "string",
+                "description": f"Two to four plain sentences, at most {MAX_EXPLAIN} characters.",
+            },
+            "unusual": {
+                "type": "array",
+                "maxItems": MAX_UNUSUAL,
+                "description": "Points that stand out (a spike, a dip, an outlier); empty when "
+                "nothing does.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "point": {"type": "string", "description": "The point's label, as listed."},
+                        "why": {"type": "string", "description": "One short sentence."},
+                    },
+                    "required": ["point", "why"],
+                },
+            },
+        },
+        "required": ["summary", "unusual"],
+    },
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Explanation:
+    summary: str
+    unusual: list[dict[str, Any]]  # {"x", "color", "why"}: x and color as in the chart's rows
+
+
+def point_label(chart: Chart, row: dict[str, Any]) -> str:
+    text = findings.label(row.get("x"), chart) if chart.type != "kpi" else "Total"
+    if row.get("color") is not None:
+        text += f" / {row['color']}"
+    return text
+
+
+def explain_facts(chart: Chart, rows: list[dict[str, Any]]) -> list[str]:
+    """What the model may say: the chart's findings and each point's value."""
+    lines = findings.chart_findings(chart, rows)
+    for row in rows[:EXPLAIN_ROWS]:
+        if isinstance(row.get("y"), int | float):
+            lines.append(f"{point_label(chart, row)}: {findings.short(row['y'])}")
+    return lines
+
+
+def explain_step(chart: Chart, rows: list[dict[str, Any]]) -> AiStep[Explanation]:
+    facts = explain_facts(chart, rows)
+    allowed = numbers_in(" ".join(facts))
+    points = {point_label(chart, r): r for r in rows[:EXPLAIN_ROWS]}
+
+    def check(arguments: dict[str, Any], text: str) -> tuple[Explanation | None, list[str]]:
+        summary = arguments.get("summary")
+        raw = arguments.get("unusual") or []
+        problems: list[str] = []
+        if not isinstance(summary, str) or not 1 <= len(summary.strip()) <= MAX_EXPLAIN:
+            problems.append(f"summary must be text of at most {MAX_EXPLAIN} characters")
+        else:
+            invented = sorted(numbers_in(summary) - allowed)
+            if invented:
+                problems.append(
+                    "these numbers are not in the facts: "
+                    + ", ".join(invented)
+                    + ". Use only the facts' numbers, written the same way."
+                )
+        unusual: list[dict[str, Any]] = []
+        if not isinstance(raw, list) or len(raw) > MAX_UNUSUAL:
+            problems.append(f"unusual is a list of at most {MAX_UNUSUAL} points")
+            raw = []
+        for item in raw:
+            label = str((item or {}).get("point", "")).strip()
+            why = str((item or {}).get("why", "")).strip()
+            row = points.get(label)
+            if row is None:
+                problems.append(f"{label!r} is not one of the listed points")
+            elif not 1 <= len(why) <= 200:
+                problems.append(f"why for {label!r} must be one short sentence")
+            elif invented := sorted(numbers_in(why) - allowed):
+                problems.append(f"why for {label!r} uses numbers not in the facts: "
+                                + ", ".join(invented))  # fmt: skip
+            else:
+                unusual.append({"x": row.get("x"), "color": row.get("color"), "why": why})
+        if problems:
+            return None, problems
+        return Explanation(summary=str(summary).strip(), unusual=unusual), []
+
+    return AiStep(
+        name="chart_explain",
+        tool=EXPLAIN_TOOL,
+        instructions=(
+            "You explain one chart to a busy reader. You get its title, what it measures and "
+            "facts computed from its data: each point's value and what stands out. Write two "
+            "to four plain sentences on what the chart shows and what matters. Then list the "
+            "points that are unusual for this data (a spike, a dip, an outlier), each with "
+            "its label exactly as listed and one short reason; none when nothing stands out. "
+            "Use only the numbers in the facts, written exactly as they are; never compute "
+            "new ones."
+        ),
+        check=check,
+    )
+
+
+def explain_text(chart: Chart, rows: list[dict[str, Any]]) -> str:
+    about = {"title": chart.title, "type": chart.type,
+             "measure": f"{chart.y.agg} of {chart.y.field}",
+             "by": chart.x.field if chart.x else None, "color": chart.color.field}  # fmt: skip
+    return json.dumps({"chart": about, "facts": explain_facts(chart, rows)}, default=str)
