@@ -106,3 +106,11 @@ Cloud SQL in your project is the simplest safe choice: the connection never leav
 - **Screens are public files**: anyone who knows the address can download them, so never put data or keys in the screen. They run sandboxed and can talk to DataMondo only through the page's bridge.
 - **Hosting outside Google Cloud** is not possible yet: DataMondo calls only Cloud Run addresses (`*.run.app`). Any Google Cloud project works.
 - **Source maps** are built but not uploaded.
+
+## Automatic deploys
+
+Every push to the `tableau-builder` branch runs `.github/workflows/deploy-dev.yml` on GitHub: tests, contract check, then image, migrations, service and screen files to DataMondo dev. It can also be started by hand from the Actions tab ("Deploy to dev", "Run workflow").
+
+- Google Cloud (`agent-tableau-builder-dev`): keyless sign-in pool `github`, provider `tableau-datamondo`, trusting only `Nu-Pie-AI/Tableau_DataMondo`. It acts as `agent-tableau-builder-deploy`, which can deploy Cloud Run (service and migration job), push images to `agents`, run as the runtime account, and write only `tableau-builder/` in the screens bucket.
+- GitHub environment `dev`: variables `GCP_PROJECT_ID`, `GCP_REGION`, `SCREENS_BUCKET`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, and the secret `KIT_READ_TOKEN` (fine-grained token, read-only "Contents" on `Nu-Pie-AI/datamondo-agent-kit` only).
+- The service and job keep their settings; a deploy only changes the image.

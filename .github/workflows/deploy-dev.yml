@@ -1,0 +1,162 @@
+# Deploys Tableau Builder to DataMondo dev on every push to the tableau-builder branch.
+# Runs on GitHub's machines, so nobody's computer needs to be on.
+#
+# Tests (backend against a throwaway PostgreSQL, screen, contract check on the built image),
+# then: image -> Artifact Registry -> migrations (Cloud Run job) -> Cloud Run service ->
+# screen files in DataMondo's screens bucket. The service and the job keep their settings
+# (secrets, database, bucket mount, memory); only the image changes. A failed test stops the
+# run before anything is deployed.
+#
+# Needs (deploy/README.md, "Automatic deploys"): the GitHub environment "dev" with its
+# variables, and the secret KIT_READ_TOKEN (read-only access to the agent kit repository).
+
+name: Deploy to dev
+
+on:
+  push:
+    branches: [tableau-builder]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+env:
+  KIT_REPOSITORY: Nu-Pie-AI/datamondo-agent-kit
+  PYTHON_VERSION: "3.12"
+  BUN_VERSION: "1.4.2"
+
+jobs:
+  test:
+    name: Test and contract check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: dev
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tableau-builder-agent
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KIT_REPOSITORY }}
+          token: ${{ secrets.KIT_READ_TOKEN }}
+          path: datamondo-agent-kit
+      - uses: astral-sh/setup-uv@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Agent schema and login (as on the cloud database)
+        env:
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE agent_tableau_builder_app LOGIN PASSWORD 'ci-only-agent';
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          CREATE SCHEMA agent_tableau_builder AUTHORIZATION agent_tableau_builder_app;
+          CREATE SCHEMA agent_tableau_builder_test AUTHORIZATION agent_tableau_builder_app;
+          ALTER ROLE agent_tableau_builder_app SET search_path = agent_tableau_builder;
+          SQL
+
+      - name: Backend lint and tests
+        working-directory: tableau-builder-agent/backend
+        env:
+          DATABASE_URL: postgresql://agent_tableau_builder_app:ci-only-agent@localhost:5432/postgres
+          TEST_DATABASE_SCHEMA: agent_tableau_builder_test
+        run: |
+          uv venv -q --python $PYTHON_VERSION .venv
+          uv pip install -q --python .venv -e "../../datamondo-agent-kit/python[db]" -e ".[dev]"
+          .venv/bin/ruff check app tests migrations
+          .venv/bin/python -m pytest -q
+
+      - name: Screen checks and tests
+        working-directory: tableau-builder-agent/frontend
+        run: |
+          (cd ../../datamondo-agent-kit/web && bun install --frozen-lockfile)
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun test ./src
+
+      - name: Stand-in for the contract check
+        working-directory: datamondo-agent-kit/standin
+        run: uv venv -q --python $PYTHON_VERSION .venv && uv pip install -q --python .venv -e ../python -e .
+
+      - name: Build the backend image
+        working-directory: tableau-builder-agent/backend
+        run: docker build --build-context agent-kit=../../datamondo-agent-kit/python -t agent-tableau-builder-api:ci .
+
+      - name: Contract check on the built image
+        working-directory: tableau-builder-agent
+        run: python3 deploy/contract_check.py --image agent-tableau-builder-api:ci --standin ../datamondo-agent-kit/standin
+
+  deploy:
+    name: Deploy to dev
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCP_PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_REGION }}
+      IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/agents/agent-tableau-builder-api
+      TAG: ${{ github.sha }}
+      SERVICE: agent-tableau-builder-api
+      MIGRATE_JOB: agent-tableau-builder-migrate
+      SCREENS_BUCKET: ${{ vars.SCREENS_BUCKET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tableau-builder-agent
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KIT_REPOSITORY }}
+          token: ${{ secrets.KIT_READ_TOKEN }}
+          path: datamondo-agent-kit
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Sign in to Google Cloud (keyless, no stored keys)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push the backend image
+        working-directory: tableau-builder-agent/backend
+        run: |
+          gcloud auth configure-docker "$GCP_REGION-docker.pkg.dev" --quiet
+          docker build --build-context agent-kit=../../datamondo-agent-kit/python -t "$IMAGE:$TAG" .
+          docker push "$IMAGE:$TAG"
+
+      - name: Run database migrations (agent schema only)
+        run: |
+          gcloud run jobs update "$MIGRATE_JOB" --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE:$TAG" --quiet
+          gcloud run jobs execute "$MIGRATE_JOB" --project "$GCP_PROJECT" --region "$GCP_REGION" --wait
+
+      - name: Deploy the backend service
+        run: gcloud run services update "$SERVICE" --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE:$TAG" --quiet
+
+      - name: Publish the screen files
+        working-directory: tableau-builder-agent/frontend
+        run: |
+          (cd ../../datamondo-agent-kit/web && bun install --frozen-lockfile)
+          bun install --frozen-lockfile
+          bun run build
+          # Hashed asset files never change; index.html must always be fetched fresh.
+          gcloud storage rsync dist/assets "gs://$SCREENS_BUCKET/tableau-builder/assets" \
+            --recursive --exclude '.*\.map$' --cache-control "public, max-age=31536000, immutable"
+          gcloud storage cp dist/index.html "gs://$SCREENS_BUCKET/tableau-builder/index.html" \
+            --cache-control "no-cache"
