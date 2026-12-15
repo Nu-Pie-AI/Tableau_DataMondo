@@ -5,7 +5,7 @@
 // read-only, with "Make a copy".
 
 import { formatTokens, UsagePanel } from "./components/UsagePanel"
-import { useCallback, useEffect, useState, type DragEvent } from "react"
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react"
 import type { Api } from "./api"
 import { AgentError } from "./api"
 import { Avatar } from "./components/Avatar"
@@ -14,10 +14,10 @@ import { ChartCard } from "./components/ChartCard"
 import { DataPane, type PaneMode } from "./components/DataPane"
 import { Resizer, useWidth } from "./components/Resizer"
 import { Findings } from "./components/Findings"
-import { Sketch } from "./components/Sketch"
+import { Composer, Library, latest } from "./components/Home"
 import { ChartMenu } from "./components/ChartMenu"
 import { ChatPanel } from "./components/ChatPanel"
-import { DropZone, filesProblem } from "./components/DropZone"
+import { filesProblem } from "./components/DropZone"
 import { HistoryPanel } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
 import { GRID_GAP_PX, describeFilter, pageStarts, sourceOf, suggestions } from "./logic"
@@ -44,11 +44,8 @@ export function useLoad<T>(load: () => Promise<T>): Load<T> {
   return { ...state, reload: useCallback(() => setTurn((t) => t + 1), []) }
 }
 
-export function formatDate(iso: string, now = new Date()): string {
-  const date = new Date(iso)
-  const sameYear = date.getFullYear() === now.getFullYear()
-  return date.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) })
-}
+import { formatDate } from "./format"
+export { formatDate }
 
 const isDark = () => typeof document !== "undefined" && document.documentElement.dataset.colorScheme === "dark"
 
@@ -74,51 +71,6 @@ function saveFile(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000)
 }
 
-export function DashboardList({
-  title,
-  items,
-  onOpen,
-}: {
-  title: string
-  items: DashboardSummary[]
-  onOpen: (id: string) => void
-}) {
-  if (items.length === 0) return null
-  return (
-    <section className="dash-section" aria-label={title}>
-      <h2>
-        {title} <span className="count">{items.length}</span>
-      </h2>
-      <ul className="dash-grid">
-        {items.map((d) => (
-          <li key={d.id}>
-            <button type="button" className="dash-card" onClick={() => onOpen(d.id)}>
-              <span className="dash-card-sketch">
-                <Sketch layout={d.layout ?? []} />
-              </span>
-              <span className="dash-card-title">{d.title}</span>
-              <span className="muted small dash-card-file">{d.file_name}</span>
-              <span className="dash-card-foot small">
-                {d.mine ? (
-                  d.shared ? <span className="state-shared">Shared</span> : <span className="muted">Private</span>
-                ) : (
-                  <span className="owner">
-                    <Avatar name={d.owner.name} />
-                    {d.owner.name}
-                  </span>
-                )}
-                <time className="muted" dateTime={d.updated_at}>
-                  {formatDate(d.updated_at)}
-                </time>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
-}
-
 /** The start page's two lists: the person's own, and the others they can see. */
 export function splitDashboards(items: DashboardSummary[], isAdmin: boolean) {
   return {
@@ -135,17 +87,20 @@ export function addedMessage(files: File[], failed: File, why: string): string {
   return `Added ${added === 0 ? "none" : added} of ${files.length} files. ${failed.name} wasn't added: ${why}`
 }
 
-function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen: (d: Dashboard, problem?: string) => void }) {
+function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen: (d: Dashboard, problem?: string, ask?: string) => void }) {
   const list = useLoad(api.dashboards)
   const me = useLoad(api.me)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [over, setOver] = useState(false)
-
+  const [attached, setAttached] = useState<File[]>([])
   const [progress, setProgress] = useState<string>()
+  const input = useRef<HTMLInputElement>(null)
+  const box = useRef<HTMLTextAreaElement>(null)
 
-  // The first file makes the dashboard; the others join it one by one as data sources.
-  async function upload(files: File[]) {
+  // The first file makes the dashboard; the others join it one by one as data sources. A
+  // description goes to the assistant once the dashboard opens.
+  async function build(files: File[], ask: string) {
     setBusy(true)
     setError(undefined)
     let made: Dashboard | null = null
@@ -158,11 +113,11 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
         const sent = (done: number) => setProgress(done < 1 ? `Sending ${label}: ${Math.round(done * 100)}%` : `Reading ${label}…`)
         made = made ? await api.addFile(made.id, file, made.version, sent) : await api.upload(file, undefined, model, sent)
       }
-      onOpen(made!)
+      onOpen(made!, undefined, ask || undefined)
     } catch (e) {
       // A later file that fails still opens the dashboard made so far, saying which file is missing.
       const message = (e as Error).message
-      if (made) onOpen(made, addedMessage(files, current, message))
+      if (made) onOpen(made, addedMessage(files, current, message), ask || undefined)
       else setError(files.length > 1 ? `${current.name}: ${message}` : message)
     } finally {
       setBusy(false)
@@ -178,17 +133,20 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
     }
   }
 
-  // A file dropped anywhere on the screen counts, not only on the drop area.
+  // A file dropped anywhere on the screen is attached, not only on the box.
   function dropAnywhere(event: DragEvent) {
     event.preventDefault()
     setOver(false)
-    const files = Array.from(event.dataTransfer.files)
-    if (!files.length || busy) return
+    const files = [...attached, ...Array.from(event.dataTransfer.files)]
+    if (files.length === attached.length || busy) return
     const problem = filesProblem(files)
-    if (problem) setError(problem)
-    else upload(files)
+    setError(problem ?? undefined)
+    if (!problem) setAttached(files)
   }
 
+  const items = list.data ?? []
+  const last = latest(items)
+  const { othersTitle } = splitDashboards(items, me.data?.access.is_admin ?? false)
   return (
     <div
       className={`upload-screen${over ? " drag-over" : ""}`}
@@ -203,20 +161,56 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
           </span>
           Tableau Builder
         </span>
-        {list.data && list.data.length > 0 && (
-          <a className="btn btn-quiet" href="#dashboards">
-            Your dashboards <span className="count">{list.data.length}</span>
-          </a>
-        )}
+        <span className="appbar-actions">
+          {items.length > 0 && (
+            <a className="btn btn-quiet" href="#dashboards">
+              All dashboards <span className="count">{items.length}</span>
+            </a>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={() => (box.current?.scrollIntoView({ block: "center" }), input.current?.click())}
+          >
+            <Icon name="plus" size={16} /> New dashboard
+          </button>
+        </span>
       </header>
-      <main className="upload-main">
-        <div className="upload-hero">
-          <h1>Turn a data file into a Tableau dashboard</h1>
-          <p className="muted">Drop a file, change the dashboard by chatting or clicking, then download it for Tableau.</p>
-        </div>
-        <DropZone busy={busy} error={error} progress={progress} onFiles={upload} />
-      </main>
-      <div className="recent" id="dashboards">
+      <main className="home">
+        <section className="home-head">
+          <div className="home-title">
+            <h1>Build a Tableau dashboard</h1>
+            <p className="muted">
+              Upload a data file and we draft the dashboard. Adjust it by chatting or clicking, then download a .twbx that opens in Tableau Desktop, Server or Cloud.
+            </p>
+          </div>
+          {last && (
+            <button type="button" className="continue" onClick={() => open(last.id)}>
+              <span className="continue-mark" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+              <span className="continue-text">
+                <span className="muted small">Continue editing · {formatDate(last.updated_at)}</span>
+                <span className="continue-title">{last.title}</span>
+              </span>
+              <Icon name="next" size={16} />
+            </button>
+          )}
+        </section>
+        <Composer
+          busy={busy}
+          progress={progress}
+          error={error}
+          onBuild={build}
+          attached={attached}
+          onAttached={setAttached}
+          onProblem={setError}
+          input={input}
+          box={box}
+        />
         {list.error && (
           <p className="error">
             {list.error.message}{" "}
@@ -225,17 +219,8 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
             </button>
           </p>
         )}
-        {list.data &&
-          (() => {
-            const { mine, others, othersTitle } = splitDashboards(list.data, me.data?.access.is_admin ?? false)
-            return (
-              <>
-                <DashboardList title="Your dashboards" items={mine} onOpen={open} />
-                <DashboardList title={othersTitle} items={others} onOpen={open} />
-              </>
-            )
-          })()}
-      </div>
+        {list.data && <Library items={items} othersLabel={othersTitle} onOpen={open} />}
+      </main>
     </div>
   )
 }
@@ -245,6 +230,8 @@ type EditorProps = {
   initial: Dashboard
   /** A problem to show on opening (a later file of a multi-file upload that failed). */
   problem?: string
+  /** What the person described on the start page: sent to the assistant once, on opening. */
+  ask?: string
   onLeave: () => void
   onOpen: (d: Dashboard) => void
   models: string[]
@@ -266,7 +253,7 @@ function readPane(): PaneState {
   }
 }
 
-function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel }: EditorProps) {
+function Editor({ api, initial, problem, ask, onLeave, onOpen, models, model, onModel }: EditorProps) {
   const [dashboard, setDashboard] = useState(initial)
   const editable = dashboard.access.edit
   // The layout: the Data pane on the left (docked, hidden, or open as a full page in place of
@@ -319,9 +306,13 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
   // An explanation is of the chart as it was: a new version forgets them.
   useEffect(() => setExplained({}), [dashboard.version])
 
+  const [historyLoaded, setHistoryLoaded] = useState(false)
   useEffect(() => {
     if (!editable) return
-    api.chatHistory(dashboard.id).then(setMessages, () => setMessages([]))
+    api
+      .chatHistory(dashboard.id)
+      .then(setMessages, () => setMessages([]))
+      .finally(() => setHistoryLoaded(true))
   }, [api, dashboard.id, editable])
 
   // The running token total (owner and admins; others get a 404 and no button).
@@ -423,6 +414,16 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
       setChatBusy(false)
     }
   }
+
+  // The start page's description becomes the first chat message, once (only the owner can
+  // edit), after the saved chat has loaded so it doesn't replace the message.
+  const asked = useRef(false)
+  useEffect(() => {
+    if (!ask || asked.current || !editable || !historyLoaded) return
+    asked.current = true
+    send(ask)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask, editable, historyLoaded])
 
   async function explain(chartId: string) {
     setExplained((x) => ({ ...x, [chartId]: "loading" }))
@@ -758,6 +759,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
 export function App({ api }: { api: Api }) {
   const [open, setOpen] = useState<Dashboard | null>(null)
   const [problem, setProblem] = useState<string>()
+  const [ask, setAsk] = useState<string>()
   const models = useLoad(api.models)
   const [model, setModel] = useState<string | null>(null)
   return (
@@ -768,14 +770,15 @@ export function App({ api }: { api: Api }) {
           api={api}
           initial={open}
           problem={problem}
-          onLeave={() => (setProblem(undefined), setOpen(null))}
-          onOpen={(d) => (setProblem(undefined), setOpen(d))}
+          ask={ask}
+          onLeave={() => (setProblem(undefined), setAsk(undefined), setOpen(null))}
+          onOpen={(d) => (setProblem(undefined), setAsk(undefined), setOpen(d))}
           models={models.data ?? []}
           model={model}
           onModel={setModel}
         />
       ) : (
-        <Start api={api} model={model} onOpen={(d, p) => (setProblem(p), setOpen(d))} />
+        <Start api={api} model={model} onOpen={(d, p, a) => (setProblem(p), setAsk(a), setOpen(d))} />
       )}
     </div>
   )

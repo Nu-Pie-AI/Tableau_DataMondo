@@ -2,7 +2,8 @@ import { AgentApiError, type AgentApi } from "@datamondo/agent-kit"
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { AgentError, capturingFetch, createApi, fileName, packFile, PIECE, piecesOf, toAgentError, TOO_LARGE_FOR_DATAMONDO, WORKBOOK_TYPE } from "./api"
-import { DashboardList, addedMessage, formatDate, splitDashboards } from "./App"
+import { addedMessage, formatDate, splitDashboards } from "./App"
+import { Composer, Library, fileExt, fileSize, latest, libraryItems } from "./components/Home"
 import { initials } from "./components/Avatar"
 import { ChartCard } from "./components/ChartCard"
 import { ChartMenu } from "./components/ChartMenu"
@@ -268,9 +269,9 @@ describe("start", () => {
   test("dashboards list and dates", () => {
     const now = new Date(2026, 11, 5)
     expect(formatDate(new Date(2025, 10, 2).toISOString(), now)).toBe("2 Nov 2025")
-    const html = renderToStaticMarkup(<DashboardList title="Your dashboards" items={[summary({ title: "Sales overview" })]} onOpen={() => {}} />)
+    const html = renderToStaticMarkup(<Library items={[summary({ title: "Sales overview" })]} othersLabel="Shared with you" onOpen={() => {}} />)
     expect(html).toContain("Sales overview")
-    expect(renderToStaticMarkup(<DashboardList title="Your dashboards" items={[]} onOpen={() => {}} />)).toBe("")
+    expect(renderToStaticMarkup(<Library items={[]} othersLabel="Shared with you" onOpen={() => {}} />)).toContain("No dashboards yet")
   })
 
   test("own dashboards and shared ones are listed apart, with the owner's name", () => {
@@ -280,9 +281,15 @@ describe("start", () => {
     expect(member.others.map((d) => d.id)).toEqual(["b"])
     expect(member.othersTitle).toBe("Shared with you")
     expect(splitDashboards(items, true).othersTitle).toBe("In your organization")
-    const shared = renderToStaticMarkup(<DashboardList title="Shared with you" items={member.others} onOpen={() => {}} />)
-    expect(shared).toContain("Bea Test")
-    expect(renderToStaticMarkup(<DashboardList title="Yours" items={member.mine} onOpen={() => {}} />)).toContain("Shared")
+    const html = renderToStaticMarkup(<Library items={items} othersLabel={member.othersTitle} onOpen={() => {}} />)
+    expect(html).toContain("Bea Test") // someone else's: their name, and "Team"
+    expect(html).toContain(">Team<")
+    expect(html).toContain(">Shared<") // one's own, shared
+    expect(html).toContain("Shared with you <span")
+    // Tabs and search: own, others, and by title, file or owner.
+    expect(libraryItems(items, "mine", "").map((d) => d.id)).toEqual(["a"])
+    expect(libraryItems(items, "others", "").map((d) => d.id)).toEqual(["b"])
+    expect(libraryItems(items, "all", "bea").map((d) => d.id)).toEqual(["b"])
   })
 
   test("history labels and the model picker", () => {
@@ -666,5 +673,33 @@ describe("the Data pane as a full page, and panels that resize", () => {
     expect(html).toContain('role="separator"')
     expect(html).toContain('aria-valuenow="340"')
     expect(html).toContain('aria-valuemax="640"')
+  })
+})
+
+describe("the start page's box", () => {
+  test("attached files show their type and size; Build needs a file", () => {
+    expect(fileExt("Region.csv")).toBe("CSV")
+    expect(fileExt("AdventureWorks Sales.xlsx")).toBe("XLSX")
+    expect(fileSize(2.5 * 1024 * 1024)).toBe("2.5 MB")
+    expect(fileSize(300)).toBe("1 KB")
+    const props = { busy: false, onBuild: () => {}, onAttached: () => {}, onProblem: () => {}, input: { current: null }, box: { current: null } }
+    const empty = renderToStaticMarkup(<Composer {...props} attached={[]} />)
+    expect(empty).toContain("Drop data files")
+    expect(empty).toMatch(/<button[^>]*disabled=""[^>]*>Build dashboard/)
+    const one = renderToStaticMarkup(<Composer {...props} attached={[new File(["a,b"], "Region.csv")]} />)
+    expect(one).toContain("Region.csv")
+    expect(one).toContain("Remove Region.csv")
+    expect(one).not.toMatch(/<button[^>]*disabled=""[^>]*>Build dashboard/)
+    expect(one).toContain("Sales overview") // a way to start
+  })
+
+  test("continue editing goes to the person's latest own dashboard", () => {
+    const items = [
+      summary({ id: "old", updated_at: "2026-12-01T10:00:00Z" }),
+      summary({ id: "new", updated_at: "2026-12-14T10:00:00Z" }),
+      summary({ id: "theirs", mine: false, updated_at: "2026-12-15T10:00:00Z" }),
+    ]
+    expect(latest(items)?.id).toBe("new")
+    expect(latest([])).toBeNull()
   })
 })
