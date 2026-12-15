@@ -1,9 +1,9 @@
 // The Data pane (docs/spec.md section 11), Tableau's way: every data file with its fields split
 // into Dimensions and Measures, each field's settings and details a click away, calculated
-// fields, and the file's rows and quality. It docks on the left of the dashboard or floats
-// over it as a window that moves and resizes. Every change is an edit the backend checks.
+// fields, and the file's rows and quality. It docks on the left of the dashboard (resizable),
+// or opens as a full page in its place. Every change is an edit the backend checks.
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { Api } from "../api"
 import { ACCEPT, filesProblem } from "./DropZone"
 import { describeData, describeValues, fileUses, filledText, health, HEALTH_LABEL, percentFilled } from "./DataPanel"
@@ -13,7 +13,7 @@ import { AGGS, type Agg, type Chart, type Column, type Dashboard, type FieldForm
 import { formatValue } from "../preview/vegalite"
 import { chartsThatFit, moveToSource } from "../logic"
 
-export type PaneMode = "docked" | "floating"
+export type PaneMode = "docked" | "full"
 type Tab = "fields" | "rows" | "quality"
 
 const TYPE_LABEL: Record<Column["type"], string> = {
@@ -61,6 +61,9 @@ type Props = {
   chart: Chart | null
   model: string | null
   onSpent: () => void
+  /** The docked pane's width, set by its resize handle. */
+  width?: number
+  resizer?: ReactNode
 }
 
 export function DataPane(props: Props) {
@@ -68,52 +71,29 @@ export function DataPane(props: Props) {
   const [tab, setTab] = useState<Tab>("fields")
   const [picked, setPicked] = useState(sources[0]?.key ?? "s1")
   const source = sources.find((s) => s.key === picked) ?? sources[0]
-  const [pos, setPos] = useState(() => readPos())
-  const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
-  const box = useRef<HTMLElement>(null)
-
   useEffect(() => {
     if (!sources.some((s) => s.key === picked)) setPicked(sources[0]?.key ?? "s1")
   }, [sources, picked])
 
-  // Floating: the header drags the window; its size is the browser's corner handle.
-  function startDrag(e: ReactPointerEvent) {
-    if (mode !== "floating" || (e.target as HTMLElement).closest("button")) return
-    drag.current = { x: e.clientX, y: e.clientY, left: pos.left, top: pos.top }
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-  }
-  function moveDrag(e: ReactPointerEvent) {
-    const d = drag.current
-    if (!d) return
-    const left = Math.max(0, Math.min(window.innerWidth - 120, d.left + e.clientX - d.x))
-    const top = Math.max(0, Math.min(window.innerHeight - 60, d.top + e.clientY - d.y))
-    setPos((p) => ({ ...p, left, top }))
-  }
-  function endDrag() {
-    if (!drag.current) return
-    drag.current = null
-    const el = box.current
-    savePos({ ...pos, ...(el ? { width: el.offsetWidth, height: el.offsetHeight } : {}) })
-  }
-
-  const style = mode === "floating" ? { left: pos.left, top: pos.top, width: pos.width, height: pos.height } : undefined
   return (
-    <section ref={box} className={`data-pane ${mode}`} aria-label="Data" style={style} onPointerUp={() => mode === "floating" && endDrag()}>
-      <header className="data-head" onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag}>
-        <h2>Data</h2>
+    <section className={`data-pane ${mode}`} aria-label="Data" style={mode === "docked" && props.width ? { width: props.width } : undefined}>
+      <header className="data-head">
+        <h2>{mode === "full" ? `Data · ${sources.length} file${sources.length === 1 ? "" : "s"}` : "Data"}</h2>
         <span className="data-head-actions">
-          <button
-            type="button"
-            className="btn btn-quiet btn-icon"
-            aria-label={mode === "docked" ? "Undock the Data pane" : "Dock the Data pane"}
-            title={mode === "docked" ? "Undock: float over the dashboard" : "Dock on the left"}
-            onClick={() => props.onMode(mode === "docked" ? "floating" : "docked")}
-          >
-            <Icon name={mode === "docked" ? "undock" : "dock"} />
-          </button>
-          <button type="button" className="btn btn-quiet btn-icon" aria-label="Hide the Data pane" title="Hide" onClick={props.onCollapse}>
-            <Icon name={mode === "docked" ? "collapse" : "close"} />
-          </button>
+          {mode === "docked" ? (
+            <>
+              <button type="button" className="btn btn-quiet btn-icon" aria-label="Open the Data pane full page" title="Open full page" onClick={() => props.onMode("full")}>
+                <Icon name="undock" />
+              </button>
+              <button type="button" className="btn btn-quiet btn-icon" aria-label="Hide the Data pane" title="Hide" onClick={props.onCollapse}>
+                <Icon name="collapse" />
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn" onClick={() => props.onMode("docked")}>
+              <Icon name="back" size={14} /> Back to the dashboard
+            </button>
+          )}
         </span>
       </header>
       <div className="tabs" role="tablist" aria-label="Data views">
@@ -131,27 +111,9 @@ export function DataPane(props: Props) {
       </div>
       {!editable && <p className="muted small data-foot">Shared with you: look only.</p>}
       {busy && <span className="sr-only" role="status">Saving…</span>}
+      {mode === "docked" && props.resizer}
     </section>
   )
-}
-
-type Pos = { left: number; top: number; width: number; height: number }
-const POS_KEY = "tableau-builder.data-pane"
-function readPos(): Pos {
-  const fallback = { left: 72, top: 110, width: 340, height: 560 }
-  try {
-    const saved = JSON.parse(localStorage.getItem(POS_KEY) ?? "null") as Pos | null
-    return saved && typeof saved.left === "number" ? { ...fallback, ...saved } : fallback
-  } catch {
-    return fallback
-  }
-}
-function savePos(p: Pos) {
-  try {
-    localStorage.setItem(POS_KEY, JSON.stringify(p))
-  } catch {
-    /* private mode: the window just starts in its usual place */
-  }
 }
 
 // ---- Files: pick one; add, link, stack, remove ----------------------------------------------

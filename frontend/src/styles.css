@@ -211,8 +211,9 @@ textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid v
 
 .upload-main { display: grid; justify-items: center; gap: 24px; width: 100%; max-width: 760px; margin: 0 auto; padding: 72px 24px 48px; }
 .upload-hero { display: grid; justify-items: center; gap: 10px; text-align: center; max-width: 100%; }
-.upload-hero h1 { font-size: 30px; line-height: 1.2; letter-spacing: -0.025em; white-space: nowrap; }
-.upload-hero p { max-width: 56ch; font-size: 15px; }
+/* Two lines: the heading and the line under it each fit on one, shrinking on narrow screens. */
+.upload-hero h1 { font-size: clamp(19px, 4.4vw, 30px); line-height: 1.2; letter-spacing: -0.025em; white-space: nowrap; }
+.upload-hero p { font-size: clamp(12.5px, 2.1vw, 15px); white-space: nowrap; }
 
 .dropzone {
   display: grid; justify-items: center; align-content: center; gap: 14px; width: 100%; min-height: 280px; padding: 32px 24px;
@@ -558,7 +559,10 @@ button.finding:hover { background: var(--hover); }
 
 /* ---- Editor layout: Data pane | dashboard | assistant ---------------------------------------- */
 
-.right { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; border-left: 1px solid var(--line); background: var(--bg); }
+.right { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; border-left: 1px solid var(--line); background: var(--bg); }
+.right-tabs { display: flex; align-items: center; }
+.right-tabs .hide-right { margin-left: auto; margin-right: 6px; }
+.pane-strip-right { border-right: 0; border-left: 1px solid var(--line); }
 .right > .panel, .right > .chart-menu { display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-height: 0; padding: 16px; overflow: auto; }
 .right > .panel > .history, .right > .panel > .usage-list, .right > .panel > .people { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .right .chat { padding-top: 12px; }
@@ -586,16 +590,36 @@ button.finding:hover { background: var(--hover); }
 .strip-btn span { writing-mode: vertical-rl; transform: rotate(180deg); }
 .strip-btn:hover, .strip-btn[aria-pressed="true"] { background: var(--hover); color: var(--text); }
 
-/* The Data pane, docked on the left or floating as a window over the dashboard. */
-.data-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg); }
+/* The Data pane, docked on the left or open as a full page in place of the dashboard. */
+.data-pane { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg); }
 .data-pane.docked { border-right: 1px solid var(--line); }
-.data-pane.floating {
-  position: fixed; z-index: 30; min-width: 280px; min-height: 280px; max-width: 90vw; max-height: 90vh;
-  border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; resize: both;
-  box-shadow: 0 18px 48px rgb(0 0 0 / 0.18), 0 2px 6px rgb(0 0 0 / 0.08);
+.data-pane.full {
+  flex: 1 1 auto; display: grid; grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "head head" "files tabs" "files body" "files foot";
 }
-.data-pane.floating .data-head { cursor: grab; background: var(--bg-sunk); }
-.data-pane.floating .data-head:active { cursor: grabbing; }
+.data-pane.full > .data-head { grid-area: head; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.data-pane.full > .data-head h2 { font-size: 15px; }
+.data-pane.full > .tabs { grid-area: tabs; padding: 0 20px; }
+.data-pane.full > .data-files { grid-area: files; max-height: none; border-bottom: 0; border-right: 1px solid var(--line); padding: 14px 16px; align-content: start; }
+.data-pane.full > .data-files .file { padding: 8px 10px; font-size: 13px; }
+.data-pane.full > .data-body { grid-area: body; padding: 16px 20px 24px; }
+.data-pane.full > .data-foot { grid-area: foot; }
+/* Full page: Dimensions and Measures side by side, the search and actions across both. */
+.data-pane.full .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; align-items: start; max-width: 1100px; }
+.data-pane.full .fields > :not(.field-group) { grid-column: 1 / -1; }
+.data-pane.full .fields > .search { max-width: 420px; }
+.data-pane.full .field-row { padding-top: 6px; padding-bottom: 6px; }
+
+/* Resize handles on the side panels' inner edges. */
+.resizer { position: absolute; top: 0; bottom: 0; z-index: 5; width: 8px; cursor: col-resize; touch-action: none; }
+.resizer-right { right: -4px; }
+.resizer-left { left: 0; }
+.resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background 120ms; }
+.resizer:hover::after, .resizer:focus-visible::after, body.resizing .resizer::after { background: var(--accent); }
+.resizer:focus-visible { outline: none; }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .data-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 6px 14px; flex: none; user-select: none; }
 .data-head h2 { font-size: 14px; }
 .data-head-actions { display: flex; gap: 2px; }
@@ -683,7 +707,12 @@ button.finding:hover { background: var(--hover); }
   .shell:has(.editor), .editor { height: auto; overflow: visible; }
   .workspace { grid-template-columns: 1fr !important; }
   .data-pane.docked { border-right: 0; border-bottom: 1px solid var(--line); max-height: 60vh; }
-  .data-pane.floating { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; width: auto !important; height: 70vh !important; resize: none; }
+  .data-pane.docked { width: auto !important; }
+  .data-pane.full { display: flex; }
+  .data-pane.full > .data-files { border-right: 0; border-bottom: 1px solid var(--line); max-height: 35vh; }
+  .data-pane.full .fields { grid-template-columns: 1fr; }
+  .resizer { display: none; }
+  .pane-strip-right { border-left: 0; border-top: 1px solid var(--line); }
   .pane-strip { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--line); }
   .strip-btn { display: flex; width: auto; padding: 4px 10px; }
   .strip-btn span { writing-mode: horizontal-tb; transform: none; }
@@ -700,7 +729,7 @@ button.finding:hover { background: var(--hover); }
 }
 @media (max-width: 640px) {
   .upload-main { padding: 36px 16px 32px; }
-  .upload-hero h1 { font-size: 24px; white-space: normal; }
+  .upload-hero p { white-space: normal; }
   .dropzone { min-height: 220px; }
   .recent { padding: 8px 16px 40px; }
   .toolbar { padding: 8px 12px 8px 4px; }

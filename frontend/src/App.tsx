@@ -12,6 +12,7 @@ import { Avatar } from "./components/Avatar"
 import { Icon } from "./components/Icon"
 import { ChartCard } from "./components/ChartCard"
 import { DataPane, type PaneMode } from "./components/DataPane"
+import { Resizer, useWidth } from "./components/Resizer"
 import { Findings } from "./components/Findings"
 import { Sketch } from "./components/Sketch"
 import { ChartMenu } from "./components/ChartMenu"
@@ -211,7 +212,7 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
       <main className="upload-main">
         <div className="upload-hero">
           <h1>Turn a data file into a Tableau dashboard</h1>
-          <p className="muted">Drop a file and your dashboard opens. Change it by chatting or by clicking a chart, then download a workbook for Tableau.</p>
+          <p className="muted">Drop a file, change the dashboard by chatting or clicking, then download it for Tableau.</p>
         </div>
         <DropZone busy={busy} error={error} progress={progress} onFiles={upload} />
       </main>
@@ -259,7 +260,7 @@ type PaneState = PaneMode | "hidden"
 function readPane(): PaneState {
   try {
     const saved = localStorage.getItem(PANE_KEY)
-    return saved === "floating" || saved === "hidden" ? saved : "docked"
+    return saved === "hidden" ? "hidden" : "docked"
   } catch {
     return "docked"
   }
@@ -268,9 +269,12 @@ function readPane(): PaneState {
 function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel }: EditorProps) {
   const [dashboard, setDashboard] = useState(initial)
   const editable = dashboard.access.edit
-  // The layout: the Data pane on the left (docked, floating or hidden), the dashboard, and the
-  // assistant on the right; the selected chart's settings and the views share that column.
+  // The layout: the Data pane on the left (docked, hidden, or open as a full page in place of
+  // the dashboard), the dashboard, and the assistant on the right (or hidden); the selected
+  // chart's settings and the views share that column. Both side panels resize.
   const [pane, setPaneState] = useState<PaneState>(readPane)
+  const dataWidth = useWidth("tableau-builder.data-pane-width", 290, 240, 560)
+  const rightWidth = useWidth("tableau-builder.right-width", 340, 300, 640)
   const [right, setRight] = useState<Right | null>(editable ? "chat" : null)
   const [usageTick, setUsageTick] = useState(0)
   const [tokens, setTokens] = useState<number | null>(null)
@@ -292,6 +296,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
 
   const setPane = (next: PaneState) => {
     setPaneState(next)
+    if (next === "full") return // the full page is for now: the next visit opens the dashboard
     try {
       localStorage.setItem(PANE_KEY, next)
     } catch {
@@ -480,7 +485,30 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
   const backToChat = () => setRight(editable ? "chat" : null)
   const shownRight: Right | null = right === "chart" && !chart ? (editable ? "chat" : null) : right
   const docked = pane === "docked"
-  const columns = [docked ? "290px" : "40px", "minmax(0, 1fr)", shownRight ? "340px" : ""].join(" ").trim()
+  const columns = [docked ? `${dataWidth.width}px` : "40px", "minmax(0, 1fr)", shownRight ? `${rightWidth.width}px` : editable ? "40px" : ""]
+    .join(" ")
+    .trim()
+  const dataPane = (mode: PaneMode) => (
+    <DataPane
+      api={api}
+      dashboard={dashboard}
+      sources={sources}
+      editable={editable}
+      busy={busy}
+      mode={mode}
+      onMode={setPane}
+      onCollapse={() => setPane("hidden")}
+      edit={tryEdit}
+      onDashboard={show}
+      onAdd={addFile}
+      onRemove={(key) => run(() => api.removeFile(dashboard.id, key), "The file is off the dashboard.")}
+      chart={chart}
+      model={model}
+      onSpent={spent}
+      width={dataWidth.width}
+      resizer={<Resizer size={dataWidth} edge="right" label="Data pane width" />}
+    />
+  )
   const rows = Math.max(1, ...spec.charts.map((c) => (c.position ? c.position.row + c.position.h : 1)))
   const shared = dashboard.sharing && (dashboard.sharing.org || dashboard.sharing.people.length > 0)
 
@@ -574,35 +602,16 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
           </button>
         </div>
       )}
+      {pane === "full" ? (
+        dataPane("full")
+      ) : (
       <div className="workspace" style={{ gridTemplateColumns: columns }}>
         {docked ? (
-          <DataPane
-            api={api}
-            dashboard={dashboard}
-            sources={sources}
-            editable={editable}
-            busy={busy}
-            mode="docked"
-            onMode={setPane}
-            onCollapse={() => setPane("hidden")}
-            edit={tryEdit}
-            onDashboard={show}
-            onAdd={addFile}
-            onRemove={(key) => run(() => api.removeFile(dashboard.id, key), "The file is off the dashboard.")}
-            chart={chart}
-            model={model}
-            onSpent={spent}
-          />
+          dataPane("docked")
         ) : (
           <nav className="pane-strip" aria-label="Data pane">
-            <button
-              type="button"
-              className="strip-btn"
-              aria-pressed={pane === "floating"}
-              title={pane === "floating" ? "Dock the Data pane" : "Show the Data pane"}
-              onClick={() => setPane("docked")}
-            >
-              <Icon name={pane === "floating" ? "dock" : "expand"} size={16} />
+            <button type="button" className="strip-btn" title="Show the Data pane" onClick={() => setPane("docked")}>
+              <Icon name="expand" size={16} />
               <span>Data</span>
             </button>
           </nav>
@@ -678,13 +687,17 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
         </main>
         {shownRight && (
           <aside className="right" aria-label="Assistant and settings">
+            <Resizer size={rightWidth} edge="left" label="Assistant panel width" />
             {editable && (shownRight === "chat" || shownRight === "chart") && (
-              <div className="tabs" role="tablist" aria-label="Right panel">
+              <div className="tabs right-tabs" role="tablist" aria-label="Right panel">
                 <button type="button" role="tab" className="tab" aria-selected={shownRight === "chat"} onClick={() => setRight("chat")}>
                   <Icon name="chat" size={14} /> Assistant
                 </button>
                 <button type="button" role="tab" className="tab" aria-selected={shownRight === "chart"} disabled={!chart} title={chart ? undefined : "Select a chart first"} onClick={() => setRight("chart")}>
                   <Icon name="settings" size={14} /> Chart
+                </button>
+                <button type="button" className="btn btn-quiet btn-icon hide-right" aria-label="Hide the assistant" title="Hide" onClick={() => setRight(null)}>
+                  <Icon name="expand" />
                 </button>
               </div>
             )}
@@ -728,25 +741,15 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
             )}
           </aside>
         )}
+        {!shownRight && editable && (
+          <nav className="pane-strip pane-strip-right" aria-label="Assistant">
+            <button type="button" className="strip-btn" title="Show the assistant" onClick={() => setRight("chat")}>
+              <Icon name="collapse" size={16} />
+              <span>Assistant</span>
+            </button>
+          </nav>
+        )}
       </div>
-      {pane === "floating" && (
-        <DataPane
-          api={api}
-          dashboard={dashboard}
-          sources={sources}
-          editable={editable}
-          busy={busy}
-          mode="floating"
-          onMode={setPane}
-          onCollapse={() => setPane("hidden")}
-          edit={tryEdit}
-          onDashboard={show}
-          onAdd={addFile}
-          onRemove={(key) => run(() => api.removeFile(dashboard.id, key), "The file is off the dashboard.")}
-          chart={chart}
-          model={model}
-          onSpent={spent}
-        />
       )}
     </div>
   )

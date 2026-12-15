@@ -634,3 +634,37 @@ describe("Tableau pages", () => {
     expect(pageStarts({ charts: charts.slice(0, 3), grid: { columns: 12, row_height: 80 } } as never)).toEqual([])
   })
 })
+
+describe("the Data pane as a full page, and panels that resize", () => {
+  const source = { id: "a", key: "s1", file_name: "orders.csv", sheet: null, sheets: [], row_count: 600, profile }
+  const dash = {
+    id: "d1", version: 3, title: "T", dataset: source, sources: [source],
+    spec: { spec_version: 1, title: "T", dataset_id: "d", grid: { columns: 12, row_height: 80 }, filters: [], charts: [chart()], calcs: [], fields: [] },
+    access: { edit: true, share: true, delete: true }, owner: { name: "Bea" },
+  } as unknown as Dashboard
+  const pane = async (mode: "docked" | "full") => {
+    const { DataPane } = await import("./components/DataPane")
+    return renderToStaticMarkup(
+      <DataPane api={{} as never} dashboard={dash} sources={[source] as never} editable busy={false} mode={mode} onMode={() => {}} onCollapse={() => {}}
+        edit={async () => null} onDashboard={() => {}} onAdd={() => {}} onRemove={() => {}} chart={null} model={null} onSpent={() => {}} width={360} />,
+    )
+  }
+
+  test("docked, it offers the full page and keeps its width; full, it leads back to the dashboard", async () => {
+    const docked = await pane("docked")
+    expect(docked).toContain("Open the Data pane full page")
+    expect(docked).toContain("width:360px")
+    const full = await pane("full")
+    expect(full).toContain('class="data-pane full"')
+    expect(full).toContain("Back to the dashboard")
+    expect(full).not.toContain("width:360px")
+  })
+
+  test("a panel's width stays between its limits and is kept", async () => {
+    const { Resizer } = await import("./components/Resizer")
+    const html = renderToStaticMarkup(<Resizer size={{ width: 340, min: 300, max: 640, set: () => {}, reset: () => {} }} edge="left" label="Assistant panel width" />)
+    expect(html).toContain('role="separator"')
+    expect(html).toContain('aria-valuenow="340"')
+    expect(html).toContain('aria-valuemax="640"')
+  })
+})
