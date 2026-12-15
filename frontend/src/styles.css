@@ -817,3 +817,32 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
   .spinner { animation-duration: 3s; }
   .bubble.agent.muted::before { animation: none; }
 }
+
+/* Home direction: editorial workbench inspired by the supplied redesign reference. */
+.upload-screen { background: #fbfaf7; color: #121614; }
+.appbar { max-width: 1240px; width: 100%; margin: 0 auto; height: 68px; padding: 0 32px; border-bottom: 0; background: transparent; }
+.brand-mark { background: #121614; color: #2dd4bf; }
+.home { max-width: 1240px; padding: 24px 32px 96px; gap: 72px; }
+.home-head { align-items: stretch; gap: 48px; margin: 0; }
+.home-title { flex: 1 1 460px; align-content: start; gap: 20px; padding-top: 28px; }
+.home-kicker { color: #0e8f80; font-size: 11px; font-weight: 700; letter-spacing: .14em; }
+.home-title h1 { font-family: Georgia, 'Times New Roman', serif; font-size: clamp(44px, 5vw, 60px); line-height: 1; font-weight: 700; letter-spacing: -.04em; }
+.home-title h1 span { color: #0e8f80; }
+.home-title p { max-width: 460px; font-size: 16px; line-height: 1.6; color: #4f5653; }
+.continue { align-self: flex-start; margin-top: 28px; }
+.starter-wrap { flex: 1 1 560px; max-width: none; }
+.starter { border-color: #dedcd5; border-radius: 16px; box-shadow: 0 1px 0 rgb(0 0 0 / .03), 0 12px 32px rgb(40 36 20 / .06); }
+.starter-step { padding: 18px 20px; }
+.drop-area { background: #f4f3ee; border-color: #c8dcd7; }
+.starter-foot { background: #f4f3ee; }
+.library { gap: 20px; }
+.library-head h2 { font-size: 22px; }
+.lib-card { border-color: #dedcd5; background: #fff; }
+.lib-card:hover { border-color: #b9d9d3; box-shadow: 0 6px 20px rgb(16 24 40 / .07); }
+@media (max-width: 760px) {
+  .appbar { padding: 0 20px; }
+  .home { padding: 24px 20px 64px; gap: 48px; }
+  .home-title { padding-top: 8px; }
+  .home-title h1 { font-size: 44px; }
+  .continue { margin-top: 0; }
+}

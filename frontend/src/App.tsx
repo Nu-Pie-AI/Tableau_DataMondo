@@ -180,9 +180,10 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
       <main className="home">
         <section className="home-head">
           <div className="home-title">
-            <h1>Build a Tableau dashboard</h1>
+            <p className="home-kicker">TABLEAU BUILDER</p>
+            <h1>Say what you want to see.<br /><span>Get a workbook.</span></h1>
             <p className="muted">
-              Upload a data file and we draft the dashboard. Adjust it by chatting or clicking, then download a .twbx that opens in Tableau Desktop, Server or Cloud.
+              Attach your data, describe the dashboard, and watch the layout come together. Download it as a .twbx when it looks right.
             </p>
           </div>
           {last && (
