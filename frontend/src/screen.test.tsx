@@ -13,8 +13,9 @@ import { Sketch, describeLayout } from "./components/Sketch"
 import { DataPanel, fileUses, describeData, describeValues, filledText, health, percentFilled } from "./components/DataPanel"
 import { TYPES_MESSAGE, fileProblem, filesProblem } from "./components/DropZone"
 import { changeType, describeFilter, describeSource, filterTo, moveToSource, sourceOf, suggestions, typesFor, xFields } from "./logic"
-import { flatScale, formatNumber, shownName, toVegaLite, yTitle } from "./preview/vegalite"
-import { LinkForm, StackForm, fieldHint, visibleFields } from "./components/DataPane"
+import { flatScale, formatAs, formatNumber, shownName, toVegaLite, valueFormat, yTitle } from "./preview/vegalite"
+import { LinkForm, StackForm, fieldHint, moveChartsOps, visibleFields } from "./components/DataPane"
+import { chartsThatFit } from "./logic"
 import type { Chart, Column, Dashboard, DashboardSummary, LayoutBox, Profile, Spec } from "./types"
 
 const col = (name: string, over: Partial<Column> = {}): Column => ({
@@ -590,5 +591,36 @@ describe("field labels and explanations in the preview", () => {
     expect(html).toContain("West leads.")
     expect(html).toContain("Twice the rest.")
     expect(html).not.toContain("Remove chart") // only the owner gets it
+  })
+})
+
+describe("number formats and moving charts between files", () => {
+  test("a measure's format shows in KPIs, tables and axes; counts stay whole numbers", () => {
+    const cols = profile.columns.map((c) => (c.name === "Sales" ? { ...c, format: "percent" as const } : c))
+    expect(valueFormat(chart(), cols)).toBe("percent")
+    expect(valueFormat(chart({ y: { field: "Sales", agg: "count" } }), cols)).toBeNull()
+    expect(formatAs(0.1234, "percent")).toBe("12.3%")
+    expect(formatAs(1234.5, "decimal")).toBe("1,234.50")
+    expect(formatAs(1234.5, "integer")).toBe("1,235")
+    expect(formatAs(12345, null)).toBe("12,345")
+    const spec = toVegaLite(chart(), [{ x: "West", y: 0.5 }], cols, look) as never as { encoding: { y: { axis: { format: string } } } }
+    expect(spec.encoding.y.axis.format).toBe(".0%")
+    const kpi = renderToStaticMarkup(
+      <ChartCard chart={chart({ type: "kpi", x: null })} rows={[{ y: 0.25 }]} truncated={false} columns={cols} dark={false} selected={false} onSelect={() => {}} onMarkClick={() => {}} />,
+    )
+    expect(kpi).toContain("25.0%")
+  })
+
+  test("charts whose fields are all in a file can move onto it, in one request", () => {
+    const linked: Profile = { row_count: 600, columns: [...profile.columns, col("Target", { type: "number", role: "measure" })] }
+    const spec = { charts: [chart(), chart({ id: "c2", source: "s2", y: { field: "Target", agg: "sum" } }), chart({ id: "c3", source: "s3" })] } as never as Spec
+    expect(chartsThatFit(spec, "s3", linked).map((c) => c.id)).toEqual(["c1", "c2"])
+    expect(chartsThatFit(spec, "s1", profile).map((c) => c.id)).toEqual(["c3"]) // Target isn't in s1
+    const { ops, moved } = moveChartsOps(chartsThatFit(spec, "s3", linked), "s3", linked)
+    expect(moved).toBe(2)
+    expect(ops).toEqual([
+      { op: "set_source", chart_id: "c1", source: "s3" },
+      { op: "set_source", chart_id: "c2", source: "s3" },
+    ])
   })
 })

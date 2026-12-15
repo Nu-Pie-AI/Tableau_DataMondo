@@ -11,6 +11,7 @@ import { FieldMark, roleOf } from "./FieldMark"
 import { Icon } from "./Icon"
 import { AGGS, type Agg, type Chart, type Column, type Dashboard, type FieldFormat, type Op, type RowsPage, type Source } from "../types"
 import { formatValue } from "../preview/vegalite"
+import { chartsThatFit, moveToSource } from "../logic"
 
 export type PaneMode = "docked" | "floating"
 type Tab = "fields" | "rows" | "quality"
@@ -155,11 +156,34 @@ function savePos(p: Pos) {
 
 // ---- Files: pick one; add, link, stack, remove ----------------------------------------------
 
-function Files({ sources, dashboard, editable, busy, picked, onPick, onAdd, onRemove, api, onDashboard }: Props & { picked: string; onPick: (k: string) => void }) {
+/** Operations moving charts onto a file, at most 20 (one request): whole charts only. */
+export function moveChartsOps(charts: Chart[], key: string, profile: Source["profile"]): { ops: Op[]; moved: number } {
+  const ops: Op[] = []
+  let moved = 0
+  for (const chart of charts) {
+    const next = moveToSource(chart, key, profile)
+    if (ops.length + next.length > 20) break
+    ops.push(...next)
+    moved += 1
+  }
+  return { ops, moved }
+}
+
+function Files({ sources, dashboard, editable, busy, picked, onPick, onAdd, onRemove, api, onDashboard, edit }: Props & { picked: string; onPick: (k: string) => void }) {
   const input = useRef<HTMLInputElement>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [open, setOpen] = useState<"link" | "stack" | null>(null)
   const uses = fileUses(dashboard.spec, picked)
+  const pickedSource = sources.find((s) => s.key === picked)
+  const fit = editable && pickedSource && sources.length > 1 ? chartsThatFit(dashboard.spec, picked, pickedSource.profile) : []
+  const [moveNote, setMoveNote] = useState<string | null>(null)
+
+  async function moveHere() {
+    if (!pickedSource) return
+    const { ops, moved } = moveChartsOps(fit, picked, pickedSource.profile)
+    const problem = await edit(ops)
+    setMoveNote(problem ?? `${moved} chart${moved === 1 ? " now uses" : "s now use"} ${pickedSource.file_name}.`)
+  }
 
   function take(list: FileList | null) {
     const files = Array.from(list ?? [])
@@ -210,6 +234,17 @@ function Files({ sources, dashboard, editable, busy, picked, onPick, onAdd, onRe
               <Icon name="trash" size={14} /> Remove
             </button>
           )}
+          {fit.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-quiet small"
+              disabled={busy}
+              title={`Point ${fit.map((c) => `“${c.title}”`).join(", ")} at this file. Their fields are all in it.`}
+              onClick={moveHere}
+            >
+              <Icon name="target" size={14} /> Use for {fit.length} chart{fit.length === 1 ? "" : "s"}
+            </button>
+          )}
           <input ref={input} type="file" accept={ACCEPT} multiple hidden onChange={(e) => (take(e.target.files), (e.target.value = ""))} />
         </div>
       )}
@@ -218,6 +253,7 @@ function Files({ sources, dashboard, editable, busy, picked, onPick, onAdd, onRe
           {problem}
         </p>
       )}
+      {moveNote && <p className="muted small" role="status">{moveNote}</p>}
       {open === "link" && (
         <LinkForm
           sources={sources}
@@ -228,7 +264,7 @@ function Files({ sources, dashboard, editable, busy, picked, onPick, onAdd, onRe
             const made = await api.link(dashboard.id, picked, other, on)
             setOpen(null)
             onPick(made.key)
-            onDashboard(made.dashboard, "The linked file is added. Point charts at it in their settings.")
+            onDashboard(made.dashboard, "The linked file is added. Click “Use for … charts” in the Data pane to point charts at it.")
           }}
         />
       )}
@@ -241,7 +277,7 @@ function Files({ sources, dashboard, editable, busy, picked, onPick, onAdd, onRe
             const made = await api.stack(dashboard.id, keys)
             setOpen(null)
             onPick(made.key)
-            onDashboard(made.dashboard, "The stacked file is added, with a File field saying where each row came from.")
+            onDashboard(made.dashboard, "The stacked file is added, with a File field saying where each row came from. Click “Use for … charts” to point charts at it.")
           }}
         />
       )}

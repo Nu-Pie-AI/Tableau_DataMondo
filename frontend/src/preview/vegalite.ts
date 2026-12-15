@@ -3,7 +3,7 @@
 // aggregated by the backend (DuckDB), so Vega-Lite only draws: it never sums anything itself.
 
 import type { TopLevelSpec } from "vega-lite"
-import { PALETTE, type Chart, type Column, type Row } from "../types"
+import { PALETTE, type Chart, type Column, type FieldFormat, type Row } from "../types"
 
 export type Look = {
   dark: boolean
@@ -20,6 +20,28 @@ export function shownName(columns: Pick<Column, "name" | "label">[] | undefined,
 
 const AGG_LABEL: Record<string, string> = {
   sum: "Sum of", avg: "Average", count: "Count of", countd: "Distinct count of", min: "Min", max: "Max", none: "",
+}
+
+/** The number format a chart's values show in: its measure's format (docs/spec.md section 5.5),
+ * except for counts, which are always whole numbers. */
+export function valueFormat(chart: Chart, columns?: Pick<Column, "name" | "format">[]): FieldFormat | null {
+  if (chart.y.agg === "count" || chart.y.agg === "countd") return null
+  return columns?.find((c) => c.name === chart.y.field)?.format ?? null
+}
+
+const D3_FORMAT: Record<FieldFormat, { axis: string; tip: string }> = {
+  integer: { axis: ",.0f", tip: ",.0f" },
+  decimal: { axis: ",.2f", tip: ",.2f" },
+  percent: { axis: ".0%", tip: ".1%" },
+}
+
+/** A value in a field's format, as Tableau shows it: 1,234 / 1,234.56 / 12.3%. */
+export function formatAs(value: number | null | undefined, format: FieldFormat | null): string {
+  if (format === null) return formatNumber(value)
+  if (value === null || value === undefined || Number.isNaN(value)) return "Null"
+  if (format === "percent") return value.toLocaleString("en-US", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 })
+  const digits = format === "decimal" ? 2 : 0
+  return value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })
 }
 
 export function yTitle(chart: Chart, columns?: Pick<Column, "name" | "label">[]): string {
@@ -74,10 +96,15 @@ function fixedColor(chart: Chart) {
   return chart.color.value ? { color: chart.color.value } : {}
 }
 
+const tipFormat = (chart: Chart, cols: Map<string, Column>) => {
+  const f = valueFormat(chart, [...cols.values()])
+  return f ? D3_FORMAT[f].tip : ",.2~f"
+}
+
 const tooltip = (chart: Chart, cols: Map<string, Column>, extra: object[] = []) => [
   ...(chart.x ? [{ field: "x", title: cols.get(chart.x.field)?.label || chart.x.field }] : []),
   ...(chart.color.field ? [{ field: "color", title: cols.get(chart.color.field)?.label || chart.color.field }] : []),
-  { field: "y", title: yTitle(chart, [...cols.values()]), format: ",.2~f" },
+  { field: "y", title: yTitle(chart, [...cols.values()]), format: tipFormat(chart, cols) },
   ...extra,
 ]
 
@@ -102,7 +129,8 @@ export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: L
     autosize: { type: "fit", contains: "padding" },
   } as const
   const nm = (field: string) => cols.get(field)?.label || field
-  const y = { field: "y", type: "quantitative", title: yTitle(chart, columns), axis: { format: "~s" }, ...flatScale(rows) }
+  const fmt = valueFormat(chart, columns)
+  const y = { field: "y", type: "quantitative", title: yTitle(chart, columns), axis: { format: fmt ? D3_FORMAT[fmt].axis : "~s" }, ...flatScale(rows) }
   // Points "Explain this chart" names stay bright; the rest fade.
   const marked = look.highlight?.length ? look.highlight.map((v) => (v == null ? "Null" : String(v))) : null
   const fade = marked

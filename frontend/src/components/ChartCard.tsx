@@ -1,7 +1,7 @@
 // One chart on the dashboard grid: Vega-Lite for drawn charts, HTML for numbers and tables.
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { formatNumber, formatValue, shownName, toVegaLite, yTitle } from "../preview/vegalite"
+import { formatAs, formatValue, shownName, toVegaLite, valueFormat, yTitle } from "../preview/vegalite"
 import { Icon } from "./Icon"
 import type { Chart, Column, Explanation, Row } from "../types"
 
@@ -43,7 +43,7 @@ function useSize<T extends HTMLElement>() {
 export function KpiValue({ chart, rows, columns }: { chart: Chart; rows: Row[]; columns?: Column[] }) {
   return (
     <div className="kpi">
-      <strong className="kpi-value">{formatNumber(rows[0]?.y ?? null)}</strong>
+      <strong className="kpi-value">{formatAs(rows[0]?.y ?? null, valueFormat(chart, columns))}</strong>
       <span className="muted small">{yTitle(chart, columns)}</span>
     </div>
   )
@@ -65,7 +65,7 @@ export function TableView({ chart, rows, columns }: { chart: Chart; rows: Row[];
             <tr key={i}>
               <td>{formatValue(row.x)}</td>
               {chart.color.field && <td>{formatValue(row.color)}</td>}
-              <td className="num">{formatValue(row.y)}</td>
+              <td className="num">{valueFormat(chart, columns) ? formatAs(row.y, valueFormat(chart, columns)) : formatValue(row.y)}</td>
             </tr>
           ))}
         </tbody>

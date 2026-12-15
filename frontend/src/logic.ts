@@ -72,6 +72,12 @@ export function moveToSource(chart: Chart, key: string, profile: Profile): Op[] 
   return ops
 }
 
+/** Charts on other files that could use this one as they are: every field they use is in it. */
+export function chartsThatFit(spec: Spec, key: string, profile: Profile): Chart[] {
+  const has = (name: string | null | undefined) => !name || profile.columns.some((c) => c.name === name)
+  return spec.charts.filter((c) => (c.source ?? "s1") !== key && has(c.x?.field) && has(c.y.field) && has(c.color.field))
+}
+
 /** Operations to change a chart's type; picks fields the new type needs when the old ones don't fit. */
 export function changeType(chart: Chart, type: ChartType, profile: Profile): Op[] {
   const ops: Op[] = [{ op: "set_chart_type", chart_id: chart.id, type }]
