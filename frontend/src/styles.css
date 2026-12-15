@@ -210,9 +210,9 @@ textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid v
 .brand-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--signal); }
 
 .upload-main { display: grid; justify-items: center; gap: 24px; width: 100%; max-width: 760px; margin: 0 auto; padding: 72px 24px 48px; }
-.upload-hero { display: grid; gap: 10px; text-align: center; max-width: 56ch; }
-.upload-hero h1 { font-size: 30px; line-height: 1.2; letter-spacing: -0.025em; }
-.upload-hero p { font-size: 15px; }
+.upload-hero { display: grid; justify-items: center; gap: 10px; text-align: center; max-width: 100%; }
+.upload-hero h1 { font-size: 30px; line-height: 1.2; letter-spacing: -0.025em; white-space: nowrap; }
+.upload-hero p { max-width: 56ch; font-size: 15px; }
 
 .dropzone {
   display: grid; justify-items: center; align-content: center; gap: 14px; width: 100%; min-height: 280px; padding: 32px 24px;
@@ -698,7 +698,7 @@ button.finding:hover { background: var(--hover); }
 }
 @media (max-width: 640px) {
   .upload-main { padding: 36px 16px 32px; }
-  .upload-hero h1 { font-size: 24px; }
+  .upload-hero h1 { font-size: 24px; white-space: normal; }
   .dropzone { min-height: 220px; }
   .recent { padding: 8px 16px 40px; }
   .toolbar { padding: 8px 12px 8px 4px; }
