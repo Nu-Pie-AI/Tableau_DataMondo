@@ -284,3 +284,33 @@ async def test_an_answer_written_as_plain_text_is_kept_and_invented_numbers_go_b
     assert got.json()["changed"] is False
     feedback = platform.requests[1].messages[-1].content
     assert "these numbers are not in chart_values: 98765432" in feedback
+
+
+async def test_a_whole_new_layout_from_one_description_is_not_too_many_changes(
+    client, as_, platform
+):
+    dash = await upload(client, as_("ana"))
+    titles = [f"T{i}" for i in range(12)]
+    platform.answer = edit_answer("Retitled every chart and the dashboard.", [
+        {"op": "set_title", "chart_id": None, "title": "Sales overview"},
+        *[{"op": "add_filter", "scope": "dashboard",
+           "filter": {"field": "Region", "op": "in", "values": ["West"]}}],
+        *[{"op": "set_title", "chart_id": "c1", "title": t} for t in titles],
+    ])  # fmt: skip
+    got = await chat(client, as_("ana"), dash, "Sales overview: revenue by month, by region")
+    assert got.status_code == 200, got.text
+    assert got.json()["changed"] is True
+
+
+async def test_the_model_reads_the_conversation_so_a_retry_means_the_last_request(
+    client, as_, platform
+):
+    dash = await upload(client, as_("ana"))
+    await chat(client, as_("ana"), dash, "Make the bars blue")  # default answer: a question
+    platform.requests.clear()
+    await chat(client, as_("ana"), dash, "retry")
+    earlier = asked(platform.requests[0])["earlier_messages"]
+    assert earlier == [
+        {"from": "person", "text": "Make the bars blue"},
+        {"from": "agent", "text": "Which chart do you mean?"},
+    ]

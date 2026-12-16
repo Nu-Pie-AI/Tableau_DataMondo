@@ -35,7 +35,9 @@ MAX_CHARTS = 6
 MAX_REPLY = 300
 MAX_ANSWER = 700  # a reply that answers a question about the data
 ANSWER_ROWS = 30  # values per chart the model sees to answer questions
-MAX_EDIT_OPS = 10
+MAX_EDIT_OPS = ops.MAX_OPS  # a whole new layout from one description fits
+RECENT_CHAT = 6  # earlier messages the model reads, so "retry" or "and by month" make sense
+RECENT_TEXT = 400  # characters kept of each earlier message
 TEXT_VALUE = 60  # longest common value sent to the model
 
 # ---- What the model sees -------------------------------------------------------------------
@@ -448,7 +450,11 @@ def edit_step(
         raw_ops = arguments.get("ops", [])
         problems: list[str] = []
         if not isinstance(raw_ops, list) or len(raw_ops) > MAX_EDIT_OPS:
-            problems.append(f"ops must be a list of at most {MAX_EDIT_OPS} operations")
+            problems.append(
+                f"ops must be a list of at most {MAX_EDIT_OPS} operations: change existing "
+                "charts with set_* operations rather than removing and adding them, and leave "
+                "the rest for the person to ask next (say so in the reply)"
+            )
             raw_ops = []
         problems += reply_problems(reply, bool(raw_ops), text)
         if problems:
@@ -476,7 +482,12 @@ def edit_step(
             "(which is highest, how much, what changed), answer it in the reply from "
             "chart_values, with their numbers written the same way, and send no operations; "
             "if no chart shows the answer, say so and offer to add a chart that would. Never "
-            "invent numbers.\n\n" + EDIT_OPS_GUIDE + "\n\n" + CHART_RULES
+            "invent numbers. earlier_messages is the conversation so far: when the message "
+            "refers to it (retry, try again, that too, undo that), act on what it refers to; "
+            "a request that failed before is to be done now.\n\n"
+            + EDIT_OPS_GUIDE
+            + "\n\n"
+            + CHART_RULES
         ),
         check=check,
         text_answer=lambda written, text: check({"reply": written, "ops": []}, text),
@@ -501,6 +512,7 @@ def edit_text(
     chart_id: str | None,
     files: dict[str, str] | None = None,
     values: dict[str, Any] | None = None,
+    recent: list[dict[str, str]] | None = None,
 ) -> str:
     """What the model reads for an edit. With several data files: each file's key, name and
     profile; with one, its profile as before."""
@@ -519,6 +531,8 @@ def edit_text(
             **data,
             "dashboard": spec.model_dump(mode="json"),
             "chart_values": values or {},
+            # The conversation so far, oldest first: what "retry" or "do that too" refers to.
+            "earlier_messages": recent or [],
             "selected_chart": chart_id,
             "message": message,
         },

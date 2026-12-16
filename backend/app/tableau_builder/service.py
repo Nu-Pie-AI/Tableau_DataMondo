@@ -864,6 +864,15 @@ async def chat(
     current = await spec_of(session, dashboard)
     if chart_id is not None and current.chart(chart_id) is None:
         chart_id = None
+    earlier = (
+        await session.scalars(
+            select(ChatMessage)
+            .where(ChatMessage.dashboard_id == dashboard.id, ChatMessage.org_id == viewer.org_id)
+            .order_by(ChatMessage.id.desc())
+            .limit(ai.RECENT_CHAT)
+        )
+    ).all()
+    recent = [{"from": m.role, "text": m.text[: ai.RECENT_TEXT]} for m in reversed(earlier)]
     session.add(ChatMessage(org_id=viewer.org_id, dashboard_id=dashboard.id,
                             user_id=viewer.user_id, role="person", text=message))  # fmt: skip
     can_ask = await ai.can_ask(platform, viewer)
@@ -885,7 +894,7 @@ async def chat(
             session, viewer, platform,
             ai.edit_step(current, profiles_of(sources), ai.answer_numbers(values)),
             ai.edit_text(current, fields.effective(current, profiles_of(sources)), message,
-                         chart_id, files, values),
+                         chart_id, files, values, recent),
             model=model, settings=settings,
         )  # fmt: skip
     ai_rows = new_usage(session) - before  # before save_version's flush saves them
