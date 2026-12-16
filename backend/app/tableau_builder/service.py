@@ -177,6 +177,32 @@ async def names(
     return {user_id: known.get(user_id, FORMER_MEMBER) for user_id in user_ids}
 
 
+async def learn_names(
+    session: AsyncSession, platform: Any, viewer: Viewer, user_ids: set[uuid.UUID]
+) -> None:
+    """Ask DataMondo's member directory for the names of people this agent doesn't know yet
+    (someone who made a dashboard without a name on their pass, say), and keep them. When the
+    directory can't answer, they stay unknown."""
+    known = set(
+        await session.scalars(
+            select(Person.user_id).where(
+                Person.org_id == viewer.org_id, Person.user_id.in_(user_ids)
+            )
+        )
+    ) if user_ids else set()  # fmt: skip
+    unknown = sorted(user_ids - known, key=str)
+    found: dict[uuid.UUID, str | None] = {}
+    for start in range(0, len(unknown), 20):
+        chunk = [str(u) for u in unknown[start : start + 20]]
+        try:
+            members = await platform.list_members(viewer.agent_pass, ids=chunk)
+        except GatewayError as exc:
+            log.warning("names: member directory unavailable (%s)", exc.code)
+            return
+        found.update({uuid.UUID(m.user_id): m.display_name for m in members})
+    await remember(session, viewer.org_id, found)
+
+
 async def remember(
     session: AsyncSession, org_id: uuid.UUID, people: dict[uuid.UUID, str | None]
 ) -> None:
@@ -593,7 +619,9 @@ def ai_first_spec(
 # ---- Reading -------------------------------------------------------------------------------
 
 
-async def list_dashboards(session: AsyncSession, viewer: Viewer) -> list[dict[str, Any]]:
+async def list_dashboards(
+    session: AsyncSession, viewer: Viewer, platform: Any = None
+) -> list[dict[str, Any]]:
     # The start page: keep the person's DataMondo name current, so colleagues see who owns
     # what even before the person changes anything.
     await remember(session, viewer.org_id, {viewer.user_id: viewer.name})
@@ -615,7 +643,10 @@ async def list_dashboards(session: AsyncSession, viewer: Viewer) -> list[dict[st
             .limit(200)
         )
     ).all()
-    owners = await names(session, viewer.org_id, {d.owner_user_id for d, _, _, _ in rows})
+    owner_ids = {d.owner_user_id for d, _, _, _ in rows}
+    if platform is not None:
+        await learn_names(session, platform, viewer, owner_ids)
+    owners = await names(session, viewer.org_id, owner_ids)
     return [
         {
             "id": str(d.id),

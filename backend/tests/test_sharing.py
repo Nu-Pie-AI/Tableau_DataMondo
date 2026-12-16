@@ -245,3 +245,23 @@ async def test_the_list_carries_a_layout_sketch_and_nothing_else_of_the_spec(cli
     charts = dash["spec"]["charts"]
     assert item["layout"] == [{"type": c["type"], **c["position"]} for c in charts]
     assert set(item["layout"][0]) == {"type", "col", "row", "w", "h"}
+
+
+async def test_an_owner_the_agent_never_heard_named_is_looked_up_in_the_directory(
+    client, as_, made, db, platform
+):
+    from sqlalchemy import delete
+
+    from app.tableau_builder.models import Person
+
+    await share(client, as_, made, org=True)
+    async with db() as session, session.begin():
+        await session.execute(delete(Person))  # Ana's pass never carried her name
+    # The directory can't answer: the name stays unknown, the list still works.
+    platform.directory_error = GatewayError("directory_restricted", "closed")
+    listed = (await client.get("/dashboards", headers=as_("bea"))).json()["dashboards"]
+    assert [d["owner"]["name"] for d in listed if not d["mine"]] == ["Former member"]
+    # The directory answers: Ana's name, kept for next time.
+    platform.directory_error = None
+    listed = (await client.get("/dashboards", headers=as_("bea"))).json()["dashboards"]
+    assert [d["owner"]["name"] for d in listed if not d["mine"]] == ["Ana"]

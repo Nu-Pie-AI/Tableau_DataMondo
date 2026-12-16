@@ -187,9 +187,10 @@ async def upload(
 
 @router.get("/dashboards")
 async def dashboards(
-    viewer: Viewer = Depends(get_viewer), session: AsyncSession = Depends(db)
+    request: Request, viewer: Viewer = Depends(get_viewer), session: AsyncSession = Depends(db)
 ) -> dict[str, Any]:
-    return {"dashboards": await service.list_dashboards(session, viewer)}
+    platform = request.app.state.platform
+    return {"dashboards": await service.list_dashboards(session, viewer, platform)}
 
 
 @router.get("/dashboards/{dashboard_id}")
