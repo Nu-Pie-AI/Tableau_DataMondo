@@ -821,8 +821,10 @@ async def chat(
     chart_id: str | None,
     base_version: int,
     model: str | None,
+    storage: Storage | None = None,
 ) -> dict[str, Any]:
-    """A chat edit (docs/spec.md section 7): the AI answers operations, code checks them."""
+    """A chat edit (docs/spec.md section 7): the AI answers operations, code checks them; or
+    a question about the data, answered from the charts' own values."""
     message = message.strip()
     if not 1 <= len(message) <= MAX_MESSAGE:
         raise AppException("message_length", f"Write between 1 and {MAX_MESSAGE} characters.", 422)
@@ -839,10 +841,20 @@ async def chat(
     if can_ask:
         sources = await sources_of(session, dashboard, dataset)
         files = {s.key: s.dataset.file_name for s in sources}
+        values: dict[str, Any] = {}
+        if storage is not None:
+            try:
+                data = await asyncio.to_thread(
+                    query.dashboard_data, current, profiles_of(sources), paths_of(storage, sources)
+                )
+                values = ai.chart_values(current, data)
+            except Exception:  # noqa: BLE001 - an answer without values beats no chat
+                log.warning("chat: chart values unavailable", exc_info=True)
         answer = await run_ai_step(
-            session, viewer, platform, ai.edit_step(current, profiles_of(sources)),
+            session, viewer, platform,
+            ai.edit_step(current, profiles_of(sources), ai.answer_numbers(values)),
             ai.edit_text(current, fields.effective(current, profiles_of(sources)), message,
-                         chart_id, files),
+                         chart_id, files, values),
             model=model, settings=settings,
         )  # fmt: skip
     ai_rows = new_usage(session) - before  # before save_version's flush saves them

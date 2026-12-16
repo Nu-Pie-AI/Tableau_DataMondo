@@ -43,6 +43,9 @@ class AiStep[T]:
     instructions: str
     # (tool input, the text the step is about) -> (checked result or None, problems)
     check: Callable[[dict[str, Any], str], tuple[T | None, list[str]]]
+    # A step that may take a plain-text answer (the model wrote instead of calling the tool):
+    # (the model's text, the text the step is about) -> (checked result or None, problems)
+    text_answer: Callable[[str, str], tuple[T | None, list[str]]] | None = None
 
 
 async def choose_model(platform: Any, viewer: Viewer, requested: str | None) -> Any | None:
@@ -140,7 +143,9 @@ async def run_ai_step[T](
             return None
         calls = [c for c in response.tool_calls if c.name == tool_name]
         result = None
-        if not calls:
+        if not calls and step.text_answer is not None and response.text.strip():
+            result, problems = step.text_answer(response.text.strip(), text)
+        elif not calls:
             problems = [f"Answer by calling {tool_name}."]
         else:
             result, problems = step.check(calls[0].arguments, text)

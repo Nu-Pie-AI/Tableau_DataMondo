@@ -33,6 +33,8 @@ from app.tableau_builder.spec import (
 MIN_CHARTS = 3
 MAX_CHARTS = 6
 MAX_REPLY = 300
+MAX_ANSWER = 700  # a reply that answers a question about the data
+ANSWER_ROWS = 30  # values per chart the model sees to answer questions
 MAX_EDIT_OPS = 10
 TEXT_VALUE = 60  # longest common value sent to the model
 
@@ -193,8 +195,10 @@ EDIT_TOOL = Tool(
         "properties": {
             "reply": {
                 "type": "string",
-                "description": f"One sentence for the person, at most {MAX_REPLY} characters: "
-                "what changed, or a question when the request is unclear.",
+                "description": f"For a change: one sentence, at most {MAX_REPLY} characters, "
+                "saying what changed. For a question about the data: the answer from "
+                f"chart_values, at most {MAX_ANSWER} characters. When the request is unclear: "
+                "a question back.",
             },
             "ops": {
                 "type": "array",
@@ -388,17 +392,65 @@ class EditAnswer:
     spec: Spec | None  # None when the answer changes nothing (a question)
 
 
-def edit_step(spec: Spec, profile: dict[str, Any]) -> AiStep[EditAnswer]:
-    """``profile`` is the dashboard's one profile, or its profiles by data source key."""
+def chart_values(spec: Spec, data: dict[str, Any]) -> dict[str, Any]:
+    """What each chart shows, by chart id: its title, findings and values, the way the charts
+    write them. The model answers questions about the data from these and nothing else."""
+    out: dict[str, Any] = {}
+    for chart in spec.charts:
+        rows = (data.get(chart.id) or {}).get("rows") or []
+        lines = findings.chart_findings(chart, rows)
+        for row in rows[:ANSWER_ROWS]:
+            if isinstance(row.get("y"), int | float):
+                lines.append(f"{point_label(chart, row)}: {findings.short(row['y'])}")
+        if len(rows) > ANSWER_ROWS:
+            lines.append(f"(and {len(rows) - ANSWER_ROWS} more)")
+        if lines:
+            out[chart.id] = {"title": chart.title, "values": lines}
+    return out
+
+
+def answer_numbers(values: dict[str, Any]) -> set[str]:
+    """Numbers an answer may use besides those in what the model read: a fraction as a
+    percentage (0.63 -> 63), since such fields show as percentages."""
+    out: set[str] = set()
+    for chart in values.values():
+        for line in chart["values"]:
+            for n in numbers_in(line):
+                v = float(n)
+                if 0 < v <= 1:
+                    out |= {f"{v * 100:.0f}", f"{v * 100:.1f}".removesuffix(".0")}
+    return out
+
+
+def edit_step(
+    spec: Spec, profile: dict[str, Any], extra_numbers: set[str] | None = None
+) -> AiStep[EditAnswer]:
+    """``profile`` is the dashboard's one profile, or its profiles by data source key.
+    ``extra_numbers``: numbers an answer may use besides those in the text it reads."""
+
+    def reply_problems(reply: Any, has_ops: bool, text: str) -> list[str]:
+        limit = MAX_REPLY if has_ops else MAX_ANSWER
+        if not isinstance(reply, str) or not 1 <= len(reply.strip()) <= limit:
+            return [f"reply must be text of at most {limit} characters"]
+        if has_ops:
+            return []
+        invented = sorted(numbers_in(reply) - numbers_in(text) - (extra_numbers or set()))
+        if invented:
+            return [
+                "these numbers are not in chart_values: " + ", ".join(invented)
+                + ". Answer only with chart_values' numbers, written the same way; if no chart "
+                "shows it, say so and offer a chart that would."
+            ]  # fmt: skip
+        return []
 
     def check(arguments: dict[str, Any], text: str) -> tuple[EditAnswer | None, list[str]]:
         reply = arguments.get("reply")
         raw_ops = arguments.get("ops", [])
         problems: list[str] = []
-        if not isinstance(reply, str) or not 1 <= len(reply.strip()) <= MAX_REPLY:
-            problems.append(f"reply must be one sentence of at most {MAX_REPLY} characters")
         if not isinstance(raw_ops, list) or len(raw_ops) > MAX_EDIT_OPS:
             problems.append(f"ops must be a list of at most {MAX_EDIT_OPS} operations")
+            raw_ops = []
+        problems += reply_problems(reply, bool(raw_ops), text)
         if problems:
             return None, problems
         if not raw_ops:
@@ -420,10 +472,14 @@ def edit_step(spec: Spec, profile: dict[str, Any]) -> AiStep[EditAnswer]:
             "message. Answer with edit operations and a one-sentence reply that says what "
             "you changed. When a chart is selected, the message is about that chart unless it "
             "says otherwise. When the message is unclear (which chart, which field), ask in "
-            "the reply and send no operations. Never invent numbers: the dashboard computes "
-            "them.\n\n" + EDIT_OPS_GUIDE + "\n\n" + CHART_RULES
+            "the reply and send no operations. When the message is a question about the data "
+            "(which is highest, how much, what changed), answer it in the reply from "
+            "chart_values, with their numbers written the same way, and send no operations; "
+            "if no chart shows the answer, say so and offer to add a chart that would. Never "
+            "invent numbers.\n\n" + EDIT_OPS_GUIDE + "\n\n" + CHART_RULES
         ),
         check=check,
+        text_answer=lambda written, text: check({"reply": written, "ops": []}, text),
     )
 
 
@@ -444,6 +500,7 @@ def edit_text(
     message: str,
     chart_id: str | None,
     files: dict[str, str] | None = None,
+    values: dict[str, Any] | None = None,
 ) -> str:
     """What the model reads for an edit. With several data files: each file's key, name and
     profile; with one, its profile as before."""
@@ -461,6 +518,7 @@ def edit_text(
         {
             **data,
             "dashboard": spec.model_dump(mode="json"),
+            "chart_values": values or {},
             "selected_chart": chart_id,
             "message": message,
         },

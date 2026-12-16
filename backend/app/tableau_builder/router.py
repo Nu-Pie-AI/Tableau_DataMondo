@@ -275,7 +275,7 @@ async def chat(
     state = request.app.state
     answer = await service.chat(
         session, viewer, state.platform, state.settings, dashboard_id, body.message,
-        body.chart_id, body.base_version, body.model,
+        body.chart_id, body.base_version, body.model, state.storage,
     )  # fmt: skip
     if answer["changed"]:
         await service.register(state.platform, viewer, answer["dashboard"])

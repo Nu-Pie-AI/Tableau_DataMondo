@@ -247,3 +247,40 @@ async def test_the_ai_marks_fractions_as_percentages_when_the_data_agrees(client
             "agg": None, "format": "percent"} in got["spec"]["fields"]  # fmt: skip
     shown = {c["name"]: c for c in got["sources"][0]["profile"]["columns"]}
     assert shown["Discount"]["format"] == "percent"
+
+
+async def test_a_question_is_answered_from_the_charts_own_values(client, as_, platform):
+    dash = await upload(client, as_("ana"))  # good_dashboard: a total and a bar per category
+    seen = []
+
+    def answer(request):
+        values = asked(request)["chart_values"]
+        seen.append(values)
+        line = next(v for c in values.values() for v in c["values"] if ":" in v)
+        return tool_reply("submit_edit", {"reply": f"From the chart, {line}.", "ops": []})
+
+    platform.answer = answer
+    got = await chat(client, as_("ana"), dash, "Which region sells the most?")
+    assert got.status_code == 200, got.text
+    assert got.json()["changed"] is False
+    assert got.json()["reply"].startswith("From the chart, ")
+    # Each chart's title and its values, the way the charts write them.
+    assert any(c["title"].startswith("By ") for c in seen[0].values())
+
+
+async def test_an_answer_written_as_plain_text_is_kept_and_invented_numbers_go_back(
+    client, as_, platform
+):
+    dash = await upload(client, as_("ana"))
+    answers = iter([
+        tool_reply("submit_edit", None, text="Sales reached 98765432 last year."),
+        tool_reply("submit_edit", None, text="No chart shows sales by year; I can add one."),
+    ])  # fmt: skip
+    platform.answer = lambda request: next(answers)
+    platform.requests.clear()
+    got = await chat(client, as_("ana"), dash, "How much did we sell last year?")
+    assert got.status_code == 200, got.text
+    assert got.json()["reply"] == "No chart shows sales by year; I can add one."
+    assert got.json()["changed"] is False
+    feedback = platform.requests[1].messages[-1].content
+    assert "these numbers are not in chart_values: 98765432" in feedback
