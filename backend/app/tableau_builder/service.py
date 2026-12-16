@@ -366,6 +366,13 @@ def paths_of(storage: Storage, sources: list[DataSource]) -> dict[str, Path]:
 
 # ---- Upload --------------------------------------------------------------------------------
 
+MAX_ASK = 1000
+BUILT_AS_ASKED = "I built the dashboard from your description. Ask here for any changes."
+BUILT_WITHOUT_ASK = (
+    "I couldn't follow your description this time, so this is the automatic dashboard. "
+    "Ask here for the changes you want."
+)
+
 
 async def create_dataset(
     session: AsyncSession,
@@ -375,6 +382,7 @@ async def create_dataset(
     file_name: str,
     sheet: str | None,
     first_spec: Any = None,
+    ask: str | None = None,
 ) -> dict[str, Any]:
     """Read, profile and store an upload, then build its first dashboard.
 
@@ -423,6 +431,13 @@ async def create_dataset(
             user_id=viewer.user_id,
         )
     )
+    if ask:
+        # The description and what came of it start the chat, so the person sees both.
+        reply = BUILT_AS_ASKED if source == "ai_create" else BUILT_WITHOUT_ASK
+        session.add(ChatMessage(org_id=viewer.org_id, dashboard_id=dashboard.id,
+                                user_id=viewer.user_id, role="person", text=ask))  # fmt: skip
+        session.add(ChatMessage(org_id=viewer.org_id, dashboard_id=dashboard.id, user_id=None,
+                                role="agent", text=reply, version_after=1))  # fmt: skip
     usage = spent(ai_rows, dashboard.id)
     await remember(session, viewer.org_id, {viewer.user_id: viewer.name})
     await session.flush()
@@ -600,14 +615,20 @@ async def remove_file(
 
 
 def ai_first_spec(
-    session: AsyncSession, viewer: Viewer, platform: Any, settings: Settings, model: str | None
+    session: AsyncSession,
+    viewer: Viewer,
+    platform: Any,
+    settings: Settings,
+    model: str | None,
+    ask: str | None = None,
 ):
-    """The first dashboard from the AI step, or the rule-based one when the AI can't help."""
+    """The first dashboard from the AI step (following ``ask``, the person's description, when
+    there is one), or the rule-based one when the AI can't help."""
 
     async def first(profile: dict[str, Any], dataset_id: str, file_name: str):
         answer = await run_ai_step(
-            session, viewer, platform, ai.create_step(profile, dataset_id),
-            ai.create_text(profile, file_name), model=model, settings=settings,
+            session, viewer, platform, ai.create_step(profile, dataset_id, ask),
+            ai.create_text(profile, file_name, ask), model=model, settings=settings,
         )  # fmt: skip
         if answer is not None:
             return answer.spec, "ai_create", answer.profile

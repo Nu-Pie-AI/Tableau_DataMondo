@@ -184,8 +184,9 @@ export function createApi(api: AgentApi, failures: Capture) {
     me: () => call<Me>("GET", "/me"),
     /** The AI models the organization enabled in DataMondo. */
     models: () => call<{ models: { id: string }[] }>("GET", "/models").then((r) => r.models.map((m) => m.id)),
-    upload: (file: File, sheet?: string, model?: string | null, onProgress?: (done: number) => void) =>
-      sendFile<{ dashboard: Dashboard }>("/datasets", file, { sheet, model }, onProgress).then((r) => r.dashboard),
+    /** A new dashboard from a file; ``ask``, the person's description, shapes it. */
+    upload: (file: File, sheet?: string, model?: string | null, onProgress?: (done: number) => void, ask?: string) =>
+      sendFile<{ dashboard: Dashboard }>("/datasets", file, { sheet, model, ask }, onProgress).then((r) => r.dashboard),
     /** Another data file for the dashboard, as its own data source; adds a few charts of it. */
     addFile: (id: string, file: File, base: number, onProgress?: (done: number) => void) =>
       sendFile<One>(`${dash(id)}/files`, file, { base_version: String(base) }, onProgress).then((r) => r.dashboard),

@@ -314,3 +314,43 @@ async def test_the_model_reads_the_conversation_so_a_retry_means_the_last_reques
         {"from": "person", "text": "Make the bars blue"},
         {"from": "agent", "text": "Which chart do you mean?"},
     ]
+
+
+async def ask_upload(client, headers, ask):
+    files = {"file": ("orders.csv", SAMPLE_CSV.read_bytes(), "text/csv")}
+    response = await client.post("/datasets", files=files, data={"ask": ask}, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()["dashboard"]
+
+
+async def test_a_description_on_the_start_page_shapes_the_first_dashboard(client, as_, platform):
+    seen = []
+
+    def answer(request):
+        seen.append(asked(request))
+        return tool_reply("submit_dashboard", {"title": "Sales overview", "charts": [
+            {"title": "Sales", "type": "kpi", "y": {"field": "Sales", "agg": "sum"}},
+            {"title": "By month", "type": "line",
+             "x": {"field": "Order Date", "date_part": "month"},
+             "y": {"field": "Sales", "agg": "sum"}},
+            {"title": "By region", "type": "bar", "x": {"field": "Region"},
+             "y": {"field": "Sales", "agg": "sum"}},
+        ], "filters": [{"field": "Category", "op": "in", "values": ["Furniture"]}]})  # fmt: skip
+
+    platform.answer = answer
+    ask = "Sales by month and by region, with a filter for category"
+    dash = await ask_upload(client, as_("ana"), ask)
+    assert seen[0]["request"] == ask
+    assert dash["title"] == "Sales overview"
+    assert [f["field"] for f in dash["spec"]["filters"]] == ["Category"]
+    # The chat starts with the description and what came of it.
+    history = (await client.get(f"/dashboards/{dash['id']}/chat", headers=as_("ana"))).json()
+    assert [(m["role"], m["text"]) for m in history["messages"]] == [
+        ("person", ask), ("agent", service.BUILT_AS_ASKED),
+    ]  # fmt: skip
+
+    # When the AI can't follow it, the automatic dashboard, and the chat says so.
+    platform.models = []
+    dash = await ask_upload(client, as_("ana"), ask)
+    history = (await client.get(f"/dashboards/{dash['id']}/chat", headers=as_("ana"))).json()
+    assert history["messages"][-1]["text"] == service.BUILT_WITHOUT_ASK

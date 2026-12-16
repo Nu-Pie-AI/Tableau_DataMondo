@@ -87,7 +87,7 @@ export function addedMessage(files: File[], failed: File, why: string): string {
   return `Added ${added === 0 ? "none" : added} of ${files.length} files. ${failed.name} wasn't added: ${why}`
 }
 
-function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen: (d: Dashboard, problem?: string, ask?: string) => void }) {
+function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen: (d: Dashboard, problem?: string) => void }) {
   const list = useLoad(api.dashboards)
   const me = useLoad(api.me)
   const [busy, setBusy] = useState(false)
@@ -98,8 +98,8 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
   const input = useRef<HTMLInputElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
 
-  // The first file makes the dashboard; the others join it one by one as data sources. A
-  // description goes to the assistant once the dashboard opens.
+  // The first file makes the dashboard, built from the description when there is one (the
+  // chat then opens with it); the others join it one by one as data sources.
   async function build(files: File[], ask: string) {
     setBusy(true)
     setError(undefined)
@@ -111,13 +111,13 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
         const label = files.length > 1 ? `${file.name} (${i + 1} of ${files.length})` : file.name
         setProgress(`Reading ${label}…`)
         const sent = (done: number) => setProgress(done < 1 ? `Sending ${label}: ${Math.round(done * 100)}%` : `Reading ${label}…`)
-        made = made ? await api.addFile(made.id, file, made.version, sent) : await api.upload(file, undefined, model, sent)
+        made = made ? await api.addFile(made.id, file, made.version, sent) : await api.upload(file, undefined, model, sent, ask || undefined)
       }
-      onOpen(made!, undefined, ask || undefined)
+      onOpen(made!)
     } catch (e) {
       // A later file that fails still opens the dashboard made so far, saying which file is missing.
       const message = (e as Error).message
-      if (made) onOpen(made, addedMessage(files, current, message), ask || undefined)
+      if (made) onOpen(made, addedMessage(files, current, message))
       else setError(files.length > 1 ? `${current.name}: ${message}` : message)
     } finally {
       setBusy(false)
@@ -231,8 +231,6 @@ type EditorProps = {
   initial: Dashboard
   /** A problem to show on opening (a later file of a multi-file upload that failed). */
   problem?: string
-  /** What the person described on the start page: sent to the assistant once, on opening. */
-  ask?: string
   onLeave: () => void
   onOpen: (d: Dashboard) => void
   models: string[]
@@ -254,7 +252,7 @@ function readPane(): PaneState {
   }
 }
 
-function Editor({ api, initial, problem, ask, onLeave, onOpen, models, model, onModel }: EditorProps) {
+function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel }: EditorProps) {
   const [dashboard, setDashboard] = useState(initial)
   const editable = dashboard.access.edit
   // The layout: the Data pane on the left (docked, hidden, or open as a full page in place of
@@ -307,13 +305,9 @@ function Editor({ api, initial, problem, ask, onLeave, onOpen, models, model, on
   // An explanation is of the chart as it was: a new version forgets them.
   useEffect(() => setExplained({}), [dashboard.version])
 
-  const [historyLoaded, setHistoryLoaded] = useState(false)
   useEffect(() => {
     if (!editable) return
-    api
-      .chatHistory(dashboard.id)
-      .then(setMessages, () => setMessages([]))
-      .finally(() => setHistoryLoaded(true))
+    api.chatHistory(dashboard.id).then(setMessages, () => setMessages([]))
   }, [api, dashboard.id, editable])
 
   // The running token total (owner and admins; others get a 404 and no button).
@@ -415,16 +409,6 @@ function Editor({ api, initial, problem, ask, onLeave, onOpen, models, model, on
       setChatBusy(false)
     }
   }
-
-  // The start page's description becomes the first chat message, once (only the owner can
-  // edit), after the saved chat has loaded so it doesn't replace the message.
-  const asked = useRef(false)
-  useEffect(() => {
-    if (!ask || asked.current || !editable || !historyLoaded) return
-    asked.current = true
-    send(ask)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ask, editable, historyLoaded])
 
   async function explain(chartId: string) {
     setExplained((x) => ({ ...x, [chartId]: "loading" }))
@@ -760,7 +744,6 @@ function Editor({ api, initial, problem, ask, onLeave, onOpen, models, model, on
 export function App({ api }: { api: Api }) {
   const [open, setOpen] = useState<Dashboard | null>(null)
   const [problem, setProblem] = useState<string>()
-  const [ask, setAsk] = useState<string>()
   const models = useLoad(api.models)
   const [model, setModel] = useState<string | null>(null)
   return (
@@ -771,15 +754,14 @@ export function App({ api }: { api: Api }) {
           api={api}
           initial={open}
           problem={problem}
-          ask={ask}
-          onLeave={() => (setProblem(undefined), setAsk(undefined), setOpen(null))}
-          onOpen={(d) => (setProblem(undefined), setAsk(undefined), setOpen(d))}
+          onLeave={() => (setProblem(undefined), setOpen(null))}
+          onOpen={(d) => (setProblem(undefined), setOpen(d))}
           models={models.data ?? []}
           model={model}
           onModel={setModel}
         />
       ) : (
-        <Start api={api} model={model} onOpen={(d, p, a) => (setProblem(p), setAsk(a), setOpen(d))} />
+        <Start api={api} model={model} onOpen={(d, p) => (setProblem(p), setOpen(d))} />
       )}
     </div>
   )

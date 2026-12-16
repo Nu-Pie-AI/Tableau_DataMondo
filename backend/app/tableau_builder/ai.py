@@ -176,6 +176,12 @@ CREATE_TOOL = Tool(
                 "or measure it (ids, keys, codes, phone or zip numbers). Adding them up or "
                 "averaging them means nothing; they become categories. Empty when there are none.",
             },
+            "filters": {
+                "type": "array",
+                "items": _FILTER,
+                "maxItems": 4,
+                "description": "Dashboard filters, only when the person's request asks for them.",
+            },
             "percents": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -345,7 +351,11 @@ def percent_problems(profile: dict[str, Any], percents: Any) -> list[str]:
     return problems
 
 
-def create_step(profile: dict[str, Any], dataset_id: str) -> AiStep[FirstDashboard]:
+def create_step(
+    profile: dict[str, Any], dataset_id: str, ask: str | None = None
+) -> AiStep[FirstDashboard]:
+    """``ask``: what the person described on the start page, if anything."""
+
     def check(arguments: dict[str, Any], text: str) -> tuple[FirstDashboard | None, list[str]]:
         title = arguments.get("title")
         charts = arguments.get("charts")
@@ -360,6 +370,10 @@ def create_step(profile: dict[str, Any], dataset_id: str) -> AiStep[FirstDashboa
             return None, problems
         raw = [{"op": "add_chart", "chart": _clean_chart(c)} for c in charts]
         raw += [{"op": "set_field_options", "field": c, "format": "percent"} for c in percents]
+        filters = arguments.get("filters") or []
+        if not isinstance(filters, list) or len(filters) > 4:
+            return None, ["filters must be a list of at most 4 filters"]
+        raw += [{"op": "add_filter", "scope": "dashboard", "filter": f} for f in filters]
         parsed, problems = ops.parse_ops(raw)
         if problems:
             return None, [p.replace("ops.", "charts.", 1) for p in problems]
@@ -382,7 +396,17 @@ def create_step(profile: dict[str, Any], dataset_id: str) -> AiStep[FirstDashboa
             "want a specific layout. List in codes the number columns whose values name things "
             "(ids, keys, codes) rather than amounts; use those only as categories or with "
             "count or countd. List in percents the number columns holding a share, rate or "
-            "progress as a fraction from 0 to 1, so they show as percentages.\n\n" + CHART_RULES
+            "progress as a fraction from 0 to 1, so they show as percentages."
+            + (
+                " The person described the dashboard they want in request: build that. Each "
+                "chart and filter it names comes first, with the fields it names (or the "
+                "closest columns); fill the rest with what matters in the data. Title the "
+                "dashboard after the request. Add filters only when it asks for them."
+                if ask
+                else ""
+            )
+            + "\n\n"
+            + CHART_RULES
         ),
         check=check,
     )
@@ -501,8 +525,11 @@ async def can_ask(platform: Any, viewer: Any) -> bool:
     return await choose_model(platform, viewer, None) is not None
 
 
-def create_text(profile: dict[str, Any], file_name: str) -> str:
-    return json.dumps({"file": file_name, "profile": profile_for_ai(profile)}, default=str)
+def create_text(profile: dict[str, Any], file_name: str, ask: str | None = None) -> str:
+    data: dict[str, Any] = {"file": file_name, "profile": profile_for_ai(profile)}
+    if ask:
+        data["request"] = ask
+    return json.dumps(data, default=str)
 
 
 def edit_text(

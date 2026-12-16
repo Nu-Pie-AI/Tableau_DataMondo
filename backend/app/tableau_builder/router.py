@@ -172,14 +172,16 @@ async def upload(
     sheet: str | None = Form(default=None, max_length=255),
     model: str | None = Form(default=None, max_length=120),
     encoding: str | None = Form(default=None, max_length=10),
+    ask: str | None = Form(default=None, max_length=service.MAX_ASK),
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
     state = request.app.state
     data, name = await received(state, viewer, file, upload_id, file_name, encoding)
-    first = service.ai_first_spec(session, viewer, state.platform, state.settings, model)
+    ask = (ask or "").strip() or None
+    first = service.ai_first_spec(session, viewer, state.platform, state.settings, model, ask)
     created = await service.create_dataset(
-        session, viewer, state.storage, data, name, sheet or None, first
+        session, viewer, state.storage, data, name, sheet or None, first, ask
     )
     await service.register(state.platform, viewer, created["dashboard"])
     return created

@@ -34,7 +34,7 @@ type Props = {
   busy: boolean
   progress?: string
   error?: string
-  /** Builds the dashboard from the files; ``ask`` goes to the assistant once it opens. */
+  /** Builds the dashboard from the files, following ``ask`` when there is one. */
   onBuild: (files: File[], ask: string) => void
   attached: File[]
   onAttached: (files: File[]) => void
