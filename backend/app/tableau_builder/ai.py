@@ -172,6 +172,14 @@ CREATE_TOOL = Tool(
                 "or measure it (ids, keys, codes, phone or zip numbers). Adding them up or "
                 "averaging them means nothing; they become categories. Empty when there are none.",
             },
+            "percents": {
+                "type": "array",
+                "items": {"type": "string"},
+                "maxItems": 8,
+                "description": "Number columns holding a share, rate or progress as a fraction "
+                "(0.63 meaning 63%), shown as percentages. Only columns whose values all lie "
+                "between 0 and 1. Empty when there are none.",
+            },
         },
         "required": ["title", "charts"],
     },
@@ -310,12 +318,34 @@ def code_problems(profile: dict[str, Any], codes: Any) -> list[str]:
     return problems
 
 
+def percent_problems(profile: dict[str, Any], percents: Any) -> list[str]:
+    """The AI says which columns are fractions; the data must agree: numbers from 0 to 1."""
+    if not isinstance(percents, list) or not all(isinstance(c, str) for c in percents):
+        return ["percents must be a list of column names"]
+    cols = {c["name"]: c for c in profile["columns"]}
+    problems = [f"percents: there is no column {c!r}" for c in percents if c not in cols]
+    for name in percents:
+        col = cols.get(name)
+        if col is None:
+            continue
+        if col["type"] not in ops.NUMERIC:
+            problems.append(f"percents: {name!r} is {col['type']}, not a number column")
+            continue
+        low, high = col.get("min"), col.get("max")
+        if not all(isinstance(v, int | float) for v in (low, high)) or low < 0 or high > 1:
+            problems.append(
+                f"percents: {name!r} runs from {low} to {high}, not between 0 and 1; leave it out"
+            )
+    return problems
+
+
 def create_step(profile: dict[str, Any], dataset_id: str) -> AiStep[FirstDashboard]:
     def check(arguments: dict[str, Any], text: str) -> tuple[FirstDashboard | None, list[str]]:
         title = arguments.get("title")
         charts = arguments.get("charts")
         codes = arguments.get("codes") or []
-        problems: list[str] = code_problems(profile, codes)
+        percents = arguments.get("percents") or []
+        problems: list[str] = code_problems(profile, codes) + percent_problems(profile, percents)
         if not isinstance(title, str) or not 1 <= len(title.strip()) <= MAX_TITLE:
             problems.append(f"title must have 1 to {MAX_TITLE} characters")
         if not isinstance(charts, list) or not MIN_CHARTS <= len(charts) <= MAX_CHARTS:
@@ -323,6 +353,7 @@ def create_step(profile: dict[str, Any], dataset_id: str) -> AiStep[FirstDashboa
         if problems:
             return None, problems
         raw = [{"op": "add_chart", "chart": _clean_chart(c)} for c in charts]
+        raw += [{"op": "set_field_options", "field": c, "format": "percent"} for c in percents]
         parsed, problems = ops.parse_ops(raw)
         if problems:
             return None, [p.replace("ops.", "charts.", 1) for p in problems]
@@ -344,7 +375,8 @@ def create_step(profile: dict[str, Any], dataset_id: str) -> AiStep[FirstDashboa
             "dashboard and each chart a short, plain title. Leave positions out unless you "
             "want a specific layout. List in codes the number columns whose values name things "
             "(ids, keys, codes) rather than amounts; use those only as categories or with "
-            "count or countd.\n\n" + CHART_RULES
+            "count or countd. List in percents the number columns holding a share, rate or "
+            "progress as a fraction from 0 to 1, so they show as percentages.\n\n" + CHART_RULES
         ),
         check=check,
     )

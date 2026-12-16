@@ -101,8 +101,20 @@ const tipFormat = (chart: Chart, cols: Map<string, Column>) => {
   return f ? D3_FORMAT[f].tip : ",.2~f"
 }
 
+/** How a truncated date reads in a tooltip: "Mar 2024", "Q1 2024", "2024", "4 Mar 2024". */
+const DATE_TIP: Record<string, string> = { year: "%Y", quarter: "Q%q %Y", month: "%b %Y", week: "%d %b %Y", day: "%d %b %Y" }
+
+/** The tooltip line for x: a date reads as a date, never as milliseconds. */
+function xTip(chart: Chart, cols: Map<string, Column>) {
+  const col = cols.get(chart.x!.field)
+  const title = col?.label || chart.x!.field
+  if (!isDate(col)) return { field: "x", title }
+  const part = chart.x!.date_part
+  return { field: "x", type: "temporal", title, ...(part ? { timeUnit: TIME_UNIT[part] } : {}), format: DATE_TIP[part ?? "day"] }
+}
+
 const tooltip = (chart: Chart, cols: Map<string, Column>, extra: object[] = []) => [
-  ...(chart.x ? [{ field: "x", title: cols.get(chart.x.field)?.label || chart.x.field }] : []),
+  ...(chart.x ? [xTip(chart, cols)] : []),
   ...(chart.color.field ? [{ field: "color", title: cols.get(chart.color.field)?.label || chart.color.field }] : []),
   { field: "y", title: yTitle(chart, [...cols.values()]), format: tipFormat(chart, cols) },
   ...extra,

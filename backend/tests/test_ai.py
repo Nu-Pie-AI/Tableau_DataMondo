@@ -218,3 +218,32 @@ async def test_each_ai_action_says_what_it_used_and_the_dashboard_adds_it_up(cli
     assert (await client.get(where, headers=as_("bea"))).status_code == 404
     assert (await client.get(where, headers=as_("bea", role="admin"))).status_code == 200
     assert (await client.get(where, headers=as_("cat", org=ORG_B, role="admin"))).status_code == 404
+
+
+def percent_dashboard(percents):
+    return lambda request: tool_reply("submit_dashboard", {"title": "Rates", "percents": percents,
+        "charts": [
+            {"title": "Sales", "type": "kpi", "y": {"field": "Sales", "agg": "sum"}},
+            {"title": "Discount", "type": "kpi", "y": {"field": "Discount", "agg": "avg"}},
+            {"title": "By region", "type": "bar", "x": {"field": "Region"},
+             "y": {"field": "Discount", "agg": "avg"}},
+        ]})  # fmt: skip
+
+
+async def test_the_ai_marks_fractions_as_percentages_when_the_data_agrees(client, as_, platform):
+    # Which numbers are shares or rates is the model's call; the values must lie in 0..1.
+    answers = iter(
+        [percent_dashboard(["Sales", "Region", "Nope"]), percent_dashboard(["Discount"])]
+    )
+    platform.answer = lambda request: next(answers)(request)
+    dash = await upload(client, as_("ana"))
+    assert dash["title"] == "Rates"
+    said = [m.content for m in platform.requests[-1].messages if isinstance(m.content, str)][-1]
+    assert "percents: 'Sales' runs from" in said and "not between 0 and 1" in said
+    assert "percents: 'Region' is text, not a number column" in said
+    assert "percents: there is no column 'Nope'" in said
+    got = (await client.get(f"/dashboards/{dash['id']}", headers=as_("ana"))).json()["dashboard"]
+    assert {"source": "s1", "field": "Discount", "label": None, "role": None, "hidden": False,
+            "agg": None, "format": "percent"} in got["spec"]["fields"]  # fmt: skip
+    shown = {c["name"]: c for c in got["sources"][0]["profile"]["columns"]}
+    assert shown["Discount"]["format"] == "percent"

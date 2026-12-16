@@ -236,6 +236,9 @@ describe("preview", () => {
       encoding: { x: { type: string; timeUnit: string } }
     }
     expect(line.encoding.x).toMatchObject({ type: "temporal", timeUnit: "yearmonth" })
+    // The tooltip reads the date as a date ("Mar 2024"), never as milliseconds.
+    const tip = (line as never as { encoding: { tooltip: object[] } }).encoding.tooltip[0]
+    expect(tip).toMatchObject({ field: "x", type: "temporal", timeUnit: "yearmonth", format: "%b %Y" })
     const heat = toVegaLite(chart({ type: "heatmap", color: { field: "Category", value: null } }), [], profile.columns, look) as never as {
       encoding: { color: { field: string; scale: { range: string[] } } }
     }
