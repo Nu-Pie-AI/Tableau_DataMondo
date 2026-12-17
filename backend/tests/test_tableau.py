@@ -68,6 +68,13 @@ def spec_with(profile, chart_type):
     return spec
 
 
+
+def no_trends(spec):
+    """The dashboard with its number cards' trends taken off: one zone per chart, so layout
+    tests can match each chart's box (test_kpi_trend checks a card with its trend)."""
+    charts = [c.model_copy(update={"x": None}) if c.type == "kpi" else c for c in spec.charts]
+    return spec.model_copy(update={"charts": charts})
+
 @pytest.mark.parametrize("chart_type", list(CHARTS))
 def test_every_chart_type_passes_the_format_xsd_and_reference_checks(sample, chart_type):
     _, profile = sample
@@ -87,7 +94,13 @@ def test_every_chart_type_passes_the_format_xsd_and_reference_checks(sample, cha
     layout = root.find("datasources/datasource/layout")
     assert layout.get("dim-percentage") and layout.get("measure-percentage")
     sheet_zones = [z for z in root.iter("zone") if z.get("name") and not z.get("type-v2")]
-    assert [z.get("name") for z in sheet_zones] == list(names.values())
+    # A number card with a trend has its trend line's sheet right beside it.
+    expected = []
+    for c in spec.charts:
+        expected.append(names[c.id])
+        if c.type == "kpi" and c.x is not None:
+            expected.append(f"{names[c.id]} trend")
+    assert [z.get("name") for z in sheet_zones] == expected
 
 
 def test_a_map_has_its_country_and_background_map(sample):
@@ -337,7 +350,7 @@ def _tree(zone):
 
 def test_the_dashboard_fills_the_window_with_tiled_rows_and_columns(sample):
     _, profile = sample
-    spec = rules.build(profile, "ds-1", "orders.csv")
+    spec = no_trends(rules.build(profile, "ds-1", "orders.csv"))
     dash, names = _layout(spec, profile)
     assert dict(dash.find("size").attrib) == {"sizing-mode": "automatic"}
     zones = list(dash.iter("zone"))
@@ -375,7 +388,7 @@ def _placed(spec, *boxes):
 
 def test_gaps_become_blank_zones(sample):
     _, profile = sample
-    base = rules.build(profile, "ds-1", "orders.csv")
+    base = no_trends(rules.build(profile, "ds-1", "orders.csv"))
     spec = _placed(base, (0, 0, 4, 2), (8, 0, 4, 2), (0, 2, 12, 4))
     dash, names = _layout(spec, profile)
     a, b, c = (names[ch.id] for ch in spec.charts)
@@ -389,7 +402,7 @@ def test_gaps_become_blank_zones(sample):
 
 def test_a_narrow_chart_keeps_its_width_beside_a_wide_one(sample):
     _, profile = sample
-    base = rules.build(profile, "ds-1", "orders.csv")
+    base = no_trends(rules.build(profile, "ds-1", "orders.csv"))
     spec = _placed(base, (0, 0, 4, 4), (4, 0, 8, 4), (0, 4, 6, 4), (6, 4, 6, 4), (0, 8, 12, 4))
     dash, names = _layout(spec, profile)
     a, b, c, d, e = (names[ch.id] for ch in spec.charts)
@@ -449,7 +462,7 @@ def test_the_heatmap_uses_the_previews_color_ramp(sample):
 
 def test_a_tall_dashboard_is_cut_into_pages_between_rows_of_charts(sample):
     _, profile = sample
-    base = rules.build(profile, "ds-1", "orders.csv")
+    base = no_trends(rules.build(profile, "ds-1", "orders.csv"))
     kpi = next(c for c in base.charts if c.type == "kpi")
     bar = next(c for c in base.charts if c.type != "kpi")
 

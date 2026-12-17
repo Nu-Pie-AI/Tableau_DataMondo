@@ -281,8 +281,12 @@ def check_chart(chart: Chart, cols: dict[str, dict[str, Any]], where: str) -> li
 
     # x
     if t == "kpi":
-        if chart.x is not None:
-            problems.append(f"{where}: a kpi chart has no x field")
+        # A number card's x is its trend (docs/spec.md 5.7): a date and a date_part, or none.
+        if chart.x is not None and x is not None:
+            if x["type"] not in DATES:
+                problems.append(f"{where}: a kpi card's x is its trend, so a date field or none")
+            elif chart.x.date_part is None:
+                problems.append(f"{where}: pick a date_part for the kpi card's trend")
     elif chart.x is None:
         problems.append(f"{where}: a {t} chart needs an x field")
     elif x is not None:
@@ -517,7 +521,12 @@ def _adapt_to_type(chart: Chart, cols: dict[str, dict[str, Any]]) -> None:
     """Make the obvious changes a new chart type needs, so one click is one change."""
     t = chart.type
     if t == "kpi":
-        chart.x = None
+        # Keep a date as the card's trend; anything else goes.
+        x = cols.get(chart.x.field) if chart.x is not None else None
+        if not x or x["type"] not in DATES:
+            chart.x = None
+        elif chart.x is not None and chart.x.date_part is None:
+            chart.x.date_part = "month"
         chart.color = ColorEncoding()
         chart.sort = None
     if t == "scatter":

@@ -24,6 +24,7 @@ export function SelectedBar({ chart, profile, source, editable, busy, onOps, onE
   const id = chart.id
   const ys = yFields(profile, chart.type)
   const xs = chart.x ? xFields(profile, chart.type) : []
+  const dates = profile.columns.filter((c) => !c.hidden && (c.type === "date" || c.type === "datetime"))
   const measure = profile.columns.find((c) => c.name === chart.y.field)
   const numeric = measure && (measure.type === "integer" || measure.type === "number") && chart.y.agg !== "count" && chart.y.agg !== "countd"
   return (
@@ -46,7 +47,24 @@ export function SelectedBar({ chart, profile, source, editable, busy, onOps, onE
             </Select>
           </label>
         )}
-        {editable && chart.x && xs.length > 0 && (
+        {editable && chart.type === "kpi" && dates.length > 0 && (
+          <label className="quick">
+            <span>Trend over</span>
+            <Select
+              value={chart.x?.field ?? ""}
+              disabled={busy}
+              onChange={(e) =>
+                onOps([{ op: "set_field", chart_id: id, axis: "x", field: e.target.value || null, ...(e.target.value ? { date_part: chart.x?.date_part ?? "month" } : {}) }])
+              }
+            >
+              <option value="">No trend</option>
+              {dates.map((c) => (
+                <option key={c.name} value={c.name}>{label(c)}</option>
+              ))}
+            </Select>
+          </label>
+        )}
+        {editable && chart.type !== "kpi" && chart.x && xs.length > 0 && (
           <label className="quick">
             <span>Group by</span>
             <Select value={chart.x.field} disabled={busy} onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "x", field: e.target.value }])}>

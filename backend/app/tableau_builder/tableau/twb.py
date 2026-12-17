@@ -418,8 +418,11 @@ def title_run(spec: Spec) -> dict[str, str]:
 
 
 def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: str,
-               caption: str, cols: dict[str, dict[str, Any]]) -> str | None:  # fmt: skip
-    """Writes the sheet; answers the column its color legend shows, if the preview has one."""
+               caption: str, cols: dict[str, dict[str, Any]],
+               spark: bool = False) -> str | None:  # fmt: skip
+    """Writes the sheet; answers the column its color legend shows, if the preview has one.
+
+    ``spark``: a number card's trend line (docs/spec.md 5.7), with its axes hidden."""
     sheet = Sheet(ds, cols)
     ws = _sub(parent, "worksheet", {"name": name})
     layout = _sub(ws, "layout-options")
@@ -476,6 +479,11 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     view.insert(2 if view.find("mapsources") is not None else 1, deps)
 
     style = _sub(table, "style")
+    if spark:
+        rule = _sub(style, "style-rule", {"element": "axis"})
+        for scope, ref in (("rows", rows), ("cols", columns)):
+            _sub(rule, "format", {"attr": "display", "class": "0", "field": ref,
+                                  "scope": scope, "value": "false"})  # fmt: skip
     if spec.theme.background != "light":
         # The theme's background and text, as the preview draws them.
         back, text = BACKGROUNDS[spec.theme.background]
@@ -600,9 +608,14 @@ class _Tiler:
     """
 
     def __init__(
-        self, spec: Spec, names: dict[str, str], legends: dict[str, str | None] | None = None
+        self,
+        spec: Spec,
+        names: dict[str, str],
+        legends: dict[str, str | None] | None = None,
+        sparks: dict[str, str] | None = None,
     ) -> None:
         self.legends = legends or {}
+        self.sparks = sparks or {}
         self.columns = spec.grid.columns
         self.rows = _grid_rows(spec)
         self.row_px = row_px(spec)
@@ -664,6 +677,18 @@ class _Tiler:
         """A chart's zone; with its color legend at the right (LEGEND_PX wide) if it has one."""
         name = self.names[chart_id]
         legend = self.legends.get(chart_id)
+        spark = self.sparks.get(chart_id)
+        if spark is not None:
+            # A number card with its trend: the number on the left, the line on the right.
+            pair = _sub(parent, "zone", {**self._attrs(box), **extra, "param": "horz",
+                                         "type-v2": "layout-flow",
+                                         "layout-strategy-id": "distribute-evenly"})  # fmt: skip
+            outer = self._attrs(box)
+            half = outer["w"] // 2
+            _sub(pair, "zone", {**outer, "name": name, "show-title": "true", "w": half})
+            _sub(pair, "zone", {**self._attrs(box), "name": spark, "show-title": "false",
+                                "w": outer["w"] - half, "x": outer["x"] + half})  # fmt: skip
+            return
         if legend is None:
             _sub(parent, "zone", {**self._attrs(box), **extra, "name": name, "show-title": "true"})
             return
@@ -724,7 +749,8 @@ class _Tiler:
 
 
 def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
-               legends: dict[str, str | None], title: str) -> str:  # fmt: skip
+               legends: dict[str, str | None], title: str,
+               sparks: dict[str, str] | None = None) -> str:  # fmt: skip
     """One page: a dashboard that fills the window, laid out like the grid (see _Tiler)."""
     dash = _sub(parent, "dashboard", {"name": title})
     style = _sub(dash, "style")
@@ -736,7 +762,7 @@ def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
     zones = _sub(dash, "zones")
     root = _sub(zones, "zone", {"h": ZONE_SCALE, "id": 1, "type-v2": "layout-basic",
                                 "w": ZONE_SCALE, "x": 0, "y": 0})  # fmt: skip
-    tiler = _Tiler(spec, names, legends)
+    tiler = _Tiler(spec, names, legends, sparks)
     tiler.place(root, (0, 0, spec.grid.columns, tiler.rows), list(tiler.charts))
     _sub(dash, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "dashboard", title)})
     return title
@@ -800,8 +826,19 @@ def build_twb(
         )
         for chart in spec.charts
     }  # fmt: skip
+    # A number card with a trend (docs/spec.md 5.7) gets a second sheet: the trend line, its
+    # axes hidden, next to the number on the dashboard.
+    sparks: dict[str, str] = {}
+    for chart in spec.charts:
+        if chart.type == "kpi" and chart.x is not None:
+            sparks[chart.id] = sheet_name(f"{names[chart.id]} trend",
+                                          set(names.values()) | set(sparks.values()))  # fmt: skip
+            line = chart.model_copy(update={"type": "line", "title": chart.title})
+            src = by_key[chart.source]
+            _worksheet(worksheets, spec, line, sparks[chart.id], ds_names[chart.source],
+                       src.caption, src.cols, spark=True)  # fmt: skip
     dashboards = _sub(root, "dashboards")
-    taken = set(names.values())
+    taken = set(names.values()) | set(sparks.values())
     # One Tableau dashboard tab per page (named after it; a single unnamed page keeps the
     # dashboard's title), and a tall page is split again so no chart is squeezed. An empty
     # page has nothing to show and is left out.
@@ -817,7 +854,7 @@ def build_twb(
             title = sheet_name(wanted, taken | set(titles))
             part = _page_spec(on_page, start, end)
             page_specs.append(part)
-            titles.append(_dashboard(dashboards, part, names, legends, title))
+            titles.append(_dashboard(dashboards, part, names, legends, title, sparks))
     dashboard = titles[0]
 
     windows = _sub(root, "windows", {"source-height": 30})
@@ -828,15 +865,17 @@ def build_twb(
         for chart in page.charts:
             vp = _sub(viewpoints, "viewpoint", {"name": names[chart.id]})
             _sub(vp, "zoom", {"type": ZOOM.get(chart.type, "entire-view")})
+            if chart.id in sparks:
+                vp = _sub(viewpoints, "viewpoint", {"name": sparks[chart.id]})
+                _sub(vp, "zoom", {"type": "entire-view"})
         _sub(window, "active", {"id": -1})
         _sub(window, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "window", title)})
-    for chart in spec.charts:
-        w = _sub(windows, "window", {"class": "worksheet", "hidden": "true",
-                                     "name": names[chart.id]})  # fmt: skip
+    for sheet in [*names.values(), *sparks.values()]:
+        w = _sub(windows, "window", {"class": "worksheet", "hidden": "true", "name": sheet})
         strip = _sub(_sub(_sub(w, "cards"), "edge", {"name": "left"}), "strip", {"size": 160})
         for card in ("pages", "filters", "marks"):
             _sub(strip, "card", {"type": card})
-        _sub(w, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "window", names[chart.id])})
+        _sub(w, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "window", sheet)})
 
     xml = etree.tostring(root, xml_declaration=True, encoding="utf-8", pretty_print=True)
     return xml, names, dashboard

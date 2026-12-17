@@ -15,6 +15,7 @@ from app.tableau_builder.spec import BACKGROUNDS, PALETTES, RAMPS, TITLE_SIZES
 from app.tableau_builder.tableau import twb, validate
 from tests.conftest import BACKEND, ORG_B
 from tests.helpers import SAMPLE_CSV, sample_parquet
+from tests.test_tableau import no_trends
 
 TYPES_TS = BACKEND.parent / "frontend" / "src" / "types.ts"
 
@@ -48,7 +49,7 @@ def test_the_preview_and_the_workbook_have_the_same_theme_colors():
 
 
 def designed(profile, *raw):
-    spec = rules.build(profile, "ds-1", "orders.csv")
+    spec = no_trends(rules.build(profile, "ds-1", "orders.csv"))
     extra = [
         {"op": "add_chart", "chart": {"title": "By region and category", "type": "bar_stacked",
          "x": {"field": "Region"}, "y": {"field": "Sales", "agg": "sum"},

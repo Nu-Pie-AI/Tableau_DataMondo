@@ -110,7 +110,8 @@ _CHART = {
         "type": {"type": "string", "enum": list(CHART_TYPES)},
         "x": {
             "type": ["object", "null"],
-            "description": "The category or date axis (null for kpi).",
+            "description": "The category or date axis. For kpi: null, or a date field with "
+            "date_part for the card's trend line and change since the period before.",
             "properties": {
                 "field": {"type": "string"},
                 "date_part": {"type": ["string", "null"], "enum": [*DATE_PARTS, None]},
@@ -147,7 +148,8 @@ _CHART = {
 }
 
 CHART_RULES = """Chart rules:
-- kpi: no x; y is one number (sum, avg, count, countd, min, max).
+- kpi: y is one number (sum, avg, count, countd, min, max). x is null, or a date field with a
+  date_part to show a small trend line and the change since the period before.
 - bar, bar_horizontal, line, area, pie: x is a dimension (a category or a date with date_part);
   y is aggregated. line and area suit dates.
 - bar_stacked: like bar, plus color.field (a second category).

@@ -62,15 +62,17 @@ def build(profile: dict[str, Any], dataset_id: str, file_name: str) -> Spec:
         y_main = YEncoding(field=columns[0]["name"], agg="count")
         y_label = "Rows"
 
+    # With a date, each number card shows its trend over it (docs/spec.md 5.7).
+    trend = XEncoding(field=dates[0]["name"], date_part=_date_part(dates[0])) if dates else None
     charts: list[Chart] = []
     if measures:
         for m in measures[:MAX_KPIS]:
             charts.append(
-                Chart(title=f"Total {m['name']}"[:80], type="kpi",
+                Chart(title=f"Total {m['name']}"[:80], type="kpi", x=trend,
                       y=YEncoding(field=m["name"], agg="sum"))
             )  # fmt: skip
     else:
-        charts.append(Chart(title="Rows", type="kpi", y=y_main))
+        charts.append(Chart(title="Rows", type="kpi", x=trend, y=y_main))
     if dates:
         part = _date_part(dates[0])
         charts.append(

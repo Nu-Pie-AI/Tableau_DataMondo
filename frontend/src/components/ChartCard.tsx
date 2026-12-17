@@ -3,11 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { formatAs, formatValue, shownName, toVegaLite, valueFormat, yTitle } from "../preview/vegalite"
 import { Icon } from "./Icon"
-import type { Chart, Column, Explanation, Row, Theme } from "../types"
+import { paletteOf, type Chart, type Column, type Explanation, type Row, type Theme } from "../types"
 
 type Props = {
   chart: Chart
   rows: Row[] | undefined
+  /** A number card's trend: its number per period, oldest first (docs/spec.md 5.7). */
+  series?: Row[]
   truncated: boolean
   columns: Column[]
   dark: boolean
@@ -42,11 +44,47 @@ function useSize<T extends HTMLElement>() {
   return [ref, size] as const
 }
 
-export function KpiValue({ chart, rows, columns }: { chart: Chart; rows: Row[]; columns?: Column[] }) {
+const PERIOD: Record<string, string> = { year: "last year", quarter: "last quarter", month: "last month", week: "last week", day: "the day before" }
+
+/** The change from the period before to the last one, as a percent; none without two periods
+ * or when the one before is 0. */
+export function kpiChange(series: Row[] | undefined): number | null {
+  const ys = (series ?? []).map((r) => r.y).filter((v): v is number => typeof v === "number" && Number.isFinite(v))
+  if (ys.length < 2) return null
+  const [before, last] = ys.slice(-2)
+  return before === 0 ? null : ((last - before) / Math.abs(before)) * 100
+}
+
+/** The trend as an SVG line in a 100 x 30 box. */
+export function sparkPath(series: Row[]): string {
+  const ys = series.map((r) => (typeof r.y === "number" ? r.y : 0))
+  const lo = Math.min(...ys)
+  const hi = Math.max(...ys)
+  const span = hi - lo || 1
+  return ys.map((y, i) => `${i ? "L" : "M"}${((i / Math.max(1, ys.length - 1)) * 100).toFixed(1)},${(28 - ((y - lo) / span) * 26).toFixed(1)}`).join(" ")
+}
+
+export function KpiValue({ chart, rows, columns, series, theme }: { chart: Chart; rows: Row[]; columns?: Column[]; series?: Row[]; theme?: Theme }) {
+  const change = kpiChange(series)
+  const color = chart.color.value || paletteOf(theme)[0] || "#4e79a7"
   return (
-    <div className="kpi">
-      <strong className="kpi-value">{formatAs(rows[0]?.y ?? null, valueFormat(chart, columns))}</strong>
-      <span className="muted small">{yTitle(chart, columns)}</span>
+    <div className={`kpi${series && series.length > 1 ? " with-trend" : ""}`}>
+      <div className="kpi-main">
+        <strong className="kpi-value">{formatAs(rows[0]?.y ?? null, valueFormat(chart, columns))}</strong>
+        {change !== null ? (
+          <span className={`kpi-change ${change >= 0 ? "up" : "down"}`}>
+            {change >= 0 ? "▲" : "▼"} {Math.abs(change) < 10 ? Math.abs(change).toFixed(1) : Math.round(Math.abs(change))}%{" "}
+            <span className="muted">vs {PERIOD[chart.x?.date_part ?? "month"] ?? "the period before"}</span>
+          </span>
+        ) : (
+          <span className="muted small">{yTitle(chart, columns)}</span>
+        )}
+      </div>
+      {series && series.length > 1 && (
+        <svg className="kpi-spark" viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label={`Trend over ${series.length} periods`}>
+          <path d={sparkPath(series)} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+        </svg>
+      )}
     </div>
   )
 }
@@ -189,7 +227,7 @@ export function ChartCard(props: Props) {
       ) : rows.length === 0 ? (
         <p className="muted small chart-empty">No data for these filters.</p>
       ) : chart.type === "kpi" ? (
-        <KpiValue chart={chart} rows={rows} columns={props.columns} />
+        <KpiValue chart={chart} rows={rows} columns={props.columns} series={props.series} theme={props.theme} />
       ) : chart.type === "table" ? (
         <TableView chart={chart} rows={rows} columns={props.columns} />
       ) : (

@@ -23,6 +23,7 @@ from app.tableau_builder.profile import plain
 from app.tableau_builder.spec import FIRST_SOURCE, Chart, Filter, Spec, as_profiles
 
 MAX_ROWS = 5000
+MAX_TREND = 24
 
 AGG_SQL = {
     "sum": "sum({})",
@@ -172,7 +173,25 @@ def chart_rows(
     result = con.execute(f"SELECT * FROM ({sql}){_order(chart, has_color)}", params)
     names = [d[0] for d in result.description]
     rows = [{k: plain(v) for k, v in zip(names, row, strict=True)} for row in result.fetchall()]
-    return {"rows": rows, "truncated": truncated}
+    out: dict[str, Any] = {"rows": rows, "truncated": truncated}
+    if chart.type == "kpi" and chart.x is not None:
+        out["series"] = trend_rows(con, spec, chart, profile, path)
+    return out
+
+
+def trend_rows(
+    con: duckdb.DuckDBPyConnection, spec: Spec, chart: Chart, profile: dict[str, Any], path: Path
+) -> list[dict[str, Any]]:
+    """A number card's trend (docs/spec.md 5.7): its number per date period, oldest first, the
+    last MAX_TREND periods. The card's change is the last period against the one before."""
+    line = chart.model_copy(update={"type": "line", "sort": None})
+    sql, params = chart_sql(spec, line, profile, source_sql(path, profile))
+    result = con.execute(
+        f"SELECT * FROM (SELECT * FROM ({sql}) WHERE x IS NOT NULL ORDER BY x DESC LIMIT "
+        f"{MAX_TREND}) ORDER BY x",
+        params,
+    )
+    return [{"x": plain(x), "y": plain(y)} for x, y in result.fetchall()]
 
 
 def dashboard_data(
