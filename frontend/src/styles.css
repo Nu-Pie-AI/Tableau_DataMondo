@@ -364,9 +364,32 @@ input.title-input:focus { border-color: var(--focus); outline: none; }
   border-bottom: 1px solid var(--line); background: var(--bg);
 }
 .banner p { flex: 1 1 260px; }
-.dash-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.dash-filters li { display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 2px 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg); font-size: 12.5px; }
-.dash-filters .btn { height: 24px; padding: 0 6px; font-size: 12px; }
+/* Pages and filters (docs/spec.md 5.7): the workbook's tabs on the left, the filters on the right. */
+.pagebar { display: flex; align-items: stretch; justify-content: space-between; gap: 16px; flex-wrap: wrap; min-height: 46px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.page-tabs { display: flex; align-items: stretch; gap: 4px; min-width: 0; overflow-x: auto; }
+.page-tab { position: relative; display: inline-flex; align-items: center; gap: 2px; border-bottom: 2px solid transparent; }
+.page-tab > button[role="tab"] { height: 100%; padding: 0 10px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.page-tab > button[role="tab"]:hover { color: var(--text); }
+.page-tab.on { border-bottom-color: var(--signal-strong); }
+.page-tab.on > button[role="tab"] { color: var(--text); }
+.page-close { display: grid; place-items: center; width: 20px; height: 20px; margin-right: 2px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+.page-close:hover { background: var(--hover); color: var(--danger); }
+.page-rename { height: 28px; margin: auto 6px; font-size: 13.5px; font-weight: 500; }
+.page-add { display: inline-flex; align-items: center; gap: 4px; padding: 0 10px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13.5px; cursor: pointer; white-space: nowrap; }
+.page-add:hover:not(:disabled) { color: var(--text); }
+.filter-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 0; }
+.filter-pill { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px 0 12px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); font-size: 13px; white-space: nowrap; }
+.filter-pill button { display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+.filter-pill button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.add-filter-wrap { position: relative; }
+.add-filter { height: 32px; gap: 6px; }
+.add-filter-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: grid; gap: 10px; width: 280px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); box-shadow: 0 12px 32px rgb(16 24 40 / 0.14); }
+.add-filter-pop .menu-row { display: grid; gap: 4px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.empty-page { grid-column: 1 / -1; padding: 40px 0; text-align: center; }
+.saved { color: var(--muted); }
+.saved { white-space: nowrap; }
+.saved .icon { display: inline-block; }
+.saved:not(.saving) .icon { color: var(--ok, #16a34a); vertical-align: -2px; }
 
 .workspace { display: grid; flex: 1 1 auto; min-height: 0; align-items: stretch; }
 
@@ -471,14 +494,18 @@ body.resizing iframe, body.resizing .vega-box { pointer-events: none; }
 
 .preview-note { justify-self: end; font-size: 11.5px; }
 
-.findings { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.findings { display: grid; gap: 10px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 0; background: var(--bg); }
+.findings-title { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.findings-title .icon { color: var(--signal-strong); }
+.findings-actions { display: inline-flex; align-items: center; gap: 4px; }
 .findings-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
 .findings-head .btn { height: 28px; }
-button.findings-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-weight: 600; font-size: 13px; }
-.findings-toggle .icon { color: var(--signal); transition: transform 0.15s; }
-.findings-toggle[aria-expanded="false"] .icon { transform: rotate(-90deg); }
-.finding-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0 16px; margin: 0; padding: 0; list-style: none; }
-.finding-list li { border-top: 1px solid var(--line); }
+.findings-toggle { gap: 4px; color: var(--muted); }
+.findings-toggle .icon { transition: transform 0.15s; }
+.findings-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
+.finding-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 2px 24px; margin: 0; padding: 0; list-style: none; }
+.finding-list li { position: relative; padding-left: 14px; }
+.finding-list li::before { content: ""; position: absolute; left: 2px; top: 13px; width: 5px; height: 5px; border-radius: 50%; background: var(--signal-strong); }
 .finding {
   display: block; width: 100%; padding: 6px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--text);
   font-size: 12.5px; line-height: 1.45; text-align: left;
@@ -491,14 +518,18 @@ button.finding:hover { background: var(--hover); }
 .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; position: relative; }
 .page-break { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--line-strong); pointer-events: none; z-index: 1; }
 .page-break span { position: absolute; right: 0; top: -9px; padding: 0 6px; font-size: 11px; line-height: 16px; color: var(--paper-muted); background: var(--paper-ground); border-radius: 4px; }
+/* Tableau-exact cards (docs/spec.md 5.7): square corners, a flat fill, a 1px border and no
+   shadow, in the fonts Tableau falls back to, so the workbook opens looking like this. */
+.grid { font-family: "Tableau Book", "Segoe UI", Arial, sans-serif; }
 .chart-card {
   display: grid; grid-template-rows: auto 1fr; gap: 6px; min-width: 0; min-height: 0; padding: 10px 12px 12px;
-  border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); cursor: pointer; overflow: hidden;
-  transition: border-color 0.12s, box-shadow 0.12s;
+  border: 1px solid #e5e7eb; border-radius: 0; background: var(--bg); cursor: pointer; overflow: hidden;
+  transition: border-color 0.12s;
 }
+:root[data-color-scheme="dark"] .chart-card { border-color: var(--line); }
 .chart-card:hover { border-color: var(--line-strong); }
-.chart-card.selected { border-color: var(--signal); box-shadow: 0 0 0 1px var(--signal), 0 0 0 5px color-mix(in oklab, var(--signal) 18%, transparent); }
-.chart-card:focus-visible { outline-offset: 1px; border-radius: var(--radius); }
+.chart-card.selected { border-color: var(--signal-strong); box-shadow: inset 0 0 0 1px var(--signal-strong); }
+.chart-card:focus-visible { outline-offset: 1px; border-radius: 0; }
 .chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
 .chart-head h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--chart-title, 13px); }
 /* A dark theme (docs/spec.md 5.6): the charts on the workbook's dark background, in either mode. */

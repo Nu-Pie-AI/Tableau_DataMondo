@@ -102,6 +102,10 @@ _CHART = {
             "type": "string",
             "description": 'The data file (data source) it uses, like "s2". Left out: "s1".',
         },
+        "page": {
+            "type": ["string", "null"],
+            "description": 'The page it goes on, like "p2". Left out: the first page.',
+        },
         "title": {"type": "string", "description": f"At most {MAX_TITLE} characters."},
         "type": {"type": "string", "enum": list(CHART_TYPES)},
         "x": {
@@ -239,6 +243,10 @@ EDIT_TOOL = Tool(
                                 "move_chart",
                                 "resize_chart",
                                 "set_source",
+                                "add_page",
+                                "rename_page",
+                                "remove_page",
+                                "set_page",
                             ],
                         },  # fmt: skip
                         "chart_id": {"type": ["string", "null"]},
@@ -256,6 +264,8 @@ EDIT_TOOL = Tool(
                         "title": {"type": "string"},
                         "position": _POSITION,
                         "source": {"type": "string"},
+                        "page_id": {"type": "string"},
+                        "name": {"type": "string"},
                     },
                     "required": ["op"],
                 },
@@ -274,6 +284,10 @@ EDIT_OPS_GUIDE = """Operations (each an object with "op"):
 - set_title {chart_id, title}; chart_id null renames the dashboard
 - move_chart / resize_chart {chart_id, position: {col, row, w, h}}
 - set_source {chart_id, source}: the chart uses another data file (its fields must be there)
+- add_page {name}; rename_page {page_id, name}; remove_page {page_id} (its charts move to the
+  first page); set_page {chart_id, page_id}. Pages are the workbook's dashboard tabs ("pages"
+  in the dashboard, "page" on a chart: none means the first page). A new page's id is the
+  next free "p<n>"; add_chart with "page" puts a chart on it. Each page has its own grid.
 
 When the dashboard has several data files ("sources"), each chart and each dashboard filter
 uses one of them, named by its key ("s1", "s2", ...). A new chart or filter names its source;

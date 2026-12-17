@@ -19,6 +19,7 @@ from app.tableau_builder.spec import (
     GRID_COLUMNS,
     MAX_CALCS,
     MAX_CHARTS,
+    MAX_PAGES,
     MAX_TITLE,
     Agg,
     CalcField,
@@ -29,6 +30,7 @@ from app.tableau_builder.spec import (
     FieldFormat,
     FieldSetting,
     Filter,
+    Page,
     Position,
     Sort,
     Spec,
@@ -162,6 +164,34 @@ class RemoveCalc(Op):
     name: str = Field(min_length=1, max_length=MAX_TITLE)
 
 
+class AddPage(Op):
+    """A new, empty workbook page after the others."""
+
+    op: Literal["add_page"]
+    name: str = Field(min_length=1, max_length=40)
+
+
+class RenamePage(Op):
+    op: Literal["rename_page"]
+    page_id: str
+    name: str = Field(min_length=1, max_length=40)
+
+
+class RemovePage(Op):
+    """Removes a page; its charts move to the first remaining page, below its charts."""
+
+    op: Literal["remove_page"]
+    page_id: str
+
+
+class SetPage(Op):
+    """Moves a chart to another page, to the first free spot there."""
+
+    op: Literal["set_page"]
+    chart_id: str
+    page_id: str
+
+
 AnyOp = Annotated[
     AddChart
     | RemoveChart
@@ -178,7 +208,11 @@ AnyOp = Annotated[
     | SetLayout
     | SetFieldOptions
     | AddCalc
-    | RemoveCalc,
+    | RemoveCalc
+    | AddPage
+    | RenamePage
+    | RemovePage
+    | SetPage,
     Field(discriminator="op"),
 ]
 OPS = TypeAdapter(list[AnyOp])
@@ -190,6 +224,8 @@ OP_MODELS: dict[str, tuple[type[Op], ...]] = {
     "set_title": (SetTitle,), "move_chart": (MoveChart,), "resize_chart": (MoveChart,),
     "set_theme": (SetTheme,), "set_layout": (SetLayout,), "set_source": (SetSource,),
     "set_field_options": (SetFieldOptions,), "add_calc": (AddCalc,), "remove_calc": (RemoveCalc,),
+    "add_page": (AddPage,), "rename_page": (RenamePage,), "remove_page": (RemovePage,),
+    "set_page": (SetPage,),
 }  # fmt: skip
 
 
@@ -388,7 +424,10 @@ def _overlap(a: Position, b: Position) -> bool:
     )
 
 
-def check_layout(charts: list[Chart]) -> list[str]:
+def check_layout(charts: list[Chart], spec: Spec | None = None) -> list[str]:
+    """Every chart has a place, inside the grid, and none overlaps another on its page."""
+    if spec is not None:
+        return [p for page in spec.page_list() for p in check_layout(spec.charts_on(page.id))]
     problems: list[str] = []
     for chart in charts:
         p = chart.position
@@ -432,7 +471,14 @@ def check_spec(spec: Spec, profiles: dict[str, Any]) -> list[str]:
             problems.append(f"filters[{index}]: there is no data source {f.source!r}")
             continue
         problems += check_filter(f, by_source[f.source], f"filters[{index}]")
-    problems += check_layout(spec.charts)
+    page_ids = [p.id for p in spec.pages]
+    if len(set(page_ids)) != len(page_ids):
+        problems.append("page ids must be unique")
+    known = {p.id for p in spec.page_list()}
+    for chart in spec.charts:
+        if chart.page is not None and chart.page not in known:
+            problems.append(f"{chart.id}: there is no page {chart.page!r}")
+    problems += check_layout(spec.charts, spec)
     return problems
 
 
@@ -509,9 +555,11 @@ def _apply_one(
         chart.id = _next_id("c", [c.id for c in spec.charts])
         for f in chart.filters:
             f.id = _next_id("f", _all_filter_ids(spec) + [g.id for g in chart.filters if g.id])
+        if chart.page is not None and chart.page not in {p.id for p in spec.page_list()}:
+            return [f"{where}: there is no page {chart.page!r}"]
         if chart.position is None:
             w, h = default_size(chart.type)
-            chart.position = place(spec.charts, w, h)
+            chart.position = place(spec.charts_on(spec.page_of(chart)), w, h)
         spec.charts.append(chart)
     elif isinstance(op, RemoveChart):
         if chart_of(op.chart_id):
@@ -595,13 +643,16 @@ def _apply_one(
         if (op.layout is None) == (op.boxes is None):
             problems.append(f"{where}: give a layout or boxes")
         else:
-            placed = (
-                layouts.arrange(spec.charts, op.layout)
-                if op.layout is not None
-                else layouts.fill(spec.charts, op.boxes or [])
-            )
-            for chart in spec.charts:
-                chart.position = placed[chart.id]
+            # Each page gets the layout on its own.
+            for page in spec.page_list():
+                charts = spec.charts_on(page.id)
+                placed = (
+                    layouts.arrange(charts, op.layout)
+                    if op.layout is not None
+                    else layouts.fill(charts, op.boxes or [])
+                )
+                for chart in charts:
+                    chart.position = placed[chart.id]
     elif isinstance(op, SetFieldOptions):
         problems += _set_field_options(spec, op, by_source, where)
     elif isinstance(op, AddCalc):
@@ -612,7 +663,60 @@ def _apply_one(
         if len(spec.calcs) == before:
             problems.append(f"{where}: there is no calculated field {op.name!r}")
         spec.fields = [f for f in spec.fields if not (f.source == op.source and f.field == op.name)]
+    elif isinstance(op, AddPage | RenamePage | RemovePage | SetPage):
+        problems += _page_op(spec, op, where)
     return problems
+
+
+def _page_op(spec: Spec, op: Any, where: str) -> list[str]:
+    spec.pages = spec.page_list()  # the implicit first page becomes real
+    ids = [p.id for p in spec.pages]
+    name = " ".join(getattr(op, "name", "").split())
+    if isinstance(op, AddPage | RenamePage):
+        if not name:
+            return [f"{where}: a page needs a name"]
+        others = [
+            p.name.lower()
+            for p in spec.pages
+            if not (isinstance(op, RenamePage) and p.id == op.page_id)
+        ]
+        if name.lower() in others:
+            return [f"{where}: there is already a page called {name!r}"]
+    if isinstance(op, AddPage):
+        if len(spec.pages) >= MAX_PAGES:
+            return [f"{where}: a workbook has at most {MAX_PAGES} pages"]
+        spec.pages.append(Page(id=_next_id("p", ids), name=name))
+        return []
+    page_id = op.page_id
+    if page_id not in ids:
+        return [f"{where}: there is no page {page_id!r}"]
+    if isinstance(op, RenamePage):
+        next(p for p in spec.pages if p.id == page_id).name = name
+        return []
+    if isinstance(op, RemovePage):
+        if len(spec.pages) == 1:
+            return [f"{where}: a workbook keeps at least one page"]
+        moving = spec.charts_on(page_id)
+        spec.pages = [p for p in spec.pages if p.id != page_id]
+        first = spec.pages[0].id
+        _move(spec, moving, first)
+    else:
+        chart = spec.chart(op.chart_id)
+        if chart is None:
+            return [f"{where}: there is no chart {op.chart_id!r}"]
+        if spec.page_of(chart) != page_id:
+            _move(spec, [chart], page_id)
+    return []
+
+
+def _move(spec: Spec, charts: list[Chart], page_id: str) -> None:
+    """Puts ``charts`` on a page, each at the first free spot for its size."""
+    for chart in charts:
+        size = chart.position
+        chart.page = page_id
+        chart.position = None
+        w, h = (size.w, size.h) if size else default_size(chart.type)
+        chart.position = place([c for c in spec.charts_on(page_id) if c is not chart], w, h)
 
 
 def _set_field_options(

@@ -128,6 +128,8 @@ class Chart(Strict):
     sort: Sort | None = None
     filters: list[Filter] = Field(default_factory=list, max_length=10)
     position: Position | None = None
+    # The workbook page it sits on (docs/spec.md section 5.7); none means the first page.
+    page: str | None = Field(default=None, pattern=r"^p[0-9]{1,2}$")
 
 
 FieldFormat = Literal["integer", "decimal", "percent"]
@@ -195,6 +197,18 @@ def ramp_of(theme: Theme) -> tuple[str, str]:
     )
 
 
+MAX_PAGES = 8
+FIRST_PAGE = "p1"
+FIRST_PAGE_NAME = "Overview"
+
+
+class Page(Strict):
+    """A workbook page: one dashboard tab in Tableau, with its own grid of charts."""
+
+    id: str = Field(pattern=r"^p[0-9]{1,2}$")
+    name: str = Field(min_length=1, max_length=40)
+
+
 class Spec(Strict):
     spec_version: Literal[1] = 1
     title: str = Field(min_length=1, max_length=MAX_TITLE)
@@ -205,9 +219,20 @@ class Spec(Strict):
     theme: Theme = Field(default_factory=Theme)
     fields: list[FieldSetting] = Field(default_factory=list, max_length=MAX_FIELD_SETTINGS)
     calcs: list[CalcField] = Field(default_factory=list, max_length=MAX_CALCS)
+    # Empty: one page, "Overview". Charts without a page are on the first one.
+    pages: list[Page] = Field(default_factory=list, max_length=MAX_PAGES)
 
     def chart(self, chart_id: str) -> Chart | None:
         return next((c for c in self.charts if c.id == chart_id), None)
+
+    def page_list(self) -> list[Page]:
+        return self.pages or [Page(id=FIRST_PAGE, name=FIRST_PAGE_NAME)]
+
+    def page_of(self, chart: Chart) -> str:
+        return chart.page or self.page_list()[0].id
+
+    def charts_on(self, page_id: str) -> list[Chart]:
+        return [c for c in self.charts if self.page_of(c) == page_id]
 
 
 def as_profiles(profiles: dict[str, Any]) -> dict[str, dict[str, Any]]:

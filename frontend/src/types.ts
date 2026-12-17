@@ -72,7 +72,12 @@ export type Chart = {
   sort: { by: "x" | "y"; dir: "asc" | "desc" } | null
   filters: Filter[]
   position: Position | null
+  /** The workbook page it sits on (docs/spec.md section 5.7); none means the first page. */
+  page?: string | null
 }
+
+/** A workbook page: one dashboard tab in Tableau, with its own grid. */
+export type Page = { id: string; name: string }
 
 export type Spec = {
   spec_version: 1
@@ -84,6 +89,8 @@ export type Spec = {
   theme: Theme
   fields?: FieldSetting[]
   calcs?: CalcField[]
+  /** Empty or missing: one page, "Overview". */
+  pages?: Page[]
 }
 
 export type Dataset = {

@@ -21,7 +21,8 @@ import { filesProblem } from "./components/DropZone"
 import { DesignPanel } from "./components/DesignPanel"
 import { HistoryPanel } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
-import { GRID_GAP_PX, describeFilter, pageStarts, sourceOf, suggestions } from "./logic"
+import { GRID_GAP_PX, chartsOn, pageList, pageOf, pageStarts, sourceOf, suggestions } from "./logic"
+import { PageBar } from "./components/PageBar"
 import { TITLE_SIZES, type Design, type ChartData, type ChatMessage, type Dashboard, type DashboardSummary, type Explanation, type Op } from "./types"
 
 type Load<T> = { data?: T; error?: Error; loading: boolean; reload: () => void }
@@ -280,6 +281,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
   const [data, setData] = useState<{ version: number; charts: ChartData }>()
   const [dataError, setDataError] = useState<string>()
   const [selected, setSelected] = useState<string | null>(null)
+  const [pageId, setPageId] = useState<string>("p1")
   const [clicked, setClicked] = useState<unknown>(undefined)
   const [busy, setBusy] = useState(false)
   const [chatBusy, setChatBusy] = useState(false)
@@ -507,7 +509,11 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
       resizer={<Resizer size={dataWidth} edge="right" label="Data pane width" />}
     />
   )
-  const rows = Math.max(1, ...spec.charts.map((c) => (c.position ? c.position.row + c.position.h : 1)))
+  const pages = pageList(spec)
+  const page = pages.find((p) => p.id === pageId) ?? pages[0]
+  const onPage = chartsOn(spec, page.id)
+  const rows = Math.max(1, ...onPage.map((c) => (c.position ? c.position.row + c.position.h : 1)))
+  const tabName = spec.pages?.length ? page.name : spec.title
   const shared = dashboard.sharing && (dashboard.sharing.org || dashboard.sharing.people.length > 0)
 
   return (
@@ -532,9 +538,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
           )}
           <span className="muted small meta">
             {sources.length > 1 ? (
-              <>
-                {dataset.file_name} and {sources.length - 1} more file{sources.length > 2 ? "s" : ""}
-              </>
+              <>{sources.length} linked files</>
             ) : (
               <>
                 {dataset.file_name}
@@ -542,7 +546,12 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
               </>
             )}
             {!editable && ` · by ${dashboard.owner.name}`}
-            {editable && <span className="saved">{busy ? " · Saving…" : " · Saved"}</span>}
+            {editable && (
+              <span className={`saved${busy ? " saving" : ""}`}>
+                {" · "}
+                {busy ? "Saving…" : (<><Icon name="check" size={12} /> Saved</>)}
+              </span>
+            )}
           </span>
         </div>
         <div className="actions">
@@ -603,6 +612,9 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
           </button>
         </div>
       )}
+      {pane !== "full" && (
+        <PageBar spec={spec} sources={sources} editable={editable} busy={busy} active={page.id} onActive={(id) => (setPageId(id), setSelected(null))} onOps={edit} />
+      )}
       {pane === "full" ? (
         dataPane("full")
       ) : (
@@ -626,21 +638,12 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
               </button>
             </p>
           )}
-          {spec.filters.length > 0 && (
-            <ul className="dash-filters" aria-label="Dashboard filters">
-              {spec.filters.map((f) => (
-                <li key={f.id}>
-                  {describeFilter(f)}
-                  {editable && (
-                    <button type="button" className="btn btn-quiet small" disabled={busy} onClick={() => edit([{ op: "remove_filter", scope: "dashboard", filter_id: f.id }])}>
-                      Remove
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          <Findings api={api} dashboardId={dashboard.id} version={dashboard.version} model={model} onPick={(id) => (setClicked(undefined), setSelected(id))} onSpent={spent} />
+          <Findings api={api} dashboardId={dashboard.id} version={dashboard.version} model={model} onPick={(id) => {
+              setClicked(undefined)
+              setSelected(id)
+              const c = spec.charts.find((x) => x.id === id)
+              if (c) setPageId(pageOf(spec, c))
+            }} onSpent={spent} />
           {dataError && (
             <p className="error" role="alert">
               {dataError}
@@ -650,17 +653,22 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
             className={`grid${spec.theme.background === "dark" ? " theme-dark" : ""}`}
             style={{ gridTemplateRows: `repeat(${rows}, ${spec.grid.row_height}px)`, ["--chart-title" as string]: `${TITLE_SIZES[spec.theme.font_size] + 2}px` }}
           >
-            {pageStarts(spec).map((row, i) => (
+            {onPage.length === 0 && (
+              <p className="empty-page muted">
+                This page is empty. Ask the assistant to add charts here, or move a chart here from its settings.
+              </p>
+            )}
+            {pageStarts({ charts: onPage, grid: spec.grid }).map((row, i) => (
               <div
                 key={`page-${row}`}
                 className="page-break"
                 style={{ top: row * (spec.grid.row_height + GRID_GAP_PX) - GRID_GAP_PX / 2 }}
-                title="The Tableau workbook puts the charts below on their own dashboard tab, so none is squeezed."
+                title="This page is taller than one screen: the Tableau workbook puts the charts below on their own dashboard tab, so none is squeezed."
               >
-                <span>Tableau page {i + 2}</span>
+                <span>Tableau tab: {tabName} ({i + 2})</span>
               </div>
             ))}
-            {spec.charts.map((c) => (
+            {onPage.map((c) => (
               <ChartCard
                 key={c.id}
                 chart={c}
@@ -720,7 +728,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
               />
             )}
             {shownRight === "chart" && chart && (
-              <ChartMenu chart={chart} theme={spec.theme} profile={sourceOf(dashboard, chart).profile} sources={sources} clicked={clicked} busy={busy} onOps={edit} onClose={() => (setSelected(null), backToChat())} />
+              <ChartMenu chart={chart} theme={spec.theme} pages={pages} profile={sourceOf(dashboard, chart).profile} sources={sources} clicked={clicked} busy={busy} onOps={edit} onClose={() => (setSelected(null), backToChat())} />
             )}
             {shownRight === "usage" && <UsagePanel api={api} dashboardId={dashboard.id} tick={usageTick} onClose={backToChat} />}
             {shownRight === "design" && <DesignPanel api={api} dashboard={dashboard} busy={busy} onOps={edit} onClose={backToChat} />}

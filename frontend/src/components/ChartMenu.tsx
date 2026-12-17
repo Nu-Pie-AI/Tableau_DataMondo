@@ -5,7 +5,7 @@ import type { ReactNode } from "react"
 import { FieldMark, roleOf } from "./FieldMark"
 import { Icon } from "./Icon"
 import { AGG_LABEL, aggsFor, colorFields, describeFilter, moveToSource, needsColorField, TYPE_LABEL, typesFor, xFields, yFields, changeType } from "../logic"
-import { DATE_PARTS, paletteOf, type Chart, type Column, type Op, type Profile, type Source, type Theme } from "../types"
+import { DATE_PARTS, paletteOf, type Chart, type Column, type Op, type Page, type Profile, type Source, type Theme } from "../types"
 
 type Props = {
   /** The dashboard's theme: the colors a chart can take. */
@@ -14,6 +14,8 @@ type Props = {
   profile: Profile
   /** The dashboard's data files; with more than one, the chart can move to another. */
   sources?: Source[]
+  /** The workbook's pages; with more than one, the chart can move to another. */
+  pages?: Page[]
   clicked: unknown
   busy: boolean
   onOps: (ops: Op[]) => void
@@ -39,7 +41,7 @@ function Pill({ column, children }: { column: Column | undefined; children: Reac
   )
 }
 
-export function ChartMenu({ chart, profile, sources = [], clicked, busy, onOps, onClose, theme }: Props) {
+export function ChartMenu({ chart, profile, sources = [], pages, clicked, busy, onOps, onClose, theme }: Props) {
   const cols = new Map(profile.columns.map((c) => [c.name, c]))
   const x = chart.x ? cols.get(chart.x.field) : undefined
   const y = cols.get(chart.y.field)
@@ -79,6 +81,15 @@ export function ChartMenu({ chart, profile, sources = [], clicked, busy, onOps, 
             >
               {sources.map((s) => (
                 <option key={s.key} value={s.key}>{s.file_name}</option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        {pages && pages.length > 1 && (
+          <Field label="Page">
+            <Select value={chart.page || pages[0].id} onChange={(e) => onOps([{ op: "set_page", chart_id: id, page_id: e.target.value }])}>
+              {pages.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
               ))}
             </Select>
           </Field>

@@ -802,12 +802,22 @@ def build_twb(
     }  # fmt: skip
     dashboards = _sub(root, "dashboards")
     taken = set(names.values())
-    first = sheet_name(spec.title, taken)
-    page_specs = [_page_spec(spec, start, end) for start, end in pages(spec)]
+    # One Tableau dashboard tab per page (named after it; a single unnamed page keeps the
+    # dashboard's title), and a tall page is split again so no chart is squeezed. An empty
+    # page has nothing to show and is left out.
+    page_specs: list[Spec] = []
     titles: list[str] = []
-    for n, page in enumerate(page_specs, start=1):
-        title = first if n == 1 else sheet_name(f"{spec.title} ({n})", taken | set(titles))
-        titles.append(_dashboard(dashboards, page, names, legends, title))
+    for page in spec.page_list():
+        on_page = spec.model_copy(update={"charts": spec.charts_on(page.id)})
+        if not on_page.charts:
+            continue
+        base = page.name if spec.pages else spec.title
+        for n, (start, end) in enumerate(pages(on_page), start=1):
+            wanted = base if n == 1 else f"{base} ({n})"
+            title = sheet_name(wanted, taken | set(titles))
+            part = _page_spec(on_page, start, end)
+            page_specs.append(part)
+            titles.append(_dashboard(dashboards, part, names, legends, title))
     dashboard = titles[0]
 
     windows = _sub(root, "windows", {"source-height": 30})

@@ -822,3 +822,33 @@ describe("dropdowns", () => {
     for (const f of files) if (!String(f).endsWith("Select.tsx")) expect(readFileSync(f, "utf8")).not.toMatch(/<select\b/)
   })
 })
+
+describe("pages and filters", () => {
+  test("a dashboard has one Overview page until it gets more", async () => {
+    const { pageList, pageOf, chartsOn } = await import("./logic")
+    expect(pageList({})).toEqual([{ id: "p1", name: "Overview" }])
+    const pages = [{ id: "p1", name: "Summary" }, { id: "p3", name: "Detail" }]
+    const charts = [{ page: null }, { page: "p3" }, {}]
+    expect(charts.map((c) => pageOf({ pages }, c))).toEqual(["p1", "p3", "p1"])
+    expect(chartsOn({ pages, charts }, "p3")).toHaveLength(1)
+  })
+
+  test("a new page gets the next id and a free name", async () => {
+    const { nextPage } = await import("./components/PageBar")
+    expect(nextPage({})).toEqual({ id: "p2", name: "Page 2" })
+    expect(nextPage({ pages: [{ id: "p1", name: "Overview" }, { id: "p4", name: "Page 3" }] })).toEqual({ id: "p5", name: "Page 4" })
+  })
+
+  test("the bar shows the tabs, the filters and their buttons", async () => {
+    const { PageBar } = await import("./components/PageBar")
+    const spec = { title: "T", pages: [{ id: "p1", name: "Overview" }, { id: "p2", name: "Detail" }], filters: [{ id: "f1", field: "Region", op: "in" as const, values: ["West"] }], charts: [] } as unknown as Spec
+    const html = renderToStaticMarkup(<PageBar spec={spec} sources={[]} editable busy={false} active="p2" onActive={() => {}} onOps={() => {}} />)
+    expect(html).toContain('aria-selected="true" title="Double-click to rename">Detail</button>')
+    expect(html).toContain('aria-label="Remove page Detail"')
+    expect(html).toContain("Region: West")
+    expect(html).toContain("Add filter")
+    const view = renderToStaticMarkup(<PageBar spec={spec} sources={[]} editable={false} busy={false} active="p1" onActive={() => {}} onOps={() => {}} />)
+    expect(view).not.toContain("Add filter")
+    expect(view).not.toContain("Remove page")
+  })
+})

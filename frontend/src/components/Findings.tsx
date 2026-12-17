@@ -59,14 +59,19 @@ export function Findings({ api, dashboardId, version, model, onPick, onSpent }: 
   return (
     <section className="findings" aria-label="Key findings">
       <div className="findings-head">
-        <button type="button" className="link findings-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <Icon name="chevron" size={14} /> Key findings <span className="count">{items.length}</span>
-        </button>
-        {open && (
-          <button type="button" className="btn btn-quiet" disabled={busy} onClick={summarize}>
-            {busy ? "Summarizing…" : summary ? "Summarize again" : "AI summary"}
+        <h2 className="findings-title">
+          <Icon name="sparkle" size={16} /> Key findings <span className="count">{items.length}</span>
+        </h2>
+        <span className="findings-actions">
+          {open && (
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={summarize}>
+              {busy ? "Summarizing…" : summary ? "Summarize again" : "AI summary"}
+            </button>
+          )}
+          <button type="button" className="btn btn-quiet findings-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? "Collapse" : "Show"} <Icon name="chevron" size={14} />
           </button>
-        )}
+        </span>
       </div>
       {open && summary && (
         <p className="summary">

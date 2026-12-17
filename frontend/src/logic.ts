@@ -1,7 +1,7 @@
 // Screen rules without React: what the chart menu offers and the edit operations it sends
 // (docs/spec.md sections 5.2 and 11). The backend checks every operation again.
 
-import { CHART_TYPES, type Agg, type Chart, type ChartType, type Column, type Dashboard, type Op, type Profile, type Source, type Spec, type VersionSource } from "./types"
+import { CHART_TYPES, type Agg, type Chart, type ChartType, type Column, type Dashboard, type Op, type Page, type Profile, type Source, type Spec, type VersionSource } from "./types"
 
 export const TYPE_LABEL: Record<ChartType, string> = {
   bar: "Bars", bar_horizontal: "Horizontal bars", bar_stacked: "Stacked bars", line: "Line", area: "Area",
@@ -200,4 +200,22 @@ export function pageStarts(spec: Pick<Spec, "charts" | "grid">): number[] {
     start = end
   }
   return starts
+}
+
+// ---- Workbook pages (docs/spec.md section 5.7) -----------------------------------------------
+
+export const FIRST_PAGE: Page = { id: "p1", name: "Overview" }
+
+/** The dashboard's pages: its own, or one "Overview". */
+export function pageList(spec: Pick<Spec, "pages">): Page[] {
+  return spec.pages && spec.pages.length ? spec.pages : [FIRST_PAGE]
+}
+
+/** The page a chart sits on: its own, or the first. */
+export function pageOf(spec: Pick<Spec, "pages">, chart: Pick<Chart, "page">): string {
+  return chart.page || pageList(spec)[0].id
+}
+
+export function chartsOn<C extends Pick<Chart, "page">>(spec: Pick<Spec, "pages"> & { charts: C[] }, pageId: string): C[] {
+  return spec.charts.filter((c) => pageOf(spec, c) === pageId)
 }
