@@ -38,7 +38,7 @@ async function start() {
 
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <App api={api} onAgents={() => host.navigate("/agents")} />
+      <App api={api} />
     </StrictMode>,
   )
 }
