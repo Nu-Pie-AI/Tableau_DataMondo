@@ -65,9 +65,9 @@ def good_dashboard(request: MessagesRequest) -> MessagesResponse:
     while len(charts) < 3:
         charts.append({"title": f"Count {len(charts)}", "type": "kpi",
                        "y": {"field": columns[0]["name"], "agg": "count"}})  # fmt: skip
-    return tool_reply(
-        "submit_dashboard", {"title": "AI dashboard", "charts": charts}, model=request.model
-    )
+    amounts = [c["name"] for c in columns if c["type"] == "integer" and not c.get("code")]
+    answer = {"title": "AI dashboard", "charts": charts, "codes": [], "amounts": amounts}
+    return tool_reply("submit_dashboard", answer, model=request.model)
 
 
 def no_change(request: MessagesRequest) -> MessagesResponse:

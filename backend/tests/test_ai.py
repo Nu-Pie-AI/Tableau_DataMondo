@@ -40,7 +40,7 @@ async def test_the_ai_designs_the_first_dashboard(client, as_, platform, db):
 
 async def test_a_wrong_field_goes_back_for_repair(client, as_, platform):
     answers = iter([
-        tool_reply("submit_dashboard", {"title": "Oops", "charts": [
+        tool_reply("submit_dashboard", {"title": "Oops", "amounts": ["Quantity"], "charts": [
             {"title": "A", "type": "kpi", "y": {"field": "Revenue", "agg": "sum"}},
             {"title": "B", "type": "kpi", "y": {"field": "Sales", "agg": "sum"}},
             {"title": "C", "type": "kpi", "y": {"field": "Profit", "agg": "sum"}},
@@ -222,6 +222,7 @@ async def test_each_ai_action_says_what_it_used_and_the_dashboard_adds_it_up(cli
 
 def percent_dashboard(percents):
     return lambda request: tool_reply("submit_dashboard", {"title": "Rates", "percents": percents,
+        "amounts": ["Quantity"],
         "charts": [
             {"title": "Sales", "type": "kpi", "y": {"field": "Sales", "agg": "sum"}},
             {"title": "Discount", "type": "kpi", "y": {"field": "Discount", "agg": "avg"}},
@@ -328,7 +329,8 @@ async def test_a_description_on_the_start_page_shapes_the_first_dashboard(client
 
     def answer(request):
         seen.append(asked(request))
-        return tool_reply("submit_dashboard", {"title": "Sales overview", "charts": [
+        return tool_reply("submit_dashboard", {"title": "Sales overview",
+            "amounts": ["Quantity"], "charts": [
             {"title": "Sales", "type": "kpi", "y": {"field": "Sales", "agg": "sum"}},
             {"title": "By month", "type": "line",
              "x": {"field": "Order Date", "date_part": "month"},
@@ -354,3 +356,35 @@ async def test_a_description_on_the_start_page_shapes_the_first_dashboard(client
     dash = await ask_upload(client, as_("ana"), ask)
     history = (await client.get(f"/dashboards/{dash['id']}/chat", headers=as_("ana"))).json()
     assert history["messages"][-1]["text"] == service.BUILT_WITHOUT_ASK
+
+
+async def test_every_whole_number_column_is_judged_and_number_cards_are_not_repeated(
+    client, as_, platform
+):
+    # The model must say whether each whole-number column is a code or an amount, keep to one
+    # row of distinct number cards, and is sent back until it does.
+    cards = [{"title": f"Sales {i}", "type": "kpi", "y": {"field": "Sales", "agg": "sum"}}
+             for i in range(2)]  # fmt: skip
+    answers = iter([
+        tool_reply("submit_dashboard", {"title": "First", "codes": [], "amounts": [],
+                                        "charts": cards + [cards[0]]}),
+        tool_reply("submit_dashboard", {"title": "Good", "codes": ["Quantity"], "amounts": [],
+            "charts": [
+                {"title": "Sales", "type": "kpi", "y": {"field": "Sales", "agg": "sum"}},
+                {"title": "Profit", "type": "kpi", "y": {"field": "Profit", "agg": "sum"}},
+                {"title": "Orders", "type": "kpi", "y": {"field": "Order ID", "agg": "countd"}},
+                {"title": "By region", "type": "bar", "x": {"field": "Region"},
+                 "y": {"field": "Sales", "agg": "sum"}},
+            ]}),
+    ])  # fmt: skip
+    platform.answer = lambda request: next(answers)
+    dash = await upload(client, as_("ana"))
+    assert dash["title"] == "Good"
+    feedback = platform.requests[1].messages[-1].content
+    assert "not yet judged: 'Quantity'" in feedback
+    assert "repeats another card" in feedback
+    # No layout asked for: the cards share one short row, the chart sits right under them.
+    pos = {c["title"]: c["position"] for c in dash["spec"]["charts"]}
+    assert {p["row"] for t, p in pos.items() if t != "By region"} == {0}
+    assert {p["h"] for t, p in pos.items() if t != "By region"} == {2}
+    assert pos["By region"]["row"] == 2

@@ -176,6 +176,13 @@ CREATE_TOOL = Tool(
                 "or measure it (ids, keys, codes, phone or zip numbers). Adding them up or "
                 "averaging them means nothing; they become categories. Empty when there are none.",
             },
+            "amounts": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Whole-number columns that count or measure something (amounts, "
+                "quantities, scores), so adding them up means something. Every integer column "
+                "goes in exactly one of codes or amounts.",
+            },
             "filters": {
                 "type": "array",
                 "items": _FILTER,
@@ -191,9 +198,11 @@ CREATE_TOOL = Tool(
                 "between 0 and 1. Empty when there are none.",
             },
         },
-        "required": ["title", "charts"],
+        "required": ["title", "charts", "codes", "amounts"],
     },
 )
+
+MAX_FIRST_KPIS = 4  # one row of number cards on a new dashboard
 
 EDIT_TOOL = Tool(
     name="submit_edit",
@@ -330,6 +339,47 @@ def code_problems(profile: dict[str, Any], codes: Any) -> list[str]:
     return problems
 
 
+def judged_problems(profile: dict[str, Any], codes: list[str], amounts: Any) -> list[str]:
+    """Every whole-number column judged: an id or code, or an amount. Left out, the dashboard
+    could add up ids (a total of customer numbers)."""
+    if not isinstance(amounts, list) or not all(isinstance(c, str) for c in amounts):
+        return ["amounts must be a list of column names"]
+    both = sorted(set(codes) & set(amounts))
+    problems = [f"{c!r} is in both codes and amounts; pick one" for c in both]
+    unjudged = [
+        c["name"]
+        for c in profile["columns"]
+        if c["type"] == "integer" and not c.get("code")
+        and c["name"] not in codes and c["name"] not in amounts
+    ]  # fmt: skip
+    if unjudged:
+        names = ", ".join(repr(n) for n in unjudged[:12])
+        problems.append(
+            f"say for each whole-number column whether its values name things (codes) or count "
+            f"or measure something (amounts); not yet judged: {names}"
+        )
+    return problems
+
+
+def kpi_problems(charts: list[Any]) -> list[str]:
+    """A new dashboard's number cards: one row of at most 4, none repeated."""
+    kpis = [c for c in charts if isinstance(c, dict) and c.get("type") == "kpi"]
+    problems = []
+    if len(kpis) > MAX_FIRST_KPIS:
+        problems.append(f"at most {MAX_FIRST_KPIS} kpi cards; keep the ones that matter most")
+    seen: set[Any] = set()
+    titles: set[str] = set()
+    for chart in kpis:
+        y = chart.get("y") if isinstance(chart.get("y"), dict) else {}
+        key = (y.get("field"), y.get("agg"), chart.get("source", "s1"))
+        title = str(chart.get("title", "")).strip().lower()
+        if key in seen or (title and title in titles):
+            problems.append(f"kpi {chart.get('title')!r} repeats another card; drop one")
+        seen.add(key)
+        titles.add(title)
+    return problems
+
+
 def percent_problems(profile: dict[str, Any], percents: Any) -> list[str]:
     """The AI says which columns are fractions; the data must agree: numbers from 0 to 1."""
     if not isinstance(percents, list) or not all(isinstance(c, str) for c in percents):
@@ -362,6 +412,10 @@ def create_step(
         codes = arguments.get("codes") or []
         percents = arguments.get("percents") or []
         problems: list[str] = code_problems(profile, codes) + percent_problems(profile, percents)
+        if not problems:
+            problems += judged_problems(profile, codes, arguments.get("amounts", []))
+        if isinstance(charts, list):
+            problems += kpi_problems(charts)
         if not isinstance(title, str) or not 1 <= len(title.strip()) <= MAX_TITLE:
             problems.append(f"title must have 1 to {MAX_TITLE} characters")
         if not isinstance(charts, list) or not MIN_CHARTS <= len(charts) <= MAX_CHARTS:
@@ -377,6 +431,10 @@ def create_step(
         parsed, problems = ops.parse_ops(raw)
         if problems:
             return None, [p.replace("ops.", "charts.", 1) for p in problems]
+        if not any(isinstance(c, dict) and c.get("position") for c in charts):
+            # No layout asked for: the number cards in one short row, charts two by two, so
+            # the first Tableau page shows charts too.
+            parsed.append(ops.SetLayout(op="set_layout", layout="kpi_grid"))
         marked = with_codes(profile, codes)
         spec, problems = ops.apply(empty_spec(dataset_id, title.strip()), parsed, marked)
         if spec is None:
@@ -393,10 +451,12 @@ def create_step(
             "data: usually one or more kpi cards for the main measures, a trend over the main "
             "date if there is one, and breakdowns by the most useful categories. Give the "
             "dashboard and each chart a short, plain title. Leave positions out unless you "
-            "want a specific layout. List in codes the number columns whose values name things "
-            "(ids, keys, codes) rather than amounts; use those only as categories or with "
-            "count or countd. List in percents the number columns holding a share, rate or "
-            "progress as a fraction from 0 to 1, so they show as percentages."
+            "want a specific layout. Use at most 4 kpi cards, each for a different measure. "
+            "Judge every whole-number column: list in codes those whose values name things "
+            "(ids, keys, codes) rather than amounts, and use them only as categories or with "
+            "count or countd; list the rest in amounts. List in percents the number columns "
+            "holding a share, rate or progress as a fraction from 0 to 1, so they show as "
+            "percentages."
             + (
                 " The person described the dashboard they want in request: build that. Each "
                 "chart and filter it names comes first, with the fields it names (or the "
