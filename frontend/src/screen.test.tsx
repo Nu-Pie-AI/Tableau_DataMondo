@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { AgentError, capturingFetch, createApi, fileName, packFile, PIECE, piecesOf, toAgentError, TOO_LARGE_FOR_DATAMONDO, WORKBOOK_TYPE } from "./api"
 import { addedMessage, formatDate, splitDashboards } from "./App"
-import { Composer, Library, fileExt, fileSize, latest, layoutValue, libraryItems } from "./components/Home"
+import { Composer, Library, fileExt, fileSize, latest, layoutValue, libraryItems, sheets } from "./components/Home"
 import { DesignPanel, brandColors } from "./components/DesignPanel"
 import { initials } from "./components/Avatar"
 import { ChartCard } from "./components/ChartCard"
@@ -689,11 +689,11 @@ describe("the start page's box", () => {
     const props = { busy: false, onBuild: () => {}, onAttached: () => {}, onProblem: () => {}, input: { current: null }, box: { current: null } }
     const empty = renderToStaticMarkup(<Composer {...props} attached={[]} />)
     expect(empty).toContain("Drop data files")
-    expect(empty).toMatch(/<button[^>]*disabled=""[^>]*>Build dashboard/)
+    expect(empty).toMatch(/<button[^>]*disabled=""[^>]*>Build workbook/)
     const one = renderToStaticMarkup(<Composer {...props} attached={[new File(["a,b"], "Region.csv")]} />)
     expect(one).toContain("Region.csv")
     expect(one).toContain("Remove Region.csv")
-    expect(one).not.toMatch(/<button[^>]*disabled=""[^>]*>Build dashboard/)
+    expect(one).not.toMatch(/<button[^>]*disabled=""[^>]*>Build workbook/)
     expect(one).toContain("Sales overview") // a way to start
   })
 
@@ -754,3 +754,45 @@ describe("layouts and themes", () => {
     expect(layoutValue({})).toBe("")
   })
 })
+
+describe("start page", () => {
+  test("the sample file is the same every time and reads as a table", async () => {
+    const { sampleCsv, sampleFile, SAMPLE_NAME } = await import("./sample")
+    expect(sampleCsv()).toBe(sampleCsv())
+    const lines = sampleCsv().trim().split("\n")
+    expect(lines[0]).toBe("Order Date,Region,Category,Product,Quantity,Sales,Profit")
+    expect(lines).toHaveLength(481)
+    expect(lines.every((l) => l.split(",").length === 7)).toBe(true)
+    expect(sampleFile().name).toBe(SAMPLE_NAME)
+  })
+
+  test("the box offers a sample until a file is attached, and Build workbook", () => {
+    const props = { busy: false, onBuild: () => {}, onAttached: () => {}, onProblem: () => {}, input: { current: null }, box: { current: null }, onSample: () => {} }
+    const empty = renderToStaticMarkup(<Composer {...props} attached={[]} />)
+    expect(empty).toContain("Try sample data")
+    expect(empty).toContain("Drop data files here or ")
+    const one = renderToStaticMarkup(<Composer {...props} attached={[new File(["a,b"], "Region.csv")]} />)
+    expect(one).not.toContain("Try sample data")
+    expect(one).toContain("Add more data files here")
+  })
+
+  test("cards: sheets, the actions, sorting", () => {
+    expect(sheets(1)).toBe("1 sheet")
+    expect(sheets(4)).toBe("4 sheets")
+    const cards = [
+      { ...summaryOf("a", "Zeta", "2026-12-01T00:00:00Z") },
+      { ...summaryOf("b", "Alpha", "2026-12-10T00:00:00Z") },
+    ]
+    expect(libraryItems(cards, "all", "", "recent").map((d) => d.id)).toEqual(["b", "a"])
+    expect(libraryItems(cards, "all", "", "oldest").map((d) => d.id)).toEqual(["a", "b"])
+    expect(libraryItems(cards, "all", "", "name").map((d) => d.id)).toEqual(["b", "a"])
+    const html = renderToStaticMarkup(<Library items={cards} othersLabel="Shared with you" onOpen={() => {}} onDownload={() => {}} />)
+    expect(html).toContain("Download Zeta as .twbx")
+    expect(html).toContain(">Open<")
+    expect(html).toContain("Dashboards <span class=\"head-count\">2</span>")
+  })
+})
+
+function summaryOf(id: string, title: string, updated_at: string): DashboardSummary {
+  return { id, title, file_name: "f.csv", updated_at, owner: { user_id: "u", name: "Ana Test" }, mine: true, shared: false, layout: [{ type: "kpi", col: 0, row: 0, w: 3, h: 2 }] }
+}

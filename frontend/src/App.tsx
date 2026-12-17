@@ -8,7 +8,7 @@ import { formatTokens, UsagePanel } from "./components/UsagePanel"
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react"
 import type { Api } from "./api"
 import { AgentError } from "./api"
-import { Avatar } from "./components/Avatar"
+import { Avatar, initials } from "./components/Avatar"
 import { Icon } from "./components/Icon"
 import { ChartCard } from "./components/ChartCard"
 import { DataPane, type PaneMode } from "./components/DataPane"
@@ -46,6 +46,7 @@ export function useLoad<T>(load: () => Promise<T>): Load<T> {
 }
 
 import { formatDate } from "./format"
+import { sampleFile } from "./sample"
 export { formatDate }
 
 const isDark = () => typeof document !== "undefined" && document.documentElement.dataset.colorScheme === "dark"
@@ -88,7 +89,7 @@ export function addedMessage(files: File[], failed: File, why: string): string {
   return `Added ${added === 0 ? "none" : added} of ${files.length} files. ${failed.name} wasn't added: ${why}`
 }
 
-function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen: (d: Dashboard, problem?: string) => void }) {
+function Start({ api, model, onOpen, onAgents }: { api: Api; model: string | null; onOpen: (d: Dashboard, problem?: string) => void; onAgents?: () => void }) {
   const list = useLoad(api.dashboards)
   const me = useLoad(api.me)
   const [busy, setBusy] = useState(false)
@@ -128,6 +129,16 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
     }
   }
 
+  async function downloadCard(d: DashboardSummary) {
+    setError(undefined)
+    try {
+      const file = await api.exportWorkbook(d.id, d.title)
+      saveFile(file.blob, file.name)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
   async function open(id: string) {
     try {
       onOpen(await api.dashboard(id))
@@ -157,52 +168,46 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
       onDragLeave={(e) => e.currentTarget === e.target && setOver(false)}
       onDrop={dropAnywhere}
     >
-      <header className="appbar">
-        <span className="brand">
-          <span className="brand-mark">
-            <Icon name="grid" size={15} />
+      <header className="appbar home-bar">
+        <span className="home-bar-left">
+          {onAgents && (
+            <button type="button" className="btn back-agents" onClick={onAgents}>
+              <Icon name="back" size={14} /> Back to Agents
+            </button>
+          )}
+          <span className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+              <span />
+            </span>
+            Tableau Builder
           </span>
-          Tableau Builder
         </span>
         <span className="appbar-actions">
-          {items.length > 0 && (
-            <a className="btn btn-quiet" href="#dashboards">
-              All dashboards <span className="count">{items.length}</span>
-            </a>
+          {last && (
+            <button type="button" className="resume" onClick={() => open(last.id)} title={`Resume ${last.title}`}>
+              <span className="resume-text">
+                Resume: {last.title} · {formatDate(last.updated_at)}
+              </span>
+              <Icon name="next" size={14} />
+            </button>
           )}
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busy}
-            onClick={() => (box.current?.scrollIntoView({ block: "center" }), input.current?.click())}
-          >
-            <Icon name="plus" size={16} /> New dashboard
-          </button>
+          {me.data?.person.display_name && (
+            <span className="avatar me" title={me.data.person.display_name} aria-label={`Signed in as ${me.data.person.display_name}`}>
+              {initials(me.data.person.display_name)}
+            </span>
+          )}
         </span>
       </header>
       <main className="home">
-        <section className="home-head">
-          <div className="home-title">
-            <p className="home-kicker">TABLEAU BUILDER</p>
-            <h1>Say what you want to see.<br /><span>Get a workbook.</span></h1>
-            <p className="muted">
-              Attach your data, describe the dashboard, and watch the layout come together. Download it as a .twbx when it looks right.
-            </p>
-          </div>
-          {last && (
-            <button type="button" className="continue" onClick={() => open(last.id)}>
-              <span className="continue-mark" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-              </span>
-              <span className="continue-text">
-                <span className="muted small">Continue editing · {formatDate(last.updated_at)}</span>
-                <span className="continue-title">{last.title}</span>
-              </span>
-              <Icon name="next" size={16} />
-            </button>
-          )}
+        <section className="home-hero">
+          <p className="home-kicker">TABLEAU BUILDER</p>
+          <h1>
+            Say what you want to see. <span>Get a workbook.</span>
+          </h1>
+          <p className="home-sub">Attach your data, describe the layout, and export a ready-to-use .twbx workbook.</p>
         </section>
         <Composer
           busy={busy}
@@ -217,6 +222,7 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
           design={design}
           onDesign={setDesign}
           templates={templates.data}
+          onSample={() => (setError(undefined), setAttached([sampleFile()]))}
         />
         {list.error && (
           <p className="error">
@@ -226,7 +232,7 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
             </button>
           </p>
         )}
-        {list.data && <Library items={items} othersLabel={othersTitle} onOpen={open} />}
+        {list.data && <Library items={items} othersLabel={othersTitle} onOpen={open} onDownload={downloadCard} />}
       </main>
     </div>
   )
@@ -755,7 +761,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
   )
 }
 
-export function App({ api }: { api: Api }) {
+export function App({ api, onAgents }: { api: Api; /** Back to DataMondo's agents list. */ onAgents?: () => void }) {
   const [open, setOpen] = useState<Dashboard | null>(null)
   const [problem, setProblem] = useState<string>()
   const models = useLoad(api.models)
@@ -775,7 +781,7 @@ export function App({ api }: { api: Api }) {
           onModel={setModel}
         />
       ) : (
-        <Start api={api} model={model} onOpen={(d, p) => (setProblem(p), setOpen(d))} />
+        <Start api={api} model={model} onAgents={onAgents} onOpen={(d, p) => (setProblem(p), setOpen(d))} />
       )}
     </div>
   )

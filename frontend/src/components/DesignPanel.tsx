@@ -119,7 +119,7 @@ export function DesignPanel({ api, dashboard, busy, onOps, onClose }: Props) {
           ))}
         </div>
         {editable && (
-          <div className="brand">
+          <div className="brand-colors">
             <label className="small" htmlFor="brand-colors">
               Brand colors (2 to 10 hex colors)
             </label>
