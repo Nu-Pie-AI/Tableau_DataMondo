@@ -748,7 +748,7 @@ describe("layouts and themes", () => {
       <Composer busy={false} onBuild={() => {}} attached={[]} onAttached={() => {}} onProblem={() => {}} input={{ current: null }} box={{ current: null }} design={{ boxes: saved.boxes, theme: saved.theme }} onDesign={() => {}} templates={[saved]} />,
     )
     expect(html).toContain('<span class="dd-value">Board pack</span>')
-    expect(html).toContain('<span class="dd-value">Sunset</span>')
+    expect(html).toMatch(/<span class="dd-value">(?:(?!<\/button>).)*Sunset<\/span>/)
     expect(layoutValue({ boxes: saved.boxes }, [saved])).toBe("saved:t1")
     expect(layoutValue({ layout: "report" })).toBe("report")
     expect(layoutValue({})).toBe("")
