@@ -1,5 +1,6 @@
 // The menu next to a selected chart: every choice is one edit, sent with no AI.
 
+import { Select } from "./Select"
 import type { ReactNode } from "react"
 import { FieldMark, roleOf } from "./FieldMark"
 import { Icon } from "./Icon"
@@ -69,7 +70,7 @@ export function ChartMenu({ chart, profile, sources = [], clicked, busy, onOps, 
         </Field>
         {sources.length > 1 && (
           <Field label="Data file">
-            <select
+            <Select
               value={chart.source ?? "s1"}
               onChange={(e) => {
                 const to = sources.find((s) => s.key === e.target.value)
@@ -79,61 +80,61 @@ export function ChartMenu({ chart, profile, sources = [], clicked, busy, onOps, 
               {sources.map((s) => (
                 <option key={s.key} value={s.key}>{s.file_name}</option>
               ))}
-            </select>
+            </Select>
           </Field>
         )}
         <Field label="Type">
-          <select value={chart.type} onChange={(e) => onOps(changeType(chart, e.target.value as Chart["type"], profile))}>
+          <Select value={chart.type} onChange={(e) => onOps(changeType(chart, e.target.value as Chart["type"], profile))}>
             {typesFor(profile).map((t) => (
               <option key={t} value={t}>{TYPE_LABEL[t]}</option>
             ))}
-          </select>
+          </Select>
         </Field>
         {chart.type !== "kpi" && (
           <Field label={chart.type === "heatmap" ? "Columns" : chart.type === "table" ? "Rows" : "X"}>
             <Pill column={x}>
-              <select value={chart.x?.field ?? ""} onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "x", field: e.target.value }])}>
+              <Select value={chart.x?.field ?? ""} onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "x", field: e.target.value }])}>
                 {xFields(profile, chart.type).map((c) => (
                   <option key={c.name} value={c.name}>{c.name}</option>
                 ))}
-              </select>
+              </Select>
             </Pill>
           </Field>
         )}
         {isDateX && chart.type !== "scatter" && (
           <Field label="By">
-            <select value={chart.x?.date_part ?? "month"} onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "x", field: chart.x!.field, date_part: e.target.value }])}>
+            <Select value={chart.x?.date_part ?? "month"} onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "x", field: chart.x!.field, date_part: e.target.value }])}>
               {DATE_PARTS.map((p) => (
                 <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>
               ))}
-            </select>
+            </Select>
           </Field>
         )}
         <Field label="Value">
           <span className="menu-pair">
             <Pill column={y}>
-              <select value={chart.y.field} onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "y", field: e.target.value }])}>
+              <Select value={chart.y.field} onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "y", field: e.target.value }])}>
                 {yFields(profile, chart.type).map((c) => (
                   <option key={c.name} value={c.name}>{c.name}</option>
                 ))}
-              </select>
+              </Select>
             </Pill>
-            <select value={chart.y.agg} aria-label="Aggregation" onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "y", field: chart.y.field, agg: e.target.value }])}>
+            <Select value={chart.y.agg} aria-label="Aggregation" onChange={(e) => onOps([{ op: "set_field", chart_id: id, axis: "y", field: chart.y.field, agg: e.target.value }])}>
               {aggsFor(y, chart.type).map((a) => (
                 <option key={a} value={a}>{AGG_LABEL[a]}</option>
               ))}
-            </select>
+            </Select>
           </span>
         </Field>
         {colors.length > 0 && (
           <Field label={chart.type === "heatmap" ? "Rows" : chart.type === "table" ? "Then by" : "Color by"}>
             <Pill column={chart.color.field ? cols.get(chart.color.field) : undefined}>
-              <select value={chart.color.field ?? ""} onChange={(e) => onOps([{ op: "set_color", chart_id: id, field: e.target.value || null, value: null }])}>
+              <Select value={chart.color.field ?? ""} onChange={(e) => onOps([{ op: "set_color", chart_id: id, field: e.target.value || null, value: null }])}>
                 {!needsColorField(chart.type) && <option value="">None</option>}
                 {colors.map((c) => (
                   <option key={c.name} value={c.name}>{c.name}</option>
                 ))}
-              </select>
+              </Select>
             </Pill>
           </Field>
         )}
@@ -149,7 +150,7 @@ export function ChartMenu({ chart, profile, sources = [], clicked, busy, onOps, 
         )}
         {chart.type !== "kpi" && chart.type !== "scatter" && (
           <Field label="Sort">
-            <select
+            <Select
               value={chart.sort ? `${chart.sort.by}-${chart.sort.dir}` : ""}
               onChange={(e) => {
                 const [by, dir] = e.target.value.split("-")
@@ -161,7 +162,7 @@ export function ChartMenu({ chart, profile, sources = [], clicked, busy, onOps, 
               <option value="y-asc">Smallest first</option>
               <option value="x-asc">A to Z</option>
               <option value="x-desc">Z to A</option>
-            </select>
+            </Select>
           </Field>
         )}
         {chart.filters.length > 0 && (

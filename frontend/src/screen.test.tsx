@@ -206,7 +206,7 @@ describe("chart menu rules", () => {
 
   test("the menu shows the chart's choices and the clicked filter", () => {
     const html = renderToStaticMarkup(<ChartMenu chart={chart()} profile={profile} clicked="West" busy={false} onOps={() => {}} onClose={() => {}} />)
-    expect(html).toContain("Horizontal bars")
+    expect(html).toContain('<span class="dd-value">Bars</span>') // the chosen type
     expect(html).toContain("Filter to West")
     expect(html).toContain("Remove chart")
   })
@@ -304,7 +304,7 @@ describe("start", () => {
     expect(when(new Date(2026, 11, 2, 9, 5).toISOString(), now)).toBe("2 Dec 09:05")
     const picker = renderToStaticMarkup(<ModelPicker models={["dm/a", "dm/b"]} model="dm/b" onModel={() => {}} />)
     expect(picker).toContain('aria-label="AI model"')
-    expect(picker).toContain('<option value="dm/b" selected="">b</option>')
+    expect(picker).toContain('<span class="dd-value">b</span>')
     expect(modelName("gemini/gemini-3.8-flash")).toBe("gemini-3.8-flash")
     expect(initials("Ana Test")).toBe("AT")
     expect(initials("bea")).toBe("B")
@@ -549,7 +549,7 @@ describe("the Data pane", () => {
   test("linking starts on a field both files have", () => {
     const html = renderToStaticMarkup(<LinkForm sources={two} main="s1" busy={false} onLink={async () => {}} onCancel={() => {}} />)
     expect(html).toContain("orders.csv")
-    expect(html).toMatch(/<option value="Region" selected="">Region<\/option>/)
+    expect(html).toContain('aria-label="Field of orders.csv" aria-haspopup="listbox" aria-expanded="false"><span class="dd-value">Region</span>')
     expect(html).toContain("Link files")
   })
 
@@ -747,8 +747,8 @@ describe("layouts and themes", () => {
     const html = renderToStaticMarkup(
       <Composer busy={false} onBuild={() => {}} attached={[]} onAttached={() => {}} onProblem={() => {}} input={{ current: null }} box={{ current: null }} design={{ boxes: saved.boxes, theme: saved.theme }} onDesign={() => {}} templates={[saved]} />,
     )
-    expect(html).toContain("Board pack")
-    expect(html).toContain("Hero chart")
+    expect(html).toContain('<span class="dd-value">Board pack</span>')
+    expect(html).toContain('<span class="dd-value">Sunset</span>')
     expect(layoutValue({ boxes: saved.boxes }, [saved])).toBe("saved:t1")
     expect(layoutValue({ layout: "report" })).toBe("report")
     expect(layoutValue({})).toBe("")
@@ -796,3 +796,29 @@ describe("start page", () => {
 function summaryOf(id: string, title: string, updated_at: string): DashboardSummary {
   return { id, title, file_name: "f.csv", updated_at, owner: { user_id: "u", name: "Ana Test" }, mine: true, shared: false, layout: [{ type: "kpi", col: 0, row: 0, w: 3, h: 2 }] }
 }
+
+describe("dropdowns", () => {
+  test("a dropdown reads its options like a native select, groups included", async () => {
+    const { optionsOf } = await import("./components/Select")
+    const opts = optionsOf(
+      <>
+        <option value="">Auto</option>
+        {false}
+        {["a", "b"].map((v) => (
+          <option key={v} value={v}>{v.toUpperCase()}</option>
+        ))}
+        <optgroup label="Saved">
+          <option value="saved:1">Board pack</option>
+        </optgroup>
+      </>,
+    )
+    expect(opts.map((o) => [o.value, o.text, o.group ?? ""])).toEqual([["", "Auto", ""], ["a", "A", ""], ["b", "B", ""], ["saved:1", "Board pack", "Saved"]])
+  })
+
+  test("no browser list is left on the screen", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs")
+    const dir = new URL("./components/", import.meta.url)
+    const files = [...readdirSync(dir).map((f) => new URL(f, dir)), new URL("./App.tsx", import.meta.url)]
+    for (const f of files) if (!String(f).endsWith("Select.tsx")) expect(readFileSync(f, "utf8")).not.toMatch(/<select\b/)
+  })
+})

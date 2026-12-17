@@ -258,12 +258,8 @@ textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid v
 .link-btn:disabled { cursor: default; opacity: 0.6; }
 .sample-btn { flex: none; font-size: 14px; }
 .start-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 18px 22px; border-top: 1px solid var(--line); }
-.pick { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 30px 0 12px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 14px; cursor: pointer; }
+.pick { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 10px 0 12px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 14px; cursor: pointer; }
 .pick:focus-within { border-color: var(--home-accent); }
-.pick select { field-sizing: content; appearance: none; -webkit-appearance: none; border: 0; padding: 0; margin: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-.pick select:focus { outline: none; }
-.pick > svg { position: absolute; right: 10px; pointer-events: none; color: var(--text); }
-.pick select option { color: var(--text); background: var(--bg); }
 .start-status { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; color: var(--text); }
 .build-btn { height: 34px; padding: 0 16px; gap: 8px; font-size: 14px; border-radius: 6px; background: var(--home-accent); color: #fff; }
 .build-btn:hover:not(:disabled) { background: color-mix(in oklab, var(--home-accent) 88%, #000); }
@@ -854,3 +850,42 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .saved-designs .layout-glyph { height: 32px; }
 .saved-name { display: grid; gap: 4px; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .design-picks select { height: 30px; font-size: 13px; }
+
+/* Dropdowns (components/Select.tsx): the same look on every system. */
+.dd { position: relative; display: inline-flex; min-width: 0; }
+.dd-btn {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-width: 0; height: 32px; padding: 0 8px 0 10px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.dd-btn:hover:not(:disabled) { border-color: color-mix(in oklab, var(--text) 30%, transparent); }
+.dd-btn:focus-visible { outline: none; border-color: var(--focus, var(--signal)); box-shadow: 0 0 0 3px color-mix(in oklab, var(--signal) 18%, transparent); }
+.dd-btn:disabled { cursor: default; opacity: 0.6; }
+.dd-btn > svg { flex: none; color: var(--muted); transition: transform 0.15s; }
+.dd.open .dd-btn > svg { transform: rotate(180deg); }
+.dd-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-field > .dd, .menu-row .dd, .mini-form .dd { width: 100%; }
+/* Inside a labelled chip or pill the dropdown is bare: the chip draws the border. */
+.pick .dd-btn, .model-pill .dd-btn, .field-pill .dd-btn { height: auto; padding: 0; border: 0; background: transparent; box-shadow: none; font-size: inherit; font-weight: inherit; }
+.pick .dd-btn > svg { color: var(--text); }
+.model-pill .dd-btn { font-size: 12px; font-weight: 500; color: inherit; }
+.field-pill .dd { flex: 1 1 auto; }
+.field-pill .dd-btn { height: 30px; padding-left: 2px; font-weight: 500; }
+.dd-menu {
+  position: fixed; z-index: 1000; margin: 0; padding: 4px; list-style: none; overflow-y: auto; max-width: min(360px, calc(100vw - 16px));
+  border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text);
+  box-shadow: 0 12px 32px rgb(16 24 40 / 0.14), 0 2px 6px rgb(16 24 40 / 0.06); font-size: 13.5px; animation: dd-in 0.12s ease-out;
+}
+.dd-menu.up { animation-name: dd-in-up; }
+@keyframes dd-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes dd-in-up { from { opacity: 0; transform: translateY(4px); } }
+.dd-group { padding: 8px 10px 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.dd-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.dd-item.active { background: var(--bg-sunk-2); }
+.dd-item.selected { color: var(--accent-text); font-weight: 600; }
+.dd-item.selected svg { color: var(--signal-strong); }
+.dd-item[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.dd-item-label { overflow: hidden; text-overflow: ellipsis; }
+.dd-item-label { display: inline-flex; align-items: center; gap: 8px; }
+.dd-value .dd-swatches { display: none; }
+.dd-swatches { display: inline-flex; gap: 2px; }
+.dd-swatches span { width: 10px; height: 10px; border-radius: 2px; }

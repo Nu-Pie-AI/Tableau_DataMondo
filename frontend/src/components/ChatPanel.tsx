@@ -1,6 +1,7 @@
 // The chat: messages and a box. With a chart selected, the message is about that chart.
 // The model is one the organization enabled in DataMondo; without a pick, the first one.
 
+import { Select } from "./Select"
 import { Icon } from "./Icon"
 import { describeUsage } from "./UsagePanel"
 import { useEffect, useRef, useState, type FormEvent } from "react"
@@ -114,16 +115,13 @@ export function ChatPanel({ messages, selectedTitle, onClearSelection, busy, onS
 export function ModelPicker({ models, model, onModel }: { models: string[]; model?: string | null; onModel: (m: string) => void }) {
   return (
     <label className="model-pill" title="AI model, from the ones your organization enabled in DataMondo">
-      <select aria-label="AI model" value={model ?? models[0]} disabled={models.length < 2} onChange={(e) => onModel(e.target.value)}>
+      <Select aria-label="AI model" value={model ?? models[0]} disabled={models.length < 2} onChange={(e) => onModel(e.target.value)}>
         {models.map((m) => (
           <option key={m} value={m}>
             {modelName(m)}
           </option>
         ))}
-      </select>
-      <span className="model-caret">
-        <Icon name="chevron" size={12} />
-      </span>
+      </Select>
     </label>
   )
 }

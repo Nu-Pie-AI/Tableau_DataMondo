@@ -2,6 +2,7 @@
 // the dashboard should show; a "Continue editing" link to the latest dashboard; and every
 // dashboard the person can open, as cards with tabs and a search.
 
+import { Select } from "./Select"
 import { useMemo, useState, type DragEvent, type RefObject } from "react"
 import { formatDate } from "../format"
 import { Avatar } from "./Avatar"
@@ -162,7 +163,7 @@ export function Composer({ busy, progress, error, onBuild, attached, onAttached,
             <>
               <label className="pick">
                 <span>Layout:</span>
-                <select
+                <Select
                   aria-label="Layout"
                   disabled={busy}
                   value={layoutValue(design, templates)}
@@ -188,12 +189,11 @@ export function Composer({ busy, progress, error, onBuild, attached, onAttached,
                       ))}
                     </optgroup>
                   )}
-                </select>
-                <Icon name="chevron" size={14} />
+                </Select>
               </label>
               <label className="pick">
                 <span>Palette:</span>
-                <select
+                <Select
                   aria-label="Palette"
                   disabled={busy}
                   value={design.theme && design.theme.palette !== "custom" ? design.theme.palette : design.theme ? "custom" : ""}
@@ -205,12 +205,16 @@ export function Composer({ busy, progress, error, onBuild, attached, onAttached,
                   <option value="">Auto</option>
                   {(Object.keys(THEMES) as ThemeName[]).map((k) => (
                     <option key={k} value={k}>
+                      <span className="dd-swatches" aria-hidden="true">
+                        {THEMES[k].colors.slice(0, 5).map((c, i) => (
+                          <span key={i} style={{ background: c }} />
+                        ))}
+                      </span>
                       {THEMES[k].label}
                     </option>
                   ))}
                   {design.theme?.palette === "custom" && <option value="custom">Saved brand colors</option>}
-                </select>
-                <Icon name="chevron" size={14} />
+                </Select>
               </label>
             </>
           )}
@@ -310,12 +314,11 @@ export function Library({ items, othersLabel, onOpen, onDownload }: LibraryProps
           </div>
           <label className="pick lib-sort">
             <span>Sort:</span>
-            <select aria-label="Sort dashboards" value={sort} onChange={(e) => setSort(e.target.value as LibrarySort)}>
+            <Select aria-label="Sort dashboards" value={sort} onChange={(e) => setSort(e.target.value as LibrarySort)}>
               <option value="recent">Recent</option>
               <option value="name">Name</option>
               <option value="oldest">Oldest</option>
-            </select>
-            <Icon name="chevron" size={14} />
+            </Select>
           </label>
           <label className="lib-search">
             <Icon name="search" size={16} />

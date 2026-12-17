@@ -3,6 +3,7 @@
 // fields, and the file's rows and quality. It docks on the left of the dashboard (resizable),
 // or opens as a full page in its place. Every change is an edit the backend checks.
 
+import { Select } from "./Select"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { Api } from "../api"
 import { ACCEPT, filesProblem } from "./DropZone"
@@ -279,26 +280,26 @@ export function LinkForm({ sources, main, busy, onLink, onCancel }: { sources: S
       <p className="small">
         Every row of <strong>{mainName}</strong> gets the matching row's fields from:
       </p>
-      <select aria-label="File to link" value={other} onChange={(e) => setOther(e.target.value)}>
+      <Select aria-label="File to link" value={other} onChange={(e) => setOther(e.target.value)}>
         {others.map((s) => (
           <option key={s.key} value={s.key}>
             {s.file_name}
           </option>
         ))}
-      </select>
+      </Select>
       {pairs.map(([a, b], i) => (
         <div className="pair" key={i}>
-          <select aria-label={`Field of ${mainName}`} value={a} onChange={(e) => setPairs(pairs.map((p, j) => (j === i ? [e.target.value, p[1]] : p)))}>
+          <Select aria-label={`Field of ${mainName}`} value={a} onChange={(e) => setPairs(pairs.map((p, j) => (j === i ? [e.target.value, p[1]] : p)))}>
             {mainCols.filter((c) => !c.formula).map((c) => (
               <option key={c.name} value={c.name}>{c.name}</option>
             ))}
-          </select>
+          </Select>
           <span className="muted small">=</span>
-          <select aria-label="Field of the other file" value={b} onChange={(e) => setPairs(pairs.map((p, j) => (j === i ? [p[0], e.target.value] : p)))}>
+          <Select aria-label="Field of the other file" value={b} onChange={(e) => setPairs(pairs.map((p, j) => (j === i ? [p[0], e.target.value] : p)))}>
             {otherCols.filter((c) => !c.formula).map((c) => (
               <option key={c.name} value={c.name}>{c.name}</option>
             ))}
-          </select>
+          </Select>
         </div>
       ))}
       {pairs.length < 3 && (
@@ -482,24 +483,24 @@ function FieldMenu(props: Props & { source: Source; column: Column; onEditCalc: 
                 </span>
               </Row>
               <Row label="Adds up as">
-                <select aria-label="Default aggregation" value={c.default_agg ?? "auto"} onChange={(e) => set({ agg: e.target.value })}>
+                <Select aria-label="Default aggregation" value={c.default_agg ?? "auto"} onChange={(e) => set({ agg: e.target.value })}>
                   <option value="auto">Sum (usual)</option>
                   {AGGS.filter((a) => a !== "none" && a !== "sum").map((a) => (
                     <option key={a} value={a}>
                       {AGG_NAME[a]}
                     </option>
                   ))}
-                </select>
+                </Select>
               </Row>
               <Row label="Number format">
-                <select aria-label="Number format" value={c.format ?? "auto"} onChange={(e) => set({ format: e.target.value })}>
+                <Select aria-label="Number format" value={c.format ?? "auto"} onChange={(e) => set({ format: e.target.value })}>
                   <option value="auto">Automatic</option>
                   {(Object.keys(FORMAT_NAME) as FieldFormat[]).map((f) => (
                     <option key={f} value={f}>
                       {FORMAT_NAME[f]}
                     </option>
                   ))}
-                </select>
+                </Select>
               </Row>
             </>
           )}
