@@ -6,7 +6,7 @@
 // JSON) and hands the kit an empty JSON answer in its place.
 
 import { AgentApiError, type AgentApi, type Method } from "@datamondo/agent-kit"
-import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Explanation, Finding, Me, Member, Op, RowsPage, Summary, Usage, UsageReport, Version } from "./types"
+import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Design, DesignTemplate, Explanation, Finding, Me, Member, Op, RowsPage, Summary, Usage, UsageReport, Version } from "./types"
 
 export const SLUG = "tableau-builder"
 const PREFIX = `/api/v1/agents/${SLUG}`
@@ -185,8 +185,8 @@ export function createApi(api: AgentApi, failures: Capture) {
     /** The AI models the organization enabled in DataMondo. */
     models: () => call<{ models: { id: string }[] }>("GET", "/models").then((r) => r.models.map((m) => m.id)),
     /** A new dashboard from a file; ``ask``, the person's description, shapes it. */
-    upload: (file: File, sheet?: string, model?: string | null, onProgress?: (done: number) => void, ask?: string) =>
-      sendFile<{ dashboard: Dashboard }>("/datasets", file, { sheet, model, ask }, onProgress).then((r) => r.dashboard),
+    upload: (file: File, sheet?: string, model?: string | null, onProgress?: (done: number) => void, ask?: string, design?: Design) =>
+      sendFile<{ dashboard: Dashboard }>("/datasets", file, { sheet, model, ask, design: design ? JSON.stringify(design) : undefined }, onProgress).then((r) => r.dashboard),
     /** Another data file for the dashboard, as its own data source; adds a few charts of it. */
     addFile: (id: string, file: File, base: number, onProgress?: (done: number) => void) =>
       sendFile<One>(`${dash(id)}/files`, file, { base_version: String(base) }, onProgress).then((r) => r.dashboard),
@@ -219,6 +219,11 @@ export function createApi(api: AgentApi, failures: Capture) {
       return { blob: file.blob, name: fileName(file.header, title) }
     },
     remove: (id: string) => call<null>("DELETE", dash(id)),
+    /** Layouts and themes saved for the organization (docs/spec.md section 5.6). */
+    templates: () => call<{ templates: DesignTemplate[] }>("GET", "/templates").then((r) => r.templates),
+    saveTemplate: (dashboardId: string, name: string) =>
+      call<{ template: DesignTemplate }>("POST", "/templates", { name, dashboard_id: dashboardId }).then((r) => r.template),
+    deleteTemplate: (id: string) => call<void>("DELETE", `/templates/${encodeURIComponent(id)}`),
     versions: (id: string) => call<{ versions: Version[] }>("GET", `${dash(id)}/versions`).then((r) => r.versions),
     restore: (id: string, version: number, base: number) =>
       call<One>("POST", `${dash(id)}/restore`, { version, base_version: base }).then((r) => r.dashboard),

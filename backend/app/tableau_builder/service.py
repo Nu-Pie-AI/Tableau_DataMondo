@@ -22,7 +22,18 @@ from app.core.ai_step import run_ai_step
 from app.core.config import Settings
 from app.core.exceptions import AppException
 from app.core.models import AiUsage
-from app.tableau_builder import ai, combine, fields, findings, formula, ingest, ops, query, rules
+from app.tableau_builder import (
+    ai,
+    combine,
+    fields,
+    findings,
+    formula,
+    ingest,
+    layouts,
+    ops,
+    query,
+    rules,
+)
 from app.tableau_builder.models import (
     ChatMessage,
     Dashboard,
@@ -30,6 +41,7 @@ from app.tableau_builder.models import (
     DashboardShare,
     DashboardVersion,
     Dataset,
+    DesignTemplate,
     Person,
 )
 from app.tableau_builder.profile import plain, profile_calc, profile_parquet
@@ -383,6 +395,7 @@ async def create_dataset(
     sheet: str | None,
     first_spec: Any = None,
     ask: str | None = None,
+    design: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Read, profile and store an upload, then build its first dashboard.
 
@@ -403,6 +416,15 @@ async def create_dataset(
     except BaseException:
         storage.remove(folder)
         raise
+    if design:
+        # The layout and theme picked on the start page. One that doesn't fit is left out:
+        # the dashboard still opens.
+        parsed, problems = ops.parse_ops(design_ops(design))
+        designed, more = ops.apply(spec, parsed, profile) if not problems else (None, problems)
+        if designed is not None:
+            spec = designed
+        else:
+            log.warning("upload: design left out (%s)", "; ".join((problems or more)[:3]))
 
     now = dt.datetime.now(dt.UTC)
     dataset = new_dataset(viewer, storage, dataset_id, name, folder, read, len(data), profile)
@@ -1510,3 +1532,88 @@ async def stack_files(
         session, viewer, storage, dashboard, dataset, sources, name,
         lambda target: combine.stack(sides, target),
     )  # fmt: skip
+
+
+# ---- Design templates (docs/spec.md section 5.6) -------------------------------------------
+
+MAX_TEMPLATES = 50
+
+
+def template_view(template: DesignTemplate, viewer: Viewer) -> dict[str, Any]:
+    return {
+        "id": str(template.id),
+        "name": template.name,
+        "boxes": template.boxes,
+        "theme": template.theme,
+        "mine": template.created_by == viewer.user_id,
+        "can_delete": template.created_by == viewer.user_id or viewer.is_admin,
+    }
+
+
+async def list_templates(session: AsyncSession, viewer: Viewer) -> list[dict[str, Any]]:
+    rows = await session.scalars(
+        select(DesignTemplate)
+        .where(DesignTemplate.org_id == viewer.org_id)
+        .order_by(DesignTemplate.created_at.desc())
+        .limit(MAX_TEMPLATES)
+    )
+    return [template_view(t, viewer) for t in rows]
+
+
+async def save_template(
+    session: AsyncSession, viewer: Viewer, dashboard_id: uuid.UUID, name: str
+) -> dict[str, Any]:
+    """The dashboard's layout and theme, saved for everyone in the organization to reuse."""
+    name = " ".join(name.split())
+    if not 1 <= len(name) <= 80:
+        raise AppException("template_name", "Give the design a name of 1 to 80 characters.", 422)
+    dashboard, _ = await load(session, viewer, dashboard_id)
+    count = await session.scalar(
+        select(func.count()).select_from(DesignTemplate).where(
+            DesignTemplate.org_id == viewer.org_id
+        )
+    )  # fmt: skip
+    if (count or 0) >= MAX_TEMPLATES:
+        raise AppException(
+            "too_many_templates",
+            f"Your organization has {MAX_TEMPLATES} saved designs. Delete one to save another.",
+            422,
+        )
+    spec = await spec_of(session, dashboard)
+    template = DesignTemplate(
+        org_id=viewer.org_id,
+        created_by=viewer.user_id,
+        name=name,
+        boxes=[b.model_dump() for b in layouts.boxes_of(spec.charts)],
+        theme=spec.theme.model_dump(),
+    )
+    session.add(template)
+    await session.flush()
+    return template_view(template, viewer)
+
+
+async def delete_template(session: AsyncSession, viewer: Viewer, template_id: uuid.UUID) -> None:
+    template = await session.scalar(
+        select(DesignTemplate).where(
+            DesignTemplate.id == template_id, DesignTemplate.org_id == viewer.org_id
+        )
+    )
+    if template is None:
+        raise AppException("template_not_found", "This design isn't saved anymore.", 404)
+    if template.created_by != viewer.user_id and not viewer.is_admin:
+        raise AppException("forbidden", "Only who saved a design, or an admin, can delete it.", 403)
+    await session.delete(template)
+    await session.flush()
+
+
+def design_ops(design: dict[str, Any]) -> list[dict[str, Any]]:
+    """The operations for a design picked on the start page: a built-in layout or a saved
+    one's boxes, and a theme."""
+    out: list[dict[str, Any]] = []
+    if design.get("layout"):
+        out.append({"op": "set_layout", "layout": design["layout"]})
+    elif design.get("boxes"):
+        out.append({"op": "set_layout", "boxes": design["boxes"]})
+    if design.get("theme"):
+        out.append({"op": "set_theme", "theme": design["theme"]})
+    return out

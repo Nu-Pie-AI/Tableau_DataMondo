@@ -81,7 +81,7 @@ export type Spec = {
   grid: { columns: 12; row_height: number }
   filters: Filter[]
   charts: Chart[]
-  theme: { palette: "tableau10"; font_size: "small" | "normal" | "large" }
+  theme: Theme
   fields?: FieldSetting[]
   calcs?: CalcField[]
 }
@@ -165,9 +165,47 @@ export type ChatMessage = { role: "person" | "agent"; text: string; created_at?:
 /** One edit operation (backend/app/tableau_builder/ops.py). */
 export type Op = { op: string } & Record<string, unknown>
 
-export const PALETTE = [
-  "#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f", "#edc948", "#b07aa1", "#ff9da7", "#9c755f", "#bab0ac",
-]
+export type ThemeName = "tableau10" | "colorblind" | "ocean" | "sunset" | "greyscale"
+export type Theme = {
+  palette: ThemeName | "custom"
+  colors?: string[]
+  background?: "light" | "dark"
+  font_size: "small" | "normal" | "large"
+}
+
+// The themes (docs/spec.md section 5.6): the same colors, in the same order, as the workbook's
+// (backend/app/tableau_builder/spec.py PALETTES, RAMPS); backend/tests/test_design.py checks.
+// prettier-ignore
+export const THEMES: Record<ThemeName, { label: string; colors: string[]; ramp: [string, string] }> = {
+  tableau10: { label: "Tableau 10", colors: ["#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f", "#edc948", "#b07aa1", "#ff9da7", "#9c755f", "#bab0ac"], ramp: ["#bce4d8", "#2c5985"] },
+  colorblind: { label: "Colour-blind safe", colors: ["#1170aa", "#fc7d0b", "#a3acb9", "#57606c", "#5fa2ce", "#c85200", "#7b848f", "#a3cce9", "#ffbc79", "#c8d0d9"], ramp: ["#c8d0d9", "#1170aa"] },
+  ocean: { label: "Ocean", colors: ["#0b3c5d", "#1d6fa3", "#3a9fd8", "#2a9d8f", "#5e60ce", "#264653", "#48bfe3", "#8cc8ec", "#80c7b9", "#b5d0e6"], ramp: ["#d4ecf9", "#0b3c5d"] },
+  sunset: { label: "Sunset", colors: ["#d94801", "#7f2704", "#fd8d3c", "#e9c46a", "#bc4749", "#9c6644", "#f4a261", "#e76f51", "#fdbe85", "#f2cc8f"], ramp: ["#feedde", "#7f2704"] },
+  greyscale: { label: "Greyscale", colors: ["#252525", "#636363", "#969696", "#3b3b3b", "#7a7a7a", "#bdbdbd", "#4f4f4f", "#a6a6a6", "#d0d0d0", "#8a8a8a"], ramp: ["#eeeeee", "#252525"] },
+}
+// Background and text per theme background; title size in px (spec.py BACKGROUNDS, TITLE_SIZES).
+// prettier-ignore
+export const BACKGROUNDS = { light: ["#ffffff", "#333333"], dark: ["#1f2329", "#e6e6e6"] } as const
+// prettier-ignore
+export const TITLE_SIZES = { small: 10, normal: 11, large: 14 } as const
+
+export const PALETTE = THEMES.tableau10.colors
+
+/** The colors of a theme, in order (a custom theme: its brand colors). */
+export const paletteOf = (theme?: Theme): string[] =>
+  !theme || theme.palette !== "custom" ? THEMES[(theme?.palette as ThemeName) ?? "tableau10"].colors : (theme.colors ?? []).map((c) => c.toLowerCase())
+
+/** A heat map's color ramp, low to high. */
+export const rampOf = (theme?: Theme): [string, string] =>
+  !theme || theme.palette !== "custom" ? THEMES[(theme?.palette as ThemeName) ?? "tableau10"].ramp : ["#eeeeee", (theme.colors ?? ["#4e79a7"])[0].toLowerCase()]
+
+/** A layout (backend/app/tableau_builder/layouts.py) or a saved design's boxes. */
+export type LayoutName = "kpi_grid" | "hero" | "kpi_side" | "report"
+export const LAYOUTS: Record<LayoutName, string> = { kpi_grid: "KPI row + grid", hero: "Hero chart", kpi_side: "KPIs on the side", report: "Report (stacked)" }
+export type Box = { kind: "kpi" | "chart"; col: number; row: number; w: number; h: number }
+export type DesignTemplate = { id: string; name: string; boxes: Box[]; theme: Theme; mine: boolean; can_delete: boolean }
+/** A design picked on the start page: a layout or a saved one's boxes, and a theme. */
+export type Design = { layout?: LayoutName; boxes?: Box[]; theme?: Theme }
 
 /** "Explain this chart" (docs/spec.md section 7): what it shows and the points that stand out. */
 export type Explanation = {

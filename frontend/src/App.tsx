@@ -18,10 +18,11 @@ import { Composer, Library, latest } from "./components/Home"
 import { ChartMenu } from "./components/ChartMenu"
 import { ChatPanel } from "./components/ChatPanel"
 import { filesProblem } from "./components/DropZone"
+import { DesignPanel } from "./components/DesignPanel"
 import { HistoryPanel } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
 import { GRID_GAP_PX, describeFilter, pageStarts, sourceOf, suggestions } from "./logic"
-import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Explanation, Op } from "./types"
+import { TITLE_SIZES, type Design, type ChartData, type ChatMessage, type Dashboard, type DashboardSummary, type Explanation, type Op } from "./types"
 
 type Load<T> = { data?: T; error?: Error; loading: boolean; reload: () => void }
 
@@ -94,6 +95,8 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
   const [error, setError] = useState<string>()
   const [over, setOver] = useState(false)
   const [attached, setAttached] = useState<File[]>([])
+  const [design, setDesign] = useState<Design>({})
+  const templates = useLoad(api.templates)
   const [progress, setProgress] = useState<string>()
   const input = useRef<HTMLInputElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -111,7 +114,7 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
         const label = files.length > 1 ? `${file.name} (${i + 1} of ${files.length})` : file.name
         setProgress(`Reading ${label}…`)
         const sent = (done: number) => setProgress(done < 1 ? `Sending ${label}: ${Math.round(done * 100)}%` : `Reading ${label}…`)
-        made = made ? await api.addFile(made.id, file, made.version, sent) : await api.upload(file, undefined, model, sent, ask || undefined)
+        made = made ? await api.addFile(made.id, file, made.version, sent) : await api.upload(file, undefined, model, sent, ask || undefined, design.layout || design.boxes || design.theme ? design : undefined)
       }
       onOpen(made!)
     } catch (e) {
@@ -211,6 +214,9 @@ function Start({ api, model, onOpen }: { api: Api; model: string | null; onOpen:
           onProblem={setError}
           input={input}
           box={box}
+          design={design}
+          onDesign={setDesign}
+          templates={templates.data}
         />
         {list.error && (
           <p className="error">
@@ -239,7 +245,7 @@ type EditorProps = {
 }
 
 /** What the right-hand column shows: the assistant, the selected chart's settings, or a view. */
-type Right = "chat" | "chart" | "history" | "share" | "usage"
+type Right = "chat" | "chart" | "history" | "share" | "usage" | "design"
 
 const PANE_KEY = "tableau-builder.data-pane-mode"
 type PaneState = PaneMode | "hidden"
@@ -544,6 +550,9 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
               </button>
             </span>
           )}
+          <button type="button" className="btn btn-quiet" aria-pressed={shownRight === "design"} onClick={() => toggle("design")} title="Layout and colors">
+            <Icon name="grid" /> Design
+          </button>
           <button type="button" className="btn btn-quiet" aria-pressed={shownRight === "history"} onClick={() => toggle("history")}>
             <Icon name="history" /> History
           </button>
@@ -631,7 +640,10 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
               {dataError}
             </p>
           )}
-          <div className="grid" style={{ gridTemplateRows: `repeat(${rows}, ${spec.grid.row_height}px)` }}>
+          <div
+            className={`grid${spec.theme.background === "dark" ? " theme-dark" : ""}`}
+            style={{ gridTemplateRows: `repeat(${rows}, ${spec.grid.row_height}px)`, ["--chart-title" as string]: `${TITLE_SIZES[spec.theme.font_size] + 2}px` }}
+          >
             {pageStarts(spec).map((row, i) => (
               <div
                 key={`page-${row}`}
@@ -649,7 +661,8 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
                 rows={data?.charts[c.id]?.rows}
                 truncated={data?.charts[c.id]?.truncated ?? false}
                 columns={sourceOf(dashboard, c).profile.columns}
-                dark={dark}
+                dark={dark || spec.theme.background === "dark"}
+                theme={spec.theme}
                 selected={c.id === selected}
                 onSelect={() => {
                   if (c.id !== selected) setClicked(undefined)
@@ -701,9 +714,10 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
               />
             )}
             {shownRight === "chart" && chart && (
-              <ChartMenu chart={chart} profile={sourceOf(dashboard, chart).profile} sources={sources} clicked={clicked} busy={busy} onOps={edit} onClose={() => (setSelected(null), backToChat())} />
+              <ChartMenu chart={chart} theme={spec.theme} profile={sourceOf(dashboard, chart).profile} sources={sources} clicked={clicked} busy={busy} onOps={edit} onClose={() => (setSelected(null), backToChat())} />
             )}
             {shownRight === "usage" && <UsagePanel api={api} dashboardId={dashboard.id} tick={usageTick} onClose={backToChat} />}
+            {shownRight === "design" && <DesignPanel api={api} dashboard={dashboard} busy={busy} onOps={edit} onClose={backToChat} />}
             {shownRight === "history" && (
               <HistoryPanel
                 api={api}

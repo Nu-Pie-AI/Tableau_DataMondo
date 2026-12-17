@@ -4,9 +4,11 @@ import type { ReactNode } from "react"
 import { FieldMark, roleOf } from "./FieldMark"
 import { Icon } from "./Icon"
 import { AGG_LABEL, aggsFor, colorFields, describeFilter, moveToSource, needsColorField, TYPE_LABEL, typesFor, xFields, yFields, changeType } from "../logic"
-import { DATE_PARTS, PALETTE, type Chart, type Column, type Op, type Profile, type Source } from "../types"
+import { DATE_PARTS, paletteOf, type Chart, type Column, type Op, type Profile, type Source, type Theme } from "../types"
 
 type Props = {
+  /** The dashboard's theme: the colors a chart can take. */
+  theme?: Theme
   chart: Chart
   profile: Profile
   /** The dashboard's data files; with more than one, the chart can move to another. */
@@ -36,7 +38,7 @@ function Pill({ column, children }: { column: Column | undefined; children: Reac
   )
 }
 
-export function ChartMenu({ chart, profile, sources = [], clicked, busy, onOps, onClose }: Props) {
+export function ChartMenu({ chart, profile, sources = [], clicked, busy, onOps, onClose, theme }: Props) {
   const cols = new Map(profile.columns.map((c) => [c.name, c]))
   const x = chart.x ? cols.get(chart.x.field) : undefined
   const y = cols.get(chart.y.field)
@@ -139,8 +141,8 @@ export function ChartMenu({ chart, profile, sources = [], clicked, busy, onOps, 
           <div className="menu-field">
             <span>Color</span>
             <span className="swatches">
-              {PALETTE.map((hex) => (
-                <button key={hex} type="button" className={`swatch${chart.color.value === hex ? " on" : ""}`} style={{ background: hex }} aria-label={`Color ${hex}`} onClick={() => onOps([{ op: "set_color", chart_id: id, field: null, value: hex }])} />
+              {paletteOf(theme).map((hex, i) => (
+                <button key={`${hex}-${i}`} type="button" className={`swatch${chart.color.value === hex ? " on" : ""}`} style={{ background: hex }} aria-label={`Color ${hex}`} onClick={() => onOps([{ op: "set_color", chart_id: id, field: null, value: hex }])} />
               ))}
             </span>
           </div>

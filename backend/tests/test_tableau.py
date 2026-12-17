@@ -443,7 +443,7 @@ def test_the_heatmap_uses_the_previews_color_ramp(sample):
     ramp = next(e for e in etree.fromstring(xml).iter("encoding") if e.get("attr") == "color")
     assert ramp.get("type") == "custom-interpolated" and ramp.get("field").endswith("sum:Sales:qk]")
     assert tuple(c.text for c in ramp.find("color-palette")) == twb.HEAT_RAMP
-    preview = (Path(__file__).parents[2] / "frontend/src/preview/vegalite.ts").read_text("utf-8")
+    preview = (Path(__file__).parents[2] / "frontend/src/types.ts").read_text("utf-8")  # THEMES
     assert all(color in preview for color in twb.HEAT_RAMP)
 
 

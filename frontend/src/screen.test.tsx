@@ -3,7 +3,8 @@ import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { AgentError, capturingFetch, createApi, fileName, packFile, PIECE, piecesOf, toAgentError, TOO_LARGE_FOR_DATAMONDO, WORKBOOK_TYPE } from "./api"
 import { addedMessage, formatDate, splitDashboards } from "./App"
-import { Composer, Library, fileExt, fileSize, latest, libraryItems } from "./components/Home"
+import { Composer, Library, fileExt, fileSize, latest, layoutValue, libraryItems } from "./components/Home"
+import { DesignPanel, brandColors } from "./components/DesignPanel"
 import { initials } from "./components/Avatar"
 import { ChartCard } from "./components/ChartCard"
 import { ChartMenu } from "./components/ChartMenu"
@@ -17,7 +18,7 @@ import { changeType, describeFilter, describeSource, filterTo, moveToSource, sou
 import { flatScale, formatAs, formatNumber, shownName, toVegaLite, valueFormat, yTitle } from "./preview/vegalite"
 import { LinkForm, StackForm, fieldHint, moveChartsOps, visibleFields } from "./components/DataPane"
 import { chartsThatFit } from "./logic"
-import type { Chart, Column, Dashboard, DashboardSummary, LayoutBox, Profile, Spec } from "./types"
+import { LAYOUTS, THEMES, paletteOf, type Chart, type Column, type Dashboard, type DashboardSummary, type LayoutBox, type Profile, type Spec } from "./types"
 
 const col = (name: string, over: Partial<Column> = {}): Column => ({
   name, type: "text", role: "dimension", nulls: 0, distinct: 4, min: null, max: null, top_values: null, geo: null, ...over,
@@ -704,5 +705,52 @@ describe("the start page's box", () => {
     ]
     expect(latest(items)?.id).toBe("new")
     expect(latest([])).toBeNull()
+  })
+})
+
+const designed = { id: "d", access: { edit: true }, spec: { theme: { palette: "tableau10", font_size: "normal" } } } as unknown as Dashboard
+
+describe("layouts and themes", () => {
+  test("a chart takes its dashboard's theme colors, as the workbook does", () => {
+    const look = { dark: false, width: 400, height: 300, theme: { palette: "ocean" as const, font_size: "normal" as const } }
+    const bars = toVegaLite(chart({ type: "bar_stacked", color: { field: "Category", value: null } }), [], profile.columns, look) as never as {
+      config: { range: { category: string[] }; mark: { color: string } }
+    }
+    expect(bars.config.range.category).toEqual(THEMES.ocean.colors)
+    expect(bars.config.mark.color).toBe(THEMES.ocean.colors[0])
+    const heat = toVegaLite(chart({ type: "heatmap", color: { field: "Category", value: null } }), [], profile.columns, look) as never as {
+      encoding: { color: { scale: { range: string[] } } }
+    }
+    expect(heat.encoding.color.scale.range).toEqual(THEMES.ocean.ramp)
+    expect(paletteOf({ palette: "custom", colors: ["#0B5394", "#f1c232"], font_size: "normal" })).toEqual(["#0b5394", "#f1c232"])
+    expect(paletteOf(undefined)).toEqual(THEMES.tableau10.colors)
+  })
+
+  test("brand colors are read from what was typed, at most 10", () => {
+    expect(brandColors("#0B5394, f1c232 and #6aa84f")).toEqual(["#0b5394", "#f1c232", "#6aa84f"])
+    expect(brandColors("red, blue")).toEqual([])
+    expect(brandColors(Array(12).fill("#123456").join(" "))).toHaveLength(10)
+  })
+
+  test("the Design panel offers every layout and theme, and the saved designs", () => {
+    const html = renderToStaticMarkup(
+      <DesignPanel api={{ templates: async () => [], saveTemplate: async () => { throw new Error() }, deleteTemplate: async () => {} }} dashboard={designed} busy={false} onOps={() => {}} onClose={() => {}} />,
+    )
+    for (const label of Object.values(LAYOUTS)) expect(html).toContain(label)
+    for (const t of Object.values(THEMES)) expect(html).toContain(t.label)
+    expect(html).toContain("Save this design")
+    expect(html).toContain("The Tableau workbook gets the same layout and colors.")
+  })
+
+  test("the start page offers a layout and colors, saved designs among them", () => {
+    const saved = { id: "t1", name: "Board pack", boxes: [{ kind: "kpi" as const, col: 0, row: 0, w: 3, h: 2 }], theme: { palette: "sunset" as const, font_size: "normal" as const }, mine: true, can_delete: true }
+    const html = renderToStaticMarkup(
+      <Composer busy={false} onBuild={() => {}} attached={[]} onAttached={() => {}} onProblem={() => {}} input={{ current: null }} box={{ current: null }} design={{ boxes: saved.boxes, theme: saved.theme }} onDesign={() => {}} templates={[saved]} />,
+    )
+    expect(html).toContain("Board pack")
+    expect(html).toContain("Hero chart")
+    expect(layoutValue({ boxes: saved.boxes }, [saved])).toBe("saved:t1")
+    expect(layoutValue({ layout: "report" })).toBe("report")
+    expect(layoutValue({})).toBe("")
   })
 })

@@ -28,7 +28,17 @@ from typing import Any
 from lxml import etree
 
 from app.tableau_builder import fields, query
-from app.tableau_builder.spec import FIRST_SOURCE, Chart, Filter, Spec
+from app.tableau_builder.spec import (
+    BACKGROUNDS,
+    FIRST_SOURCE,
+    RAMPS,
+    TITLE_SIZES,
+    Chart,
+    Filter,
+    Spec,
+    palette_of,
+    ramp_of,
+)
 
 USER_NS = "http://www.tableausoftware.com/xml/user"
 # Written the way Tableau writes its own workbooks (checked against the Superstore sample that
@@ -96,7 +106,7 @@ PIE_FILL = 0.85
 # The heatmap's color ramp, low to high: Tableau's Blue-Teal ends. Written into the sheet so
 # Tableau doesn't pick its own default; the preview uses the same two colors
 # (frontend/src/preview/vegalite.ts HEAT_RAMP).
-HEAT_RAMP = ("#bce4d8", "#2c5985")
+HEAT_RAMP = RAMPS["tableau10"]  # the default theme's; a sheet uses its theme's (ramp_of)
 # Color legends sit at the right of their chart, as in the preview; this wide, in pixels.
 LEGEND_PX = 140
 # Charts that show a color legend in the preview: a color field, a pie's slices, a heatmap.
@@ -399,6 +409,14 @@ def pie_size(spec: Spec, chart: Chart) -> str:
     return f"{min(max(size, low), high):.2f}"
 
 
+def title_run(spec: Spec) -> dict[str, str]:
+    """A chart title as the preview draws it: bold, the theme's size (and color on dark)."""
+    run = {**TITLE_RUN, "fontsize": str(TITLE_SIZES[spec.theme.font_size])}
+    if spec.theme.background != "light":
+        run["fontcolor"] = BACKGROUNDS[spec.theme.background][1]
+    return run
+
+
 def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: str,
                caption: str, cols: dict[str, dict[str, Any]]) -> str | None:  # fmt: skip
     """Writes the sheet; answers the column its color legend shows, if the preview has one."""
@@ -406,7 +424,7 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     ws = _sub(parent, "worksheet", {"name": name})
     layout = _sub(ws, "layout-options")
     title = _sub(_sub(layout, "title"), "formatted-text")
-    _sub(title, "run", TITLE_RUN, text=chart.title)
+    _sub(title, "run", title_run(spec), text=chart.title)
     table = _sub(ws, "table")
     view = _sub(table, "view")
     _sub(_sub(view, "datasources"), "datasource", {"caption": caption, "name": ds})
@@ -458,24 +476,43 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     view.insert(2 if view.find("mapsources") is not None else 1, deps)
 
     style = _sub(table, "style")
+    if spec.theme.background != "light":
+        # The theme's background and text, as the preview draws them.
+        back, text = BACKGROUNDS[spec.theme.background]
+        rule = _sub(style, "style-rule", {"element": "table"})
+        _sub(rule, "format", {"attr": "background-color", "value": back})
+        rule = _sub(style, "style-rule", {"element": "worksheet"})
+        _sub(rule, "format", {"attr": "color", "value": text})
     if chart.type == "kpi":
         rule = _sub(style, "style-rule", {"element": "cell"})
         _sub(rule, "format", {"attr": "text-align", "value": "center"})
-    if chart.type == "heatmap":
+    if chart.type in ("heatmap", "map"):
+        # A measure on color: the theme's ramp, low to high.
         rule = _sub(style, "style-rule", {"element": "mark"})
         ramp = _sub(rule, "encoding", {"attr": "color", "field": enc["color"][0],
                                        "type": "custom-interpolated"})  # fmt: skip
         palette = _sub(ramp, "color-palette", {"custom": "true", "name": "",
                                                "type": "ordered-sequential"})  # fmt: skip
-        for color in HEAT_RAMP:
+        for color in ramp_of(spec.theme):
+            _sub(palette, "color", text=color)
+    elif enc.get("color"):
+        # A category on color: the theme's palette, in the preview's order (values sorted).
+        rule = _sub(style, "style-rule", {"element": "mark"})
+        coded = _sub(rule, "encoding", {"attr": "color", "field": enc["color"][0],
+                                        "type": "palette"})  # fmt: skip
+        palette = _sub(coded, "color-palette", {"custom": "true", "name": "",
+                                                "type": "regular"})  # fmt: skip
+        for color in palette_of(spec.theme):
             _sub(palette, "color", text=color)
     panes = _sub(table, "panes")
     pane = _sub(panes, "pane", {"selection-relaxation-option": "selection-relaxation-allow"})
     _sub(_sub(pane, "view"), "breakdown", {"value": "auto"})
     _sub(pane, "mark", {"class": MARK[chart.type]})
-    if chart.color.value and "color" not in enc:
+    if "color" not in enc and chart.type not in ("kpi", "table"):
+        # One color: the chart's own, or the theme's first (the preview's default).
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
-        _sub(rule, "format", {"attr": "mark-color", "value": chart.color.value})
+        value = chart.color.value or palette_of(spec.theme)[0]
+        _sub(rule, "format", {"attr": "mark-color", "value": value})
     if enc:
         encodings = _sub(pane, "encodings")
         for channel in ("color", "size", "wedge-size", "text", "lod"):
@@ -690,7 +727,11 @@ def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
                legends: dict[str, str | None], title: str) -> str:  # fmt: skip
     """One page: a dashboard that fills the window, laid out like the grid (see _Tiler)."""
     dash = _sub(parent, "dashboard", {"name": title})
-    _sub(dash, "style")
+    style = _sub(dash, "style")
+    if spec.theme.background != "light":
+        rule = _sub(style, "style-rule", {"element": "table"})
+        _sub(rule, "format", {"attr": "background-color",
+                              "value": BACKGROUNDS[spec.theme.background][0]})  # fmt: skip
     _sub(dash, "size", {"sizing-mode": "automatic"})
     zones = _sub(dash, "zones")
     root = _sub(zones, "zone", {"h": ZONE_SCALE, "id": 1, "type-v2": "layout-basic",

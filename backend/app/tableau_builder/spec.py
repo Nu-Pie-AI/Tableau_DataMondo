@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ChartType = Literal[
     "bar", "bar_horizontal", "bar_stacked", "line", "area", "scatter", "pie", "kpi", "table",
@@ -34,13 +34,43 @@ MAX_SOURCES = 8
 FIRST_SOURCE = "s1"
 SOURCE_KEY = r"^s[1-8]$"
 
-# Tableau 10, the palette Tableau uses by default. The preview and the workbook share it.
+# The themes' palettes (docs/spec.md section 5.6): the preview (frontend/src/types.ts THEMES)
+# and the workbook use the same colors in the same order; tests/test_design.py checks both.
 PALETTES: dict[str, list[str]] = {
+    # Tableau 10, Tableau's default
     "tableau10": [
         "#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f",
         "#edc948", "#b07aa1", "#ff9da7", "#9c755f", "#bab0ac",
     ],
+    # Tableau's Color Blind palette
+    "colorblind": [
+        "#1170aa", "#fc7d0b", "#a3acb9", "#57606c", "#5fa2ce",
+        "#c85200", "#7b848f", "#a3cce9", "#ffbc79", "#c8d0d9",
+    ],
+    "ocean": [
+        "#0b3c5d", "#1d6fa3", "#3a9fd8", "#2a9d8f", "#5e60ce",
+        "#264653", "#48bfe3", "#8cc8ec", "#80c7b9", "#b5d0e6",
+    ],
+    "sunset": [
+        "#d94801", "#7f2704", "#fd8d3c", "#e9c46a", "#bc4749",
+        "#9c6644", "#f4a261", "#e76f51", "#fdbe85", "#f2cc8f",
+    ],
+    "greyscale": [
+        "#252525", "#636363", "#969696", "#3b3b3b", "#7a7a7a",
+        "#bdbdbd", "#4f4f4f", "#a6a6a6", "#d0d0d0", "#8a8a8a",
+    ],
 }  # fmt: skip
+# A heat map's color ramp, low to high, per theme (a custom theme: light grey to its first color).
+RAMPS: dict[str, tuple[str, str]] = {
+    "tableau10": ("#bce4d8", "#2c5985"), "colorblind": ("#c8d0d9", "#1170aa"),
+    "ocean": ("#d4ecf9", "#0b3c5d"), "sunset": ("#feedde", "#7f2704"),
+    "greyscale": ("#eeeeee", "#252525"),
+}  # fmt: skip
+# Background and text per theme background, the same in the preview and the workbook.
+BACKGROUNDS: dict[str, tuple[str, str]] = {"light": ("#ffffff", "#333333"),
+                                           "dark": ("#1f2329", "#e6e6e6")}  # fmt: skip
+TITLE_SIZES: dict[str, int] = {"small": 10, "normal": 11, "large": 14}
+HEX = r"^#[0-9a-fA-F]{6}$"
 
 
 class Strict(BaseModel):
@@ -136,8 +166,33 @@ class Grid(Strict):
 
 
 class Theme(Strict):
-    palette: Literal["tableau10"] = "tableau10"
+    """Chart colors, background and title size (docs/spec.md section 5.6). ``custom`` uses
+    ``colors``, the organization's brand colors."""
+
+    palette: Literal["tableau10", "colorblind", "ocean", "sunset", "greyscale", "custom"] = (
+        "tableau10"
+    )
+    colors: list[Annotated[str, Field(pattern=HEX)]] = Field(default_factory=list, max_length=10)
+    background: Literal["light", "dark"] = "light"
     font_size: Literal["small", "normal", "large"] = "normal"
+
+    @model_validator(mode="after")
+    def _custom_has_colors(self) -> Theme:
+        if self.palette == "custom" and len(self.colors) < 2:
+            raise ValueError("a custom theme needs 2 to 10 colors")
+        return self
+
+
+def palette_of(theme: Theme) -> list[str]:
+    return (
+        [c.lower() for c in theme.colors] if theme.palette == "custom" else PALETTES[theme.palette]
+    )
+
+
+def ramp_of(theme: Theme) -> tuple[str, str]:
+    return (
+        ("#eeeeee", theme.colors[0].lower()) if theme.palette == "custom" else RAMPS[theme.palette]
+    )
 
 
 class Spec(Strict):

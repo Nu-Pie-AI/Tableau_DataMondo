@@ -14,13 +14,12 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from app.tableau_builder import fields, formula
+from app.tableau_builder import fields, formula, layouts
 from app.tableau_builder.spec import (
     GRID_COLUMNS,
     MAX_CALCS,
     MAX_CHARTS,
     MAX_TITLE,
-    PALETTES,
     Agg,
     CalcField,
     Chart,
@@ -37,6 +36,7 @@ from app.tableau_builder.spec import (
     XEncoding,
     YEncoding,
     as_profiles,
+    palette_of,
 )
 
 MAX_COLOR_VALUES = 20
@@ -117,8 +117,19 @@ class SetSource(Op):
 
 
 class SetTheme(Op):
+    """A new theme. Charts with one fixed color keep their place in the palette: the second
+    color of the old palette becomes the second of the new."""
+
     op: Literal["set_theme"]
     theme: Theme
+
+
+class SetLayout(Op):
+    """Moves every chart into a layout: a built-in one, or a saved one's boxes."""
+
+    op: Literal["set_layout"]
+    layout: layouts.Layout | None = None
+    boxes: list[layouts.Box] | None = Field(default=None, max_length=MAX_CHARTS)
 
 
 class SetFieldOptions(Op):
@@ -164,6 +175,7 @@ AnyOp = Annotated[
     | MoveChart
     | SetSource
     | SetTheme
+    | SetLayout
     | SetFieldOptions
     | AddCalc
     | RemoveCalc,
@@ -176,7 +188,7 @@ OP_MODELS: dict[str, tuple[type[Op], ...]] = {
     "set_chart_type": (SetChartType,), "set_field": (SetField,), "set_color": (SetColor,),
     "set_sort": (SetSort,), "add_filter": (AddFilter,), "remove_filter": (RemoveFilter,),
     "set_title": (SetTitle,), "move_chart": (MoveChart,), "resize_chart": (MoveChart,),
-    "set_theme": (SetTheme,), "set_source": (SetSource,),
+    "set_theme": (SetTheme,), "set_layout": (SetLayout,), "set_source": (SetSource,),
     "set_field_options": (SetFieldOptions,), "add_calc": (AddCalc,), "remove_calc": (RemoveCalc,),
 }  # fmt: skip
 
@@ -290,8 +302,6 @@ def check_chart(chart: Chart, cols: dict[str, dict[str, Any]], where: str) -> li
             )
         if chart.x is not None and color["name"] == chart.x.field:
             problems.append(f"{where}: color field is the same as x")
-    if chart.color.value is not None and chart.color.value.lower() not in PALETTES["tableau10"]:
-        problems.append(f"{where}: color value must be one of {', '.join(PALETTES['tableau10'])}")
 
     for index, f in enumerate(chart.filters):
         problems += check_filter(f, cols, f"{where}.filters[{index}]")
@@ -411,6 +421,12 @@ def check_spec(spec: Spec, profiles: dict[str, Any]) -> list[str]:
             problems.append(f"{chart.id}: there is no data source {chart.source!r}")
             continue
         problems += check_chart(chart, by_source[chart.source], chart.id)
+    palette = palette_of(spec.theme)
+    for chart in spec.charts:
+        if chart.color.value is not None and chart.color.value.lower() not in palette:
+            problems.append(
+                f"{chart.id}: color value must be one of the theme's: {', '.join(palette)}"
+            )
     for index, f in enumerate(spec.filters):
         if f.source not in by_source:
             problems.append(f"filters[{index}]: there is no data source {f.source!r}")
@@ -569,7 +585,23 @@ def _apply_one(
             for f in chart.filters:
                 f.source = op.source
     elif isinstance(op, SetTheme):
+        old, new = palette_of(spec.theme), palette_of(op.theme)
+        for chart in spec.charts:
+            value = (chart.color.value or "").lower()
+            if value in old:
+                chart.color.value = new[old.index(value) % len(new)]
         spec.theme = op.theme
+    elif isinstance(op, SetLayout):
+        if (op.layout is None) == (op.boxes is None):
+            problems.append(f"{where}: give a layout or boxes")
+        else:
+            placed = (
+                layouts.arrange(spec.charts, op.layout)
+                if op.layout is not None
+                else layouts.fill(spec.charts, op.boxes or [])
+            )
+            for chart in spec.charts:
+                chart.position = placed[chart.id]
     elif isinstance(op, SetFieldOptions):
         problems += _set_field_options(spec, op, by_source, where)
     elif isinstance(op, AddCalc):

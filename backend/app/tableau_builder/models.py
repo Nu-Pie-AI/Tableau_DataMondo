@@ -149,3 +149,18 @@ class Person(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class DesignTemplate(Base):
+    """A layout and theme someone saved for their organization to reuse (docs/spec.md 5.6):
+    the boxes charts go in and the theme, never titles, fields or data."""
+
+    __tablename__ = "design_templates"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = org_column()
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    boxes: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    theme: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = created_column()

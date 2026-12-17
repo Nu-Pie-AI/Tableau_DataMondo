@@ -476,7 +476,10 @@ button.finding:hover { background: var(--hover); }
 .chart-card.selected { border-color: var(--signal); box-shadow: 0 0 0 1px var(--signal), 0 0 0 5px color-mix(in oklab, var(--signal) 18%, transparent); }
 .chart-card:focus-visible { outline-offset: 1px; border-radius: var(--radius); }
 .chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
-.chart-head h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chart-head h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--chart-title, 13px); }
+/* A dark theme (docs/spec.md 5.6): the charts on the workbook's dark background, in either mode. */
+.grid.theme-dark .chart-card { background: #1f2329; border-color: #2e343c; color: #e6e6e6; }
+.grid.theme-dark .chart-card .muted, .grid.theme-dark .chart-card .small { color: #a1a1aa; }
 .chart-head .small { flex: none; font-size: 11.5px; }
 .vega-box { min-width: 0; min-height: 0; overflow: hidden; }
 .chart-loading { border-radius: var(--radius-sm); background: var(--bg-sunk); }
@@ -825,3 +828,30 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
   .home-title h1 { font-size: 44px; }
   .continue { margin-top: 0; }
 }
+
+/* Design panel (docs/spec.md section 5.6) */
+.design-panel section { display: grid; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.design-panel h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.layout-picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.layout-pick { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.layout-pick:hover:not(:disabled) { border-color: var(--signal); }
+.layout-glyph { width: 100%; height: 44px; display: block; }
+.layout-glyph rect { fill: color-mix(in oklab, var(--text) 16%, var(--bg)); }
+.layout-glyph rect.kpi { fill: color-mix(in oklab, var(--signal) 45%, var(--bg)); }
+.theme-picks { display: grid; gap: 6px; }
+.theme-pick { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.theme-pick[aria-pressed="true"] { border-color: var(--signal); box-shadow: 0 0 0 1px var(--signal); }
+.design-panel .swatches, .saved-name .swatches { gap: 3px; flex-wrap: nowrap; }
+.design-panel .swatches > span, .saved-name .swatches > span { width: 14px; height: 14px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1); }
+.brand { display: grid; gap: 6px; }
+.brand-row { display: flex; gap: 6px; }
+.brand-row input { flex: 1; min-width: 0; }
+.design-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.design-row .segmented { padding: 2px; }
+.design-row .segmented button { height: 26px; padding: 0 10px; font-size: 12px; }
+.design-row .segmented button[aria-pressed="true"] { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgb(16 24 40 / 0.08); }
+.saved-designs { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.saved-designs li { display: grid; grid-template-columns: 56px 1fr auto auto; align-items: center; gap: 8px; }
+.saved-designs .layout-glyph { height: 32px; }
+.saved-name { display: grid; gap: 4px; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.design-picks select { height: 30px; font-size: 13px; }

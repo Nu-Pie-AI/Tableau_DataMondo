@@ -23,7 +23,6 @@ from app.tableau_builder.spec import (
     CHART_TYPES,
     DATE_PARTS,
     MAX_TITLE,
-    PALETTES,
     Chart,
     Spec,
     as_profiles,
@@ -126,7 +125,7 @@ _CHART = {
             "type": "object",
             "properties": {
                 "field": {"type": ["string", "null"]},
-                "value": {"type": ["string", "null"], "enum": [*PALETTES["tableau10"], None]},
+                "value": {"type": ["string", "null"], "pattern": "^#[0-9a-fA-F]{6}$"},
             },
         },
         "sort": {
@@ -153,7 +152,8 @@ CHART_RULES = """Chart rules:
 - heatmap: x is a category (columns), color.field a second category (rows), y aggregated.
 - map: x is a column marked as a place (country or state); y aggregated.
 - A text, date or boolean field on y only takes count or countd.
-- color.field must have at most 20 distinct values; color.value is one palette color.
+- color.field must have at most 20 distinct values; color.value is one of the theme's palette
+  colors (Tableau 10 unless the dashboard's theme says otherwise).
 - Use only column names exactly as listed."""
 
 CREATE_TOOL = Tool(

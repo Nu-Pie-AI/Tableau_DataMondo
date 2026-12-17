@@ -8,7 +8,7 @@ import { Avatar } from "./Avatar"
 import { ACCEPT, MAX_FILES, MAX_MB, filesProblem } from "./DropZone"
 import { Icon } from "./Icon"
 import { Sketch } from "./Sketch"
-import type { DashboardSummary } from "../types"
+import { LAYOUTS, THEMES, type DashboardSummary, type Design, type DesignTemplate, type LayoutName, type ThemeName } from "../types"
 
 /** "CSV", "XLSX": the short type shown on an attached file. */
 export function fileExt(name: string): string {
@@ -41,10 +41,22 @@ type Props = {
   onProblem: (problem: string | undefined) => void
   input: RefObject<HTMLInputElement | null>
   box: RefObject<HTMLTextAreaElement | null>
+  /** The layout and colors picked for the new dashboard (docs/spec.md section 5.6). */
+  design?: Design
+  onDesign?: (design: Design) => void
+  /** The organization's saved designs, offered as layouts. */
+  templates?: DesignTemplate[]
+}
+
+/** The layout picker's value for a design: "", a layout name, or "saved:<id>". */
+export function layoutValue(design: Design | undefined, templates: DesignTemplate[] = []): string {
+  if (design?.layout) return design.layout
+  const saved = design?.boxes && templates.find((t) => t.boxes === design.boxes)
+  return saved ? `saved:${saved.id}` : ""
 }
 
 /** The box: attached files (or a strip to drop them on), the description, Attach and Build. */
-export function Composer({ busy, progress, error, onBuild, attached, onAttached, onProblem, input, box }: Props) {
+export function Composer({ busy, progress, error, onBuild, attached, onAttached, onProblem, input, box, design = {}, onDesign, templates = [] }: Props) {
   const [text, setText] = useState("")
   const [over, setOver] = useState(false)
 
@@ -167,6 +179,60 @@ export function Composer({ busy, progress, error, onBuild, attached, onAttached,
           </button>
         ))}
       </div>
+      {onDesign && (
+        <div className="ideas design-picks">
+          <label className="muted small" htmlFor="start-layout">
+            Layout
+          </label>
+          <select
+            id="start-layout"
+            disabled={busy}
+            value={layoutValue(design, templates)}
+            onChange={(e) => {
+              const v = e.target.value
+              const saved = v.startsWith("saved:") ? templates.find((t) => `saved:${t.id}` === v) : undefined
+              if (saved) onDesign({ boxes: saved.boxes, theme: saved.theme })
+              else onDesign({ theme: design.theme, layout: (v || undefined) as LayoutName | undefined })
+            }}
+          >
+            <option value="">Auto</option>
+            {(Object.keys(LAYOUTS) as LayoutName[]).map((k) => (
+              <option key={k} value={k}>
+                {LAYOUTS[k]}
+              </option>
+            ))}
+            {templates.length > 0 && (
+              <optgroup label="Your organization's designs">
+                {templates.map((t) => (
+                  <option key={t.id} value={`saved:${t.id}`}>
+                    {t.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+          <label className="muted small" htmlFor="start-colors">
+            Colors
+          </label>
+          <select
+            id="start-colors"
+            disabled={busy}
+            value={design.theme && design.theme.palette !== "custom" ? design.theme.palette : design.theme ? "custom" : ""}
+            onChange={(e) => {
+              const v = e.target.value as ThemeName | ""
+              onDesign({ ...design, theme: v ? { palette: v, font_size: "normal" } : undefined })
+            }}
+          >
+            <option value="">Auto</option>
+            {(Object.keys(THEMES) as ThemeName[]).map((k) => (
+              <option key={k} value={k}>
+                {THEMES[k].label}
+              </option>
+            ))}
+            {design.theme?.palette === "custom" && <option value="custom">Saved brand colors</option>}
+          </select>
+        </div>
+      )}
     </section>
   )
 }

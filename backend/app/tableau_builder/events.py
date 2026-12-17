@@ -15,6 +15,7 @@ from app.tableau_builder.models import (
     DashboardShare,
     DashboardVersion,
     Dataset,
+    DesignTemplate,
     Person,
 )
 from app.tableau_builder.storage import Storage
@@ -22,7 +23,7 @@ from app.tableau_builder.storage import Storage
 # Every table with org_id. Children before parents, so foreign keys never block the delete.
 ORG_TABLES = [
     ChatMessage, DashboardVersion, DashboardShare, DashboardFile, Dashboard, Dataset, Person,
-    AiUsage,
+    DesignTemplate, AiUsage,
 ]  # fmt: skip
 
 

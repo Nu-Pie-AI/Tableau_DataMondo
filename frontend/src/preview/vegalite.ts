@@ -3,10 +3,12 @@
 // aggregated by the backend (DuckDB), so Vega-Lite only draws: it never sums anything itself.
 
 import type { TopLevelSpec } from "vega-lite"
-import { PALETTE, type Chart, type Column, type FieldFormat, type Row } from "../types"
+import { paletteOf, rampOf, type Chart, type Column, type FieldFormat, type Row, type Theme } from "../types"
 
 export type Look = {
   dark: boolean
+  /** The dashboard's theme (docs/spec.md section 5.6): its colors, as the workbook's. */
+  theme?: Theme
   width: number
   height: number
   /** Points to mark (from "Explain this chart"): their x values; the others fade. */
@@ -61,17 +63,17 @@ export function config(look: Look) {
   return {
     background: "transparent",
     font: "Inter, ui-sans-serif, system-ui, sans-serif",
-    range: { category: PALETTE },
+    range: { category: paletteOf(look.theme) },
     axis: { labelColor: text, titleColor: text, gridColor: grid, domainColor: grid, tickColor: grid, labelFontSize: 11, titleFontSize: 11, titleFontWeight: 500 },
     legend: { labelColor: text, titleColor: text, labelFontSize: 11, titleFontSize: 11 },
     view: { stroke: null },
-    mark: { color: PALETTE[0] },
+    mark: { color: paletteOf(look.theme)[0] },
   }
 }
 
-/** The heatmap's color ramp, low to high: the same two colors the Tableau sheet carries
- * (backend/app/tableau_builder/tableau/twb.py HEAT_RAMP), so preview and workbook match. */
-export const HEAT_RAMP = ["#bce4d8", "#2c5985"]
+/** The default theme's heat map ramp, low to high; a chart uses its theme's (rampOf), the same
+ * two colors the Tableau sheet carries (backend/tests/test_design.py checks). */
+export const HEAT_RAMP = rampOf()
 
 const isDate = (col: Column | undefined) => col?.type === "date" || col?.type === "datetime"
 
@@ -198,7 +200,7 @@ export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: L
         encoding: {
           x: xEncoding(chart, cols, true),
           y: { field: "color", type: "nominal", title: nm(chart.color.field ?? "") },
-          color: { field: "y", type: "quantitative", title: yTitle(chart, columns), scale: { range: HEAT_RAMP, interpolate: "rgb" } },
+          color: { field: "y", type: "quantitative", title: yTitle(chart, columns), scale: { range: rampOf(look.theme), interpolate: "rgb" } },
           tooltip: tooltip(chart, cols),
         },
       } as TopLevelSpec

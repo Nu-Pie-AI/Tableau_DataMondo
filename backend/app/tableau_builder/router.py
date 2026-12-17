@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 import zlib
 from collections.abc import AsyncIterator
@@ -45,6 +46,11 @@ class SharingBody(BaseModel):
 class RestoreBody(BaseModel):
     version: int = Field(ge=1)
     base_version: int = Field(ge=1)
+
+
+class TemplateBody(BaseModel):
+    name: str = Field(max_length=200)
+    dashboard_id: uuid.UUID
 
 
 class OpsBody(BaseModel):
@@ -173,15 +179,22 @@ async def upload(
     model: str | None = Form(default=None, max_length=120),
     encoding: str | None = Form(default=None, max_length=10),
     ask: str | None = Form(default=None, max_length=service.MAX_ASK),
+    design: str | None = Form(default=None, max_length=20_000),
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
     state = request.app.state
+    try:
+        picked = json.loads(design) if design else None
+    except ValueError:
+        raise AppException("design", "The design couldn't be read. Pick it again.", 422) from None
+    if picked is not None and not isinstance(picked, dict):
+        raise AppException("design", "The design couldn't be read. Pick it again.", 422)
     data, name = await received(state, viewer, file, upload_id, file_name, encoding)
     ask = (ask or "").strip() or None
     first = service.ai_first_spec(session, viewer, state.platform, state.settings, model, ask)
     created = await service.create_dataset(
-        session, viewer, state.storage, data, name, sheet or None, first, ask
+        session, viewer, state.storage, data, name, sheet or None, first, ask, picked
     )
     await service.register(state.platform, viewer, created["dashboard"])
     return created
@@ -531,3 +544,28 @@ async def stack_files(
     return await service.stack_files(
         session, viewer, request.app.state.storage, dashboard_id, [k[:4] for k in body.keys]
     )
+
+
+@router.get("/templates")
+async def templates(
+    viewer: Viewer = Depends(get_viewer), session: AsyncSession = Depends(db)
+) -> dict[str, Any]:
+    return {"templates": await service.list_templates(session, viewer)}
+
+
+@router.post("/templates", status_code=201)
+async def save_template(
+    body: TemplateBody, viewer: Viewer = Depends(get_viewer), session: AsyncSession = Depends(db)
+) -> dict[str, Any]:
+    template = await service.save_template(session, viewer, body.dashboard_id, body.name)
+    return {"template": template}
+
+
+@router.delete("/templates/{template_id}", status_code=204)
+async def delete_template(
+    template_id: uuid.UUID,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> Response:
+    await service.delete_template(session, viewer, template_id)
+    return Response(status_code=204)
