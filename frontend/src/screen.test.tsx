@@ -852,3 +852,22 @@ describe("pages and filters", () => {
     expect(view).not.toContain("Remove page")
   })
 })
+
+describe("selected chart bar", () => {
+  test("shows metric, group by, format and Explain; view-only gets Explain alone", async () => {
+    const { SelectedBar } = await import("./components/SelectedBar")
+    const profile = {
+      rows: 3,
+      columns: [
+        { name: "Region", type: "string", role: "dimension", distinct: 3, nulls: 0, top_values: [] },
+        { name: "Sales", type: "number", role: "measure", distinct: 3, nulls: 0, format: "decimal" },
+      ],
+    } as unknown as Profile
+    const chart = { id: "c1", title: "Sales by region", type: "bar", x: { field: "Region" }, y: { field: "Sales", agg: "sum" }, color: { field: null, value: null }, sort: null, filters: [], position: null } as unknown as Chart
+    const html = renderToStaticMarkup(<SelectedBar chart={chart} profile={profile} source="s1" editable busy={false} onOps={() => {}} onExplain={() => {}} onClose={() => {}} />)
+    for (const text of ["Selected chart", "Sales by region", "Metric", "Group by", "Format", "1,234.56", "Explain"]) expect(html).toContain(text)
+    const view = renderToStaticMarkup(<SelectedBar chart={chart} profile={profile} source="s1" editable={false} busy={false} onOps={() => {}} onExplain={() => {}} onClose={() => {}} />)
+    expect(view).not.toContain("Metric")
+    expect(view).toContain("Explain")
+  })
+})

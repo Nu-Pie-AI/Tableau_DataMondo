@@ -41,6 +41,7 @@ export const LAYOUT_BOXES: Record<LayoutName, Box[]> = {
   hero: [...kpiRow, box(0, 2, 8, 6), box(8, 2, 4, 3), box(8, 5, 4, 3)],
   kpi_side: [kpi(0, 0, 3), kpi(0, 2, 3), kpi(0, 4, 3), box(3, 0, 9, 4), box(3, 4, 9, 4)],
   report: [...kpiRow, box(0, 2, 12, 4), box(0, 6, 12, 4)],
+  executive: [kpi(0, 0, 3), kpi(3, 0, 3), kpi(6, 0, 3), kpi(9, 0, 3), box(0, 2, 4, 4), box(4, 2, 4, 4), box(8, 2, 4, 4), box(0, 6, 4, 4), box(4, 6, 4, 4), box(8, 6, 4, 4)],
 }
 
 export function DesignPanel({ api, dashboard, busy, onOps, onClose }: Props) {
@@ -126,7 +127,7 @@ export function DesignPanel({ api, dashboard, busy, onOps, onClose }: Props) {
             <div className="brand-row">
               <input id="brand-colors" value={brand} placeholder="#0b5394, #f1c232, #6aa84f" onChange={(e) => setBrand(e.target.value)} />
               <button type="button" className="btn" disabled={busy || colors.length < 2} onClick={() => setTheme({ palette: "custom", colors })}>
-                Use
+                Apply
               </button>
             </div>
             {colors.length > 0 && (
@@ -139,7 +140,7 @@ export function DesignPanel({ api, dashboard, busy, onOps, onClose }: Props) {
           </div>
         )}
         <div className="design-row">
-          <span className="small">Background</span>
+          <span className="small">Surface</span>
           <div className="segmented" role="group" aria-label="Background">
             {(["light", "dark"] as const).map((b) => (
               <button key={b} type="button" aria-pressed={(theme.background ?? "light") === b} disabled={busy || !editable} onClick={() => setTheme({ background: b })}>
@@ -149,11 +150,11 @@ export function DesignPanel({ api, dashboard, busy, onOps, onClose }: Props) {
           </div>
         </div>
         <div className="design-row">
-          <span className="small">Titles</span>
+          <span className="small">Title size</span>
           <div className="segmented" role="group" aria-label="Title size">
             {(["small", "normal", "large"] as const).map((s) => (
-              <button key={s} type="button" aria-pressed={theme.font_size === s} disabled={busy || !editable} onClick={() => setTheme({ font_size: s })}>
-                {s[0].toUpperCase() + s.slice(1)}
+              <button key={s} type="button" title={s[0].toUpperCase() + s.slice(1)} aria-label={`${s[0].toUpperCase() + s.slice(1)} titles`} aria-pressed={theme.font_size === s} disabled={busy || !editable} onClick={() => setTheme({ font_size: s })}>
+                {s === "small" ? "S" : s === "normal" ? "M" : "L"}
               </button>
             ))}
           </div>
@@ -189,10 +190,10 @@ export function DesignPanel({ api, dashboard, busy, onOps, onClose }: Props) {
             </li>
           ))}
         </ul>
-        <div className="brand-row">
+        <div className="save-design">
           <input aria-label="Name for this design" value={name} maxLength={80} placeholder="Name, e.g. Board pack" onChange={(e) => setName(e.target.value)} />
-          <button type="button" className="btn" disabled={!name.trim()} onClick={save}>
-            Save this design
+          <button type="button" className="btn btn-primary" disabled={!name.trim()} onClick={save}>
+            <Icon name="plus" size={14} /> Save this design as a template
           </button>
         </div>
         {note && (

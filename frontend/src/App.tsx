@@ -23,6 +23,7 @@ import { HistoryPanel } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
 import { GRID_GAP_PX, chartsOn, pageList, pageOf, pageStarts, sourceOf, suggestions } from "./logic"
 import { PageBar } from "./components/PageBar"
+import { SelectedBar } from "./components/SelectedBar"
 import { TITLE_SIZES, type Design, type ChartData, type ChatMessage, type Dashboard, type DashboardSummary, type Explanation, type Op } from "./types"
 
 type Load<T> = { data?: T; error?: Error; loading: boolean; reload: () => void }
@@ -715,6 +716,19 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
               </div>
             )}
             {shownRight === "chat" && editable && (
+              <>
+              {chart && (
+                <SelectedBar
+                  chart={chart}
+                  profile={sourceOf(dashboard, chart).profile}
+                  source={chart.source ?? "s1"}
+                  editable={editable}
+                  busy={busy}
+                  onOps={edit}
+                  onExplain={() => explain(chart.id)}
+                  onClose={() => setSelected(null)}
+                />
+              )}
               <ChatPanel
                 messages={messages}
                 selectedTitle={chart?.title ?? null}
@@ -726,6 +740,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
                 onModel={onModel}
                 suggestions={suggestions(sourceOf(dashboard, chart).profile, spec, chart)}
               />
+              </>
             )}
             {shownRight === "chart" && chart && (
               <ChartMenu chart={chart} theme={spec.theme} pages={pages} profile={sourceOf(dashboard, chart).profile} sources={sources} clicked={clicked} busy={busy} onOps={edit} onClose={() => (setSelected(null), backToChat())} />

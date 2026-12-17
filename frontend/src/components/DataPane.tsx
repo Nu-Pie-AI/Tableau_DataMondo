@@ -21,7 +21,7 @@ const TYPE_LABEL: Record<Column["type"], string> = {
   text: "Text", integer: "Whole number", number: "Number", date: "Date", datetime: "Date and time", boolean: "Yes / no",
 }
 const AGG_NAME: Record<Agg, string> = { sum: "Sum", avg: "Average", count: "Count", countd: "Count distinct", min: "Minimum", max: "Maximum", none: "None" }
-const FORMAT_NAME: Record<FieldFormat, string> = { integer: "1,234", decimal: "1,234.56", percent: "12.3%" }
+export const FORMAT_NAME: Record<FieldFormat, string> = { integer: "1,234", decimal: "1,234.56", percent: "12.3%" }
 
 const isNumber = (c: Pick<Column, "type">) => c.type === "integer" || c.type === "number"
 const shown = (c: Column) => c.label || c.name

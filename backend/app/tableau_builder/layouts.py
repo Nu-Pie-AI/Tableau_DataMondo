@@ -14,8 +14,8 @@ from pydantic import Field
 
 from app.tableau_builder.spec import GRID_COLUMNS, MAX_HEIGHT, Chart, Position, Strict
 
-LAYOUTS = ("kpi_grid", "hero", "kpi_side", "report")
-Layout = Literal["kpi_grid", "hero", "kpi_side", "report"]
+LAYOUTS = ("kpi_grid", "hero", "kpi_side", "report", "executive")
+Layout = Literal["kpi_grid", "hero", "kpi_side", "report", "executive"]
 KPI_H = 2
 CHART_H = 4
 HERO_H = 6
@@ -69,6 +69,9 @@ def arrange(charts: list[Chart], layout: Layout) -> dict[str, Position]:
     out, top = _kpi_row(kpis, 0)
     if layout == "report":
         out |= _pairs(others, top, per_row=1)
+    elif layout == "executive":
+        # Number cards, then the charts three to a row: the most on one screen.
+        out |= _pairs(others, top, per_row=3)
     elif layout == "hero" and others:
         hero, side, rest = others[0], others[1:3], others[3:]
         # One screen: the number cards and the hero (6 rows) fit one Tableau page.

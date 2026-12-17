@@ -207,8 +207,8 @@ export const rampOf = (theme?: Theme): [string, string] =>
   !theme || theme.palette !== "custom" ? THEMES[(theme?.palette as ThemeName) ?? "tableau10"].ramp : ["#eeeeee", (theme.colors ?? ["#4e79a7"])[0].toLowerCase()]
 
 /** A layout (backend/app/tableau_builder/layouts.py) or a saved design's boxes. */
-export type LayoutName = "kpi_grid" | "hero" | "kpi_side" | "report"
-export const LAYOUTS: Record<LayoutName, string> = { kpi_grid: "KPI row + grid", hero: "Hero chart", kpi_side: "KPIs on the side", report: "Report (stacked)" }
+export type LayoutName = "kpi_grid" | "hero" | "kpi_side" | "report" | "executive"
+export const LAYOUTS: Record<LayoutName, string> = { kpi_grid: "KPIs + charts", hero: "Hero chart", kpi_side: "KPIs on the side", report: "Report (stacked)", executive: "Executive grid" }
 export type Box = { kind: "kpi" | "chart"; col: number; row: number; w: number; h: number }
 export type DesignTemplate = { id: string; name: string; boxes: Box[]; theme: Theme; mine: boolean; can_delete: boolean }
 /** A design picked on the start page: a layout or a saved one's boxes, and a theme. */

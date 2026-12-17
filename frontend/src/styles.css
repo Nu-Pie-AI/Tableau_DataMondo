@@ -871,6 +871,8 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .design-panel .swatches > span, .saved-name .swatches > span { width: 14px; height: 14px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1); }
 .brand-colors { display: grid; gap: 6px; }
 .brand-row { display: flex; gap: 6px; }
+.save-design { display: grid; gap: 8px; }
+.save-design .btn { justify-content: center; width: 100%; }
 .brand-row input { flex: 1; min-width: 0; }
 .design-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .design-row .segmented { padding: 2px; }
@@ -920,3 +922,15 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .dd-value .dd-swatches { display: none; }
 .dd-swatches { display: inline-flex; gap: 2px; }
 .dd-swatches span { width: 10px; height: 10px; border-radius: 2px; }
+
+/* The selected chart's quick controls over the chat (docs/spec.md 5.7). */
+.selected-bar { display: grid; gap: 8px; padding: 10px 14px 12px; border-bottom: 1px solid var(--line); background: color-mix(in oklab, var(--signal) 6%, var(--bg)); }
+.selected-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.selected-kicker { flex: none; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--signal-strong); }
+.selected-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.selected-head .btn-icon { margin: -4px -6px -4px 0; }
+.selected-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.selected-controls .quick { display: grid; gap: 3px; flex: 1 1 110px; min-width: 0; font-size: 11px; font-weight: 500; color: var(--muted); }
+.selected-controls .quick .dd-btn { width: 100%; height: 30px; }
+.quick-explain { height: 30px; gap: 6px; }
+.quick-explain .icon { color: var(--signal-strong); }
