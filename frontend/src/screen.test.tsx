@@ -18,7 +18,7 @@ import { changeType, describeFilter, describeSource, filterTo, moveToSource, sou
 import { flatScale, formatAs, formatNumber, shownName, toVegaLite, valueFormat, yTitle } from "./preview/vegalite"
 import { LinkForm, StackForm, fieldHint, moveChartsOps, visibleFields } from "./components/DataPane"
 import { chartsThatFit } from "./logic"
-import { LAYOUTS, THEMES, paletteOf, type Chart, type Column, type Dashboard, type DashboardSummary, type LayoutBox, type Profile, type Source, type Spec } from "./types"
+import { LAYOUTS, THEMES, paletteOf, type Chart, type Column, type Dashboard, type DashboardSummary, type LayoutBox, type Profile, type RelationshipCheck, type Source, type Spec } from "./types"
 
 const col = (name: string, over: Partial<Column> = {}): Column => ({
   name, type: "text", role: "dimension", nulls: 0, distinct: 4, min: null, max: null, top_values: null, geo: null, ...over,
@@ -926,5 +926,61 @@ describe("before download", () => {
     expect(text).toContain('"Sales map" is a bar chart here')
     expect(checks.find((c) => c.text.startsWith("big.csv"))?.level).toBe("warn")
     expect(preflight({ spec: { ...spec, pages: [], charts: [spec.charts[1]] }, sources: [] })).toEqual([])
+  })
+})
+
+describe("data prep", () => {
+  test("picked fixes go out in list order, with the fill method and value", async () => {
+    const { cleanActions, fixCount } = await import("./components/DataPane")
+    const found = [
+      { action: "trim", field: "Region", count: 1, examples: [" East "] },
+      { action: "fill", field: "Qty", count: 2, examples: [], methods: ["median", "mode", "value"] },
+      { action: "fill", field: "Tag", count: 1, examples: [], methods: ["mode", "value"] },
+      { action: "dedupe", count: 3, examples: [] },
+    ] as const
+    const picked = new Set(["dedupe:", "fill:Qty", "fill:Tag", "trim:Region"])
+    const actions = cleanActions([...found] as never, picked, { "fill:Tag": "value" }, { "fill:Tag": "none" })
+    expect(actions).toEqual([
+      { action: "trim", field: "Region" },
+      { action: "fill", field: "Qty", method: "median" },
+      { action: "fill", field: "Tag", method: "value", value: "none" },
+      { action: "dedupe" },
+    ])
+    expect(fixCount(found[0] as never)).toBe("1 value")
+    expect(fixCount(found[1] as never)).toBe("2 empty values")
+    expect(fixCount(found[3] as never)).toBe("3 rows")
+  })
+
+  test("a relationship check reads as unmatched rows and warnings", async () => {
+    const { MatchReport } = await import("./components/DataPane")
+    const check: RelationshipCheck = { main_rows: 100, other_rows: 3, main_unmatched: 40, other_unmatched: 1, main_side: "many", other_side: "1", warnings: ["40 rows of orders.csv have no match in goals.csv."] }
+    const html = renderToStaticMarkup(<MatchReport check={check} main="orders.csv" other="goals.csv" />)
+    expect(html).toContain("Unmatched: 40 of 100 rows in orders.csv, 1 of 3 in goals.csv.")
+    expect(html).toContain("40 rows of orders.csv have no match in goals.csv.")
+    expect(html).toContain("match-report warn")
+    const clean = renderToStaticMarkup(<MatchReport check={{ ...check, main_unmatched: 0, other_unmatched: 0, warnings: [] }} main="a" other="b" />)
+    expect(clean).toContain("Every row has a match")
+  })
+
+  test("the api calls the clean and relationship routes", async () => {
+    const seen: string[] = []
+    const kit: AgentApi = {
+      async request({ method, path, body }) {
+        seen.push(`${method} ${path} ${JSON.stringify(body ?? null)}`)
+        return { key: "s2", suggestions: [], changes: [], dashboard: null } as never
+      },
+      stream: async () => {
+        throw new Error("unused")
+      },
+    }
+    const api = createApi(kit, capturingFetch(fetch))
+    await api.cleanSuggestions("d1", "s1")
+    await api.clean("d1", "s1", [{ action: "dedupe" }], 3)
+    await api.checkRelationship("d1", "s1", "s2", [["Region", "Region"]])
+    expect(seen).toEqual([
+      "GET /dashboards/d1/files/s1/clean null",
+      'POST /dashboards/d1/files/s1/clean {"actions":[{"action":"dedupe"}],"base_version":3}',
+      'POST /dashboards/d1/relationships/check {"main":"s1","other":"s2","on":[["Region","Region"]]}',
+    ])
   })
 })

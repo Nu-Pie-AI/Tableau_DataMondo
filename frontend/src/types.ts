@@ -91,7 +91,36 @@ export type Spec = {
   calcs?: CalcField[]
   /** Empty or missing: one page, "Overview". */
   pages?: Page[]
+  /** How files belong together (docs/spec.md section 4.6). */
+  relationships?: Relationship[]
 }
+
+export type Relationship = { id: string; main: SourceKey; other: SourceKey; on: [string, string][] }
+
+/** How two files match on some fields, counted over the whole files. */
+export type RelationshipCheck = {
+  main_rows: number
+  other_rows: number
+  main_unmatched: number
+  other_unmatched: number
+  main_side: "1" | "many"
+  other_side: "1" | "many"
+  warnings: string[]
+}
+
+export type CleanActionName = "trim" | "dates" | "currency" | "fill" | "drop_empty" | "dedupe"
+export type FillMethod = "median" | "mode" | "value"
+
+/** A fix the file could use (docs/spec.md section 4.5), found from its values. */
+export type CleanSuggestion = {
+  action: CleanActionName
+  field?: string
+  count: number
+  examples: (string | number | boolean | null)[]
+  methods?: FillMethod[]
+}
+
+export type CleanAction = { action: CleanActionName; field?: string; method?: FillMethod; value?: string }
 
 export type Dataset = {
   id: string

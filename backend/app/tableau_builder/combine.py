@@ -45,8 +45,9 @@ class Side:
     name: str  # the file's name, for messages and clashing column names
 
 
-def link(main: Side, other: Side, keys: list[tuple[str, str]], target: Path) -> int:
-    """Writes the linked file; answers its row count (the main file's)."""
+def _on(main: Side, other: Side, keys: list[tuple[str, str]]) -> list[str]:
+    """The join conditions, ``m`` the main file and ``o`` the other: fields of the same kind
+    match as they are, others as text."""
     if not 1 <= len(keys) <= 3:
         raise AppException("link_keys", "Link the files on one to three fields.", 422)
     main_cols, other_cols = _cols(main.profile), _cols(other.profile)
@@ -59,6 +60,69 @@ def link(main: Side, other: Side, keys: list[tuple[str, str]], target: Path) -> 
         same = _family(main_cols[left]["type"]) == _family(other_cols[right]["type"])
         a, b = f"m.{quote(left)}", f"o.{quote(right)}"
         on.append(f"{a} = {b}" if same else f"CAST({a} AS VARCHAR) = CAST({b} AS VARCHAR)")
+    return on
+
+
+def match(main: Side, other: Side, keys: list[tuple[str, str]]) -> dict[str, Any]:
+    """How two files match on these fields (docs/spec.md section 4.6): rows with no partner on
+    each side, and whether each side has one row per key or more, with plain warnings."""
+    on = " AND ".join(_on(main, other, keys))
+    m, o = _parquet(main.path), _parquet(other.path)
+    con = duckdb.connect()
+    try:
+
+        def count(sql: str) -> int:
+            return con.execute(sql).fetchone()[0]
+
+        def repeats(path: str, fields: list[str]) -> bool:
+            group = ", ".join(quote(f) for f in fields)
+            return bool(count(f"SELECT count(*) FROM (SELECT {group} FROM {path} "
+                              "GROUP BY ALL HAVING count(*) > 1)"))  # fmt: skip
+
+        main_rows, other_rows = (
+            count(f"SELECT count(*) FROM {m}"),
+            count(f"SELECT count(*) FROM {o}"),
+        )
+        main_unmatched = count(
+            f"SELECT count(*) FROM {m} AS m WHERE NOT EXISTS (SELECT 1 FROM {o} AS o WHERE {on})"
+        )
+        other_unmatched = count(
+            f"SELECT count(*) FROM {o} AS o WHERE NOT EXISTS (SELECT 1 FROM {m} AS m WHERE {on})"
+        )
+        main_many = repeats(m, [a for a, _ in keys])
+        other_many = repeats(o, [b for _, b in keys])
+    finally:
+        con.close()
+
+    def unmatched(n: int, side: str, partner: str) -> str:
+        rows = f"{n:,} row of {side} has" if n == 1 else f"{n:,} rows of {side} have"
+        return f"{rows} no match in {partner}."
+
+    warnings: list[str] = []
+    if main_unmatched:
+        warnings.append(unmatched(main_unmatched, main.name, other.name))
+    if other_unmatched:
+        warnings.append(unmatched(other_unmatched, other.name, main.name))
+    if main_many and other_many:
+        warnings.append(
+            "Both files repeat keys (many to many), so any link would count rows more than once."
+        )
+    elif other_many:
+        warnings.append(
+            f"{other.name} has more than one row for some keys, so linking would count rows twice."
+        )
+    return {
+        "main_rows": main_rows, "other_rows": other_rows,
+        "main_unmatched": main_unmatched, "other_unmatched": other_unmatched,
+        "main_side": "many" if main_many else "1", "other_side": "many" if other_many else "1",
+        "warnings": warnings,
+    }  # fmt: skip
+
+
+def link(main: Side, other: Side, keys: list[tuple[str, str]], target: Path) -> int:
+    """Writes the linked file; answers its row count (the main file's)."""
+    main_cols, other_cols = _cols(main.profile), _cols(other.profile)
+    on = _on(main, other, keys)
     right_keys = {r for _, r in keys}
     stem = Path(other.name).stem or "other"
     taken = set(main_cols)

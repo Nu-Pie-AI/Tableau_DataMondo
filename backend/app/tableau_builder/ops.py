@@ -20,6 +20,7 @@ from app.tableau_builder.spec import (
     MAX_CALCS,
     MAX_CHARTS,
     MAX_PAGES,
+    MAX_RELATIONSHIPS,
     MAX_TITLE,
     Agg,
     CalcField,
@@ -32,6 +33,7 @@ from app.tableau_builder.spec import (
     Filter,
     Page,
     Position,
+    Relationship,
     Sort,
     Spec,
     Theme,
@@ -192,6 +194,18 @@ class SetPage(Op):
     page_id: str
 
 
+class AddRelationship(Op):
+    """Saves how two files belong together (docs/spec.md section 4.6); the id is given here."""
+
+    op: Literal["add_relationship"]
+    relationship: Relationship
+
+
+class RemoveRelationship(Op):
+    op: Literal["remove_relationship"]
+    id: str
+
+
 AnyOp = Annotated[
     AddChart
     | RemoveChart
@@ -212,7 +226,9 @@ AnyOp = Annotated[
     | AddPage
     | RenamePage
     | RemovePage
-    | SetPage,
+    | SetPage
+    | AddRelationship
+    | RemoveRelationship,
     Field(discriminator="op"),
 ]
 OPS = TypeAdapter(list[AnyOp])
@@ -225,7 +241,8 @@ OP_MODELS: dict[str, tuple[type[Op], ...]] = {
     "set_theme": (SetTheme,), "set_layout": (SetLayout,), "set_source": (SetSource,),
     "set_field_options": (SetFieldOptions,), "add_calc": (AddCalc,), "remove_calc": (RemoveCalc,),
     "add_page": (AddPage,), "rename_page": (RenamePage,), "remove_page": (RemovePage,),
-    "set_page": (SetPage,),
+    "set_page": (SetPage,), "add_relationship": (AddRelationship,),
+    "remove_relationship": (RemoveRelationship,),
 }  # fmt: skip
 
 
@@ -483,6 +500,35 @@ def check_spec(spec: Spec, profiles: dict[str, Any]) -> list[str]:
         if chart.page is not None and chart.page not in known:
             problems.append(f"{chart.id}: there is no page {chart.page!r}")
     problems += check_layout(spec.charts, spec)
+    problems += check_relationships(spec, by_source)
+    return problems
+
+
+def check_relationships(spec: Spec, by_source: dict[str, dict[str, dict[str, Any]]]) -> list[str]:
+    problems: list[str] = []
+    seen: set[tuple[str, str, tuple[tuple[str, str], ...]]] = set()
+    for r in spec.relationships:
+        where = f"relationship {r.id or '(new)'}"
+        if r.main == r.other:
+            problems.append(f"{where}: relate two different files")
+            continue
+        missing = [k for k in (r.main, r.other) if k not in by_source]
+        if missing:
+            problems.append(f"{where}: there is no data source {missing[0]!r}")
+            continue
+        for left, right in r.on:
+            for key, name in ((r.main, left), (r.other, right)):
+                col = by_source[key].get(name)
+                if col is None or col.get("formula"):
+                    problems.append(f"{where}: {key} has no data field {name!r}")
+        pair = (r.main, r.other, tuple(sorted(r.on)))
+        mirror = (r.other, r.main, tuple(sorted((b, a) for a, b in r.on)))
+        if pair in seen or mirror in seen:
+            problems.append(f"{where}: these files are already related on these fields")
+        seen.add(pair)
+    ids = [r.id for r in spec.relationships]
+    if len(set(ids)) != len(ids):
+        problems.append("relationship ids must be unique")
     return problems
 
 
@@ -674,6 +720,17 @@ def _apply_one(
         spec.fields = [f for f in spec.fields if not (f.source == op.source and f.field == op.name)]
     elif isinstance(op, AddPage | RenamePage | RemovePage | SetPage):
         problems += _page_op(spec, op, where)
+    elif isinstance(op, AddRelationship):
+        if len(spec.relationships) >= MAX_RELATIONSHIPS:
+            return [f"{where}: a dashboard keeps at most {MAX_RELATIONSHIPS} relationships"]
+        rel = op.relationship.model_copy(deep=True)
+        rel.id = _next_id("r", [r.id for r in spec.relationships])
+        spec.relationships.append(rel)
+    elif isinstance(op, RemoveRelationship):
+        before = len(spec.relationships)
+        spec.relationships = [r for r in spec.relationships if r.id != op.id]
+        if len(spec.relationships) == before:
+            problems.append(f"{where}: there is no relationship {op.id!r}")
     return problems
 
 
