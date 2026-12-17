@@ -15,7 +15,7 @@ import { formatValue } from "../preview/vegalite"
 import { chartsThatFit, moveToSource } from "../logic"
 
 export type PaneMode = "docked" | "full"
-type Tab = "fields" | "rows" | "quality"
+type Tab = "fields" | "schema" | "rows" | "quality"
 
 const TYPE_LABEL: Record<Column["type"], string> = {
   text: "Text", integer: "Whole number", number: "Number", date: "Date", datetime: "Date and time", boolean: "Yes / no",
@@ -72,6 +72,7 @@ export function DataPane(props: Props) {
   const [tab, setTab] = useState<Tab>("fields")
   const [picked, setPicked] = useState(sources[0]?.key ?? "s1")
   const source = sources.find((s) => s.key === picked) ?? sources[0]
+  const issues = source.profile.columns.filter((c) => health(c, source.profile.row_count) !== "ok").length
   useEffect(() => {
     if (!sources.some((s) => s.key === picked)) setPicked(sources[0]?.key ?? "s1")
   }, [sources, picked])
@@ -98,9 +99,10 @@ export function DataPane(props: Props) {
         </span>
       </header>
       <div className="tabs" role="tablist" aria-label="Data views">
-        {(["fields", "rows", "quality"] as const).map((t) => (
+        {(["fields", "schema", "rows", "quality"] as const).map((t) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} className="tab" onClick={() => setTab(t)}>
-            {t === "fields" ? "Fields" : t === "rows" ? "Rows" : "Quality"}
+            {t === "fields" ? "Fields" : t === "schema" ? "Schema" : t === "rows" ? "Rows" : "Quality"}
+            {t === "quality" && issues > 0 && <span className="count warn-count">{issues}</span>}
           </button>
         ))}
       </div>
@@ -108,7 +110,8 @@ export function DataPane(props: Props) {
       <div className="data-body">
         {tab === "fields" && <Fields {...props} source={source} />}
         {tab === "rows" && <Rows api={props.api} dashboardId={dashboard.id} source={source} version={dashboard.version} />}
-        {tab === "quality" && <Quality source={source} />}
+        {tab === "quality" && <Quality source={source} edit={editable ? props.edit : undefined} busy={busy} />}
+        {tab === "schema" && <Schema sources={sources} onPick={(key) => (setPicked(key), setTab("fields"))} />}
       </div>
       {!editable && <p className="muted small data-foot">Shared with you: look only.</p>}
       {busy && <span className="sr-only" role="status">Saving…</span>}
@@ -356,9 +359,12 @@ function Fields(props: Props & { source: Source }) {
   const rows = source.profile.row_count
   const columns = visibleFields(source.profile.columns, search, showHidden)
   const hiddenCount = source.profile.columns.filter((c) => c.hidden).length
-  const groups: [string, Column[]][] = [
-    ["Dimensions", columns.filter((c) => roleOf(c) === "dimension")],
-    ["Measures", columns.filter((c) => roleOf(c) === "measure")],
+  // Identifiers and keys: whole numbers the AI judged to name things, not count them
+  // (docs/spec.md 5.5); they are counted, never added up.
+  const groups: [string, Column[], string?][] = [
+    ["Dimensions", columns.filter((c) => !c.code && roleOf(c) === "dimension")],
+    ["Identifiers & keys", columns.filter((c) => c.code), "Counted, never added up"],
+    ["Measures & calculations", columns.filter((c) => !c.code && roleOf(c) === "measure")],
   ]
   return (
     <div className="fields">
@@ -366,10 +372,11 @@ function Fields(props: Props & { source: Source }) {
         <Icon name="search" size={14} />
         <input type="search" placeholder="Search fields" aria-label="Search fields" value={search} onChange={(e) => setSearch(e.target.value)} />
       </label>
-      {groups.map(([title, list]) => (
+      {groups.map(([title, list, note]) => (title === "Identifiers & keys" && list.length === 0 ? null : (
         <section key={title} className="field-group" aria-label={title}>
           <h3>
             {title} <span className="count">{list.length}</span>
+            {note && <span className="group-note">{note}</span>}
           </h3>
           <ul>
             {list.map((c) => (
@@ -389,7 +396,7 @@ function Fields(props: Props & { source: Source }) {
             {list.length === 0 && <li className="muted small empty">{search ? "No field matches." : "None."}</li>}
           </ul>
         </section>
-      ))}
+      )))}
       {hiddenCount > 0 && (
         <label className="check small">
           <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> Show {hiddenCount} hidden field{hiddenCount === 1 ? "" : "s"}
@@ -696,14 +703,32 @@ function Rows({ api, dashboardId, source, version }: { api: Api; dashboardId: st
 
 // ---- Quality ---------------------------------------------------------------------------------
 
-function Quality({ source }: { source: Source }) {
+// What one click does about each problem: hide the field from the field lists and the AI's
+// choices (a field setting, undoable); a chart that uses it keeps it.
+const FIX: Record<string, string> = {
+  empty: "Nothing to chart: hide it",
+  constant: "One value only: hide it",
+  sparse: "Mostly empty: hide it",
+  unique: "Like an ID: hide it",
+}
+
+function Quality({ source, edit, busy }: { source: Source; edit?: Edit; busy: boolean }) {
   const profile = source.profile
   const rows = profile.row_count
-  const problems = profile.columns.filter((c) => health(c, rows) !== "ok")
+  const problems = profile.columns.filter((c) => !c.hidden && health(c, rows) !== "ok")
+  const [note, setNote] = useState<string | null>(null)
+  const hide = async (cols: Column[]) =>
+    edit && setNote(await edit(cols.map((c) => ({ op: "set_field_options", source: source.key, field: c.name, hidden: true }))))
   return (
     <div className="quality">
       <p className="muted small">{describeData(profile)}.</p>
       {problems.length === 0 && <p className="small">Every field is ready to chart.</p>}
+      {edit && problems.length > 1 && (
+        <button type="button" className="btn fix-all" disabled={busy} onClick={() => hide(problems)}>
+          <Icon name="sparkle" size={14} /> Hide all {problems.length} fields with a problem
+        </button>
+      )}
+      {note && <p className="notice error small" role="status">{note}</p>}
       <ul className="columns" aria-label="Fields with a problem">
         {problems.map((c) => {
           const h = health(c, rows)
@@ -720,10 +745,82 @@ function Quality({ source }: { source: Source }) {
               <div className="muted small">
                 {TYPE_LABEL[c.type]} · {filledText(c, rows)} filled · {c.distinct.toLocaleString("en-US")} different
               </div>
+              {edit && (
+                <button type="button" className="btn btn-quiet small fix" disabled={busy} onClick={() => hide([c])}>
+                  <Icon name="eye" size={13} /> {FIX[h] ?? "Hide it"}
+                </button>
+              )}
             </li>
           )
         })}
       </ul>
+    </div>
+  )
+}
+
+// ---- Schema ----------------------------------------------------------------------------------
+
+/** How two files could join: a column both have (by name), and which side has one row per
+ * value ("one") or several ("many"). Read from the profiles: names and counts, no meaning. */
+export type Join = { a: Source; b: Source; field: string; sides: [string, string] }
+
+const side = (s: Source, field: string) => {
+  const c = s.profile.columns.find((x) => x.name === field)
+  return c && c.distinct === s.profile.row_count && c.nulls === 0 ? "1" : "many"
+}
+
+export function joinsOf(sources: Source[]): Join[] {
+  const out: Join[] = []
+  sources.forEach((a, i) =>
+    sources.slice(i + 1).forEach((b) => {
+      const names = new Set(b.profile.columns.filter((c) => !c.formula).map((c) => c.name))
+      for (const c of a.profile.columns) if (!c.formula && names.has(c.name)) out.push({ a, b, field: c.name, sides: [side(a, c.name), side(b, c.name)] })
+    }),
+  )
+  return out
+}
+
+function Schema({ sources, onPick }: { sources: Source[]; onPick: (key: string) => void }) {
+  const joins = joinsOf(sources)
+  return (
+    <div className="schema">
+      <ul className="schema-files" aria-label="Data files">
+        {sources.map((s) => (
+          <li key={s.key}>
+            <button type="button" className="schema-file" onClick={() => onPick(s.key)} title="Show its fields">
+              <Icon name="table" size={14} />
+              <strong>{s.file_name}</strong>
+              <span className="muted small">
+                {s.row_count.toLocaleString("en-US")} rows · {s.profile.columns.length} fields
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {sources.length < 2 ? (
+        <p className="muted small">Add another data file to see how the files connect.</p>
+      ) : joins.length === 0 ? (
+        <p className="muted small">These files have no column in common, so Tableau keeps them as separate data sources. Each chart uses one file.</p>
+      ) : (
+        <>
+          <h3 className="schema-head">Columns the files share</h3>
+          <ul className="schema-joins" aria-label="Columns the files share">
+            {joins.map((j) => (
+              <li key={`${j.a.key}-${j.b.key}-${j.field}`}>
+                <span className="schema-end">{j.a.file_name}</span>
+                <span className="schema-link">
+                  <span className="schema-card">{j.sides[0]}</span>
+                  <span className="schema-key">{j.field}</span>
+                  <span className="schema-card">{j.sides[1]}</span>
+                </span>
+                <span className="schema-end">{j.b.file_name}</span>
+                {j.sides[0] === "many" && j.sides[1] === "many" && <span className="schema-warn small">Several rows on both sides: linking on it would count rows twice.</span>}
+              </li>
+            ))}
+          </ul>
+          <p className="muted small">"1" means one row per value in that file. To bring one file's fields onto another's rows, use Link under Files.</p>
+        </>
+      )}
     </div>
   )
 }

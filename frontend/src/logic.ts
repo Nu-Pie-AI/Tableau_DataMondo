@@ -219,3 +219,31 @@ export function pageOf(spec: Pick<Spec, "pages">, chart: Pick<Chart, "page">): s
 export function chartsOn<C extends Pick<Chart, "page">>(spec: Pick<Spec, "pages"> & { charts: C[] }, pageId: string): C[] {
   return spec.charts.filter((c) => pageOf(spec, c) === pageId)
 }
+
+// ---- Before download: what may differ in Tableau (docs/spec.md 5.7) ---------------------------
+
+export type Check = { level: "info" | "warn"; text: string }
+
+/** What the person should know before opening the workbook in Tableau: where it can look or
+ * behave differently from the preview. Read from the dashboard and its loaded data. */
+export function preflight(dashboard: Pick<Dashboard, "spec" | "sources">, data?: { charts: Record<string, { truncated: boolean }> }): Check[] {
+  const spec = dashboard.spec
+  const out: Check[] = []
+  for (const page of pageList(spec)) {
+    const on = chartsOn(spec, page.id)
+    if (on.length === 0) {
+      out.push({ level: "info", text: `Page "${page.name}" is empty, so the workbook leaves it out.` })
+      continue
+    }
+    const tabs = pageStarts({ charts: on, grid: spec.grid }).length + 1
+    if (tabs > 1) out.push({ level: "info", text: `Page "${page.name}" is taller than a screen: it becomes ${tabs} dashboard tabs, so no chart is squeezed.` })
+  }
+  for (const c of spec.charts) {
+    if (data?.charts[c.id]?.truncated) out.push({ level: "info", text: `"${c.title}" shows its top 5,000 rows here; Tableau has all of them.` })
+    if (c.type === "map") out.push({ level: "info", text: `"${c.title}" is a bar chart here and a filled map in Tableau.` })
+  }
+  for (const s of dashboard.sources) {
+    if (s.row_count > 1_000_000) out.push({ level: "warn", text: `${s.file_name} has ${s.row_count.toLocaleString("en-US")} rows: the workbook is large and may open slowly.` })
+  }
+  return out
+}

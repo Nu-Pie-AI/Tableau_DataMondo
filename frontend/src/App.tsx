@@ -21,7 +21,8 @@ import { filesProblem } from "./components/DropZone"
 import { DesignPanel } from "./components/DesignPanel"
 import { HistoryPanel } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
-import { GRID_GAP_PX, chartsOn, pageList, pageOf, pageStarts, sourceOf, suggestions } from "./logic"
+import { GRID_GAP_PX, chartsOn, pageList, pageOf, pageStarts, preflight, sourceOf, suggestions } from "./logic"
+import { Select } from "./components/Select"
 import { PageBar } from "./components/PageBar"
 import { SelectedBar } from "./components/SelectedBar"
 import { TITLE_SIZES, type Design, type ChartData, type ChatMessage, type Dashboard, type DashboardSummary, type Explanation, type Op } from "./types"
@@ -283,6 +284,8 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
   const [dataError, setDataError] = useState<string>()
   const [selected, setSelected] = useState<string | null>(null)
   const [pageId, setPageId] = useState<string>("p1")
+  const [device, setDevice] = useState<"desktop" | "tablet" | "phone">("desktop")
+  const [checksOpen, setChecksOpen] = useState(false)
   const [clicked, setClicked] = useState<unknown>(undefined)
   const [busy, setBusy] = useState(false)
   const [chatBusy, setChatBusy] = useState(false)
@@ -515,6 +518,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
   const onPage = chartsOn(spec, page.id)
   const rows = Math.max(1, ...onPage.map((c) => (c.position ? c.position.row + c.position.h : 1)))
   const tabName = spec.pages?.length ? page.name : spec.title
+  const checks = preflight({ spec, sources }, data ?? undefined)
   const shared = dashboard.sharing && (dashboard.sharing.org || dashboard.sharing.people.length > 0)
 
   return (
@@ -597,6 +601,25 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
                 <Icon name="trash" />
               </button>
             ))}
+          <span className="checks-wrap">
+            <button type="button" className={`btn btn-quiet checks-btn${checks.length ? "" : " ok"}`} aria-expanded={checksOpen} onClick={() => setChecksOpen(!checksOpen)} title="What may look different in Tableau">
+              <Icon name={checks.length ? "eye" : "check"} size={15} /> {checks.length ? `${checks.length} check${checks.length === 1 ? "" : "s"}` : "Ready"}
+            </button>
+            {checksOpen && (
+              <div className="checks-pop" role="dialog" aria-label="Before you download">
+                <strong>Before you download</strong>
+                {checks.length === 0 ? (
+                  <p className="small">The workbook will open in Tableau looking like this preview.</p>
+                ) : (
+                  <ul>
+                    {checks.map((c, i) => (
+                      <li key={i} className={`check-${c.level}`}>{c.text}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </span>
           <button type="button" className="btn btn-primary" disabled={busy} onClick={download}>
             <Icon name="download" /> Download .twbx
           </button>
@@ -650,8 +673,19 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
               {dataError}
             </p>
           )}
+          <div className="device-bar">
+            <label className="pick device-pick">
+              <span className="muted">Device:</span>
+              <Select value={device} aria-label="Preview device" onChange={(e) => setDevice(e.target.value as typeof device)}>
+                <option value="desktop">Desktop</option>
+                <option value="tablet">Tablet</option>
+                <option value="phone">Phone</option>
+              </Select>
+            </label>
+            {device === "phone" && <span className="muted small">Tableau stacks the charts like this on a phone.</span>}
+          </div>
           <div
-            className={`grid${spec.theme.background === "dark" ? " theme-dark" : ""}`}
+            className={`grid device-${device}${spec.theme.background === "dark" ? " theme-dark" : ""}`}
             style={{ gridTemplateRows: `repeat(${rows}, ${spec.grid.row_height}px)`, ["--chart-title" as string]: `${TITLE_SIZES[spec.theme.font_size] + 2}px` }}
           >
             {onPage.length === 0 && (
@@ -674,6 +708,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
                 key={c.id}
                 chart={c}
                 rows={data?.charts[c.id]?.rows}
+                series={data?.charts[c.id]?.series}
                 truncated={data?.charts[c.id]?.truncated ?? false}
                 columns={sourceOf(dashboard, c).profile.columns}
                 dark={dark || spec.theme.background === "dark"}

@@ -18,7 +18,7 @@ import { changeType, describeFilter, describeSource, filterTo, moveToSource, sou
 import { flatScale, formatAs, formatNumber, shownName, toVegaLite, valueFormat, yTitle } from "./preview/vegalite"
 import { LinkForm, StackForm, fieldHint, moveChartsOps, visibleFields } from "./components/DataPane"
 import { chartsThatFit } from "./logic"
-import { LAYOUTS, THEMES, paletteOf, type Chart, type Column, type Dashboard, type DashboardSummary, type LayoutBox, type Profile, type Spec } from "./types"
+import { LAYOUTS, THEMES, paletteOf, type Chart, type Column, type Dashboard, type DashboardSummary, type LayoutBox, type Profile, type Source, type Spec } from "./types"
 
 const col = (name: string, over: Partial<Column> = {}): Column => ({
   name, type: "text", role: "dimension", nulls: 0, distinct: 4, min: null, max: null, top_values: null, geo: null, ...over,
@@ -869,5 +869,62 @@ describe("selected chart bar", () => {
     const view = renderToStaticMarkup(<SelectedBar chart={chart} profile={profile} source="s1" editable={false} busy={false} onOps={() => {}} onExplain={() => {}} onClose={() => {}} />)
     expect(view).not.toContain("Metric")
     expect(view).toContain("Explain")
+  })
+})
+
+describe("number card trend", () => {
+  test("the change is the last period against the one before", async () => {
+    const { kpiChange, sparkPath } = await import("./components/ChartCard")
+    expect(kpiChange([{ x: "a", y: 10 }, { x: "b", y: 12 }])).toBeCloseTo(20)
+    expect(kpiChange([{ x: "a", y: 12 }, { x: "b", y: 9 }])).toBeCloseTo(-25)
+    expect(kpiChange([{ x: "a", y: 0 }, { x: "b", y: 5 }])).toBeNull()
+    expect(kpiChange([{ x: "a", y: 5 }])).toBeNull()
+    expect(sparkPath([{ x: "a", y: 1 }, { x: "b", y: 3 }])).toBe("M0.0,28.0 L100.0,2.0")
+  })
+
+  test("a card shows its change and line", async () => {
+    const { KpiValue } = await import("./components/ChartCard")
+    const chart = { id: "k", title: "Sales", type: "kpi", x: { field: "Date", date_part: "month" }, y: { field: "Sales", agg: "sum" }, color: { field: null, value: null }, sort: null, filters: [], position: null } as unknown as Chart
+    const html = renderToStaticMarkup(<KpiValue chart={chart} rows={[{ y: 22 }]} series={[{ x: "2025-01-01", y: 10 }, { x: "2025-02-01", y: 12 }]} />)
+    expect(html).toContain("▲ 20%")
+    expect(html).toContain("vs last month")
+    expect(html).toContain("kpi-spark")
+  })
+})
+
+describe("data page", () => {
+  const src = (key: string, file: string, rows: number, cols: [string, number][]) =>
+    ({ key, id: key, file_name: file, sheet: null, sheets: [], row_count: rows, profile: { row_count: rows, columns: cols.map(([name, distinct]) => ({ name, type: "text", role: "dimension", distinct, nulls: 0 })) } }) as unknown as Source
+  test("files that share a column show how they join, one or many on each side", async () => {
+    const { joinsOf } = await import("./components/DataPane")
+    const orders = src("s1", "orders.csv", 100, [["Region", 4], ["Order ID", 100]])
+    const targets = src("s2", "targets.csv", 4, [["Region", 4], ["Target", 4]])
+    const joins = joinsOf([orders, targets])
+    expect(joins.map((j) => [j.field, ...j.sides])).toEqual([["Region", "many", "1"]])
+    expect(joinsOf([orders])).toEqual([])
+  })
+})
+
+describe("before download", () => {
+  test("lists what may differ in Tableau", async () => {
+    const { preflight } = await import("./logic")
+    const at = (row: number, h = 4) => ({ col: 0, row, w: 12, h })
+    const spec = {
+      grid: { columns: 12, row_height: 80 },
+      pages: [{ id: "p1", name: "Overview" }, { id: "p2", name: "Later" }],
+      charts: [
+        { id: "a", title: "Sales map", type: "map", page: "p1", position: at(0) },
+        { id: "b", title: "Orders", type: "bar", page: "p1", position: at(4) },
+        { id: "c", title: "Long", type: "bar", page: "p1", position: at(8) },
+      ],
+    } as unknown as Spec
+    const checks = preflight({ spec, sources: [{ file_name: "big.csv", row_count: 2_000_000 }] as unknown as Source[] }, { charts: { b: { truncated: true } } })
+    const text = checks.map((c) => c.text).join("\n")
+    expect(text).toContain('Page "Later" is empty')
+    expect(text).toContain('Page "Overview" is taller than a screen: it becomes 2 dashboard tabs')
+    expect(text).toContain('"Orders" shows its top 5,000 rows')
+    expect(text).toContain('"Sales map" is a bar chart here')
+    expect(checks.find((c) => c.text.startsWith("big.csv"))?.level).toBe("warn")
+    expect(preflight({ spec: { ...spec, pages: [], charts: [spec.charts[1]] }, sources: [] })).toEqual([])
   })
 })
