@@ -263,3 +263,24 @@ def test_the_workbook_writes_each_feature_as_tableau_does(workbook):
     tabs = {d.get("name") for d in root.findall("./dashboards/dashboard")}
     assert all(p.get("captured-sheet") in tabs for p in points)
     assert root.find(f"./windows/window[@name='{story.get('name')}']") is not None
+
+
+def test_what_tableau_desktop_needed_to_open_it(workbook):
+    """Learned by opening this workbook in Tableau Desktop 2026.3 (18 Dec 2026)."""
+    xml, names, root = workbook
+    # The phone layout without auto-generated: the 18.1 format refuses it (error D2E8DA72).
+    assert all(d.get("auto-generated") is None for d in root.iter("devicelayout"))
+    bad = xml.replace(b"<devicelayout ", b'<devicelayout auto-generated="true" ', 1)
+    assert "devicelayout can't carry auto-generated" in validate.problems(bad)
+    # Percent difference compares each mark with the one before, as Tableau writes it.
+    change = root.find(f".//worksheet[@name='{names['c6']}']//table-calc[@type='PctDiff']")
+    assert change.findtext("address/value") == "-1"
+    # The charts sit under the strip of cards, not behind it.
+    overview = root.find("./dashboards/dashboard[@name='Overview']")
+    strip = overview.find(".//zone[@id='9001']")
+    top = int(strip.get("h"))
+    sheets = [
+        z for z in overview.find("zones").iter("zone") if z.get("name") and not z.get("type-v2")
+    ]
+    assert sheets and all(int(z.get("y")) >= top for z in sheets)
+    assert max(int(z.get("y")) + int(z.get("h")) for z in sheets) <= 100_001

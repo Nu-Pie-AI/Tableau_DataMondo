@@ -51,6 +51,9 @@ def format_problems(xml: bytes) -> list[str]:
     for tag, feature in FEATURES_NEEDED.items():
         if next(root.iter(tag), None) is not None and feature not in features:
             problems.append(f"<{tag}> needs the {feature} format feature")
+    if any(d.get("auto-generated") is not None for d in root.iter("devicelayout")):
+        # The 2026.1 XSD has it; the 18.1 format Tableau opens ours in refuses it (D2E8DA72).
+        problems.append("devicelayout can't carry auto-generated")
     for ds in root.iterfind("datasources/datasource"):
         if ds.get("version") not in (None, OPEN_VERSION):
             problems.append(f"datasource version must be {OPEN_VERSION}")

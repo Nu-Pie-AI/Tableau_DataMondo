@@ -629,7 +629,10 @@ def _table_calc(column_instance: etree._Element, inst: Instance) -> None:
         attrs["diff-options"] = "Relative"
     elif inst.calc == "running_total":
         attrs["aggregation"] = "Sum"
-    _sub(column_instance, "table-calc", attrs)
+    calc = _sub(column_instance, "table-calc", attrs)
+    if inst.calc == "pct_diff":
+        # Against the mark before, as Tableau's own "Percent Difference" writes it.
+        _sub(_sub(calc, "address"), "value", text="-1")
 
 
 def _reference_line(pane: etree._Element, sheet: Sheet, line: Any, index: int) -> None:
@@ -789,17 +792,20 @@ class _Tiler:
         self.names = names
         self.charts = {c.id: c.position for c in spec.charts if c.position is not None}
         self.next_id = 2
+        self.top = 0  # where the charts start, under the filter and parameter cards
         self.zone_ids: dict[str, list[int]] = {}  # chart id -> its sheet zones (phone layout)
 
     def _attrs(self, box: Box) -> dict[str, Any]:
         col, row, w, h = box
         self.next_id += 1
+        # The charts fill the part of the dashboard under the cards: top..ZONE_SCALE.
+        span = ZONE_SCALE - self.top
         return {
-            "h": round(h * ZONE_SCALE / self.rows),
+            "h": round(h * span / self.rows),
             "id": self.next_id - 1,
             "w": round(w * ZONE_SCALE / self.columns),
             "x": round(col * ZONE_SCALE / self.columns),
-            "y": round(row * ZONE_SCALE / self.rows),
+            "y": self.top + round(row * span / self.rows),
         }
 
     def place(
@@ -960,7 +966,7 @@ def _phone_layout(dash: etree._Element, spec: Spec, tiler: _Tiler, control_ids: 
         return
     total = sum(h for _, h, _ in parts)
     layouts = _sub(dash, "devicelayouts")
-    phone = _sub(layouts, "devicelayout", {"auto-generated": "true", "name": "Phone"})
+    phone = _sub(layouts, "devicelayout", {"name": "Phone"})
     _sub(phone, "size", {"maxheight": total, "minheight": total, "sizing-mode": "vscroll"})
     zones = _sub(phone, "zones")
     next_id = tiler.next_id + len(control_ids) + 10
@@ -1023,6 +1029,7 @@ def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
         area = _sub(stack, "zone", {"h": ZONE_SCALE - strip_h, "id": 8999,
                                     "type-v2": "layout-basic", "w": ZONE_SCALE, "x": 0,
                                     "y": strip_h})  # fmt: skip
+        tiler.top = strip_h
     tiler.place(area, (0, 0, spec.grid.columns, tiler.rows), list(tiler.charts))
     _phone_layout(dash, spec, tiler, control_ids, title)
     _sub(dash, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "dashboard", title)})
