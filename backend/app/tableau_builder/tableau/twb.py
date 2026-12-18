@@ -463,6 +463,19 @@ def title_run(spec: Spec) -> dict[str, str]:
     return run
 
 
+def _color_values(chart: Chart, cols: dict[str, dict[str, Any]]) -> list[str]:
+    """A category's values in the preview's color order, written as Tableau buckets; none
+    when the profile doesn't list them all (Tableau then follows the palette alone)."""
+    field = chart.x.field if chart.type == "pie" and chart.x else chart.color.field
+    if chart.type == "pie" and chart.x and chart.x.date_part:
+        return []
+    col = cols.get(field or "")
+    top = (col or {}).get("top_values") or []
+    if not col or col.get("type") != "text" or not top or len(top) < (col.get("distinct") or 0):
+        return []
+    return [_literal(v, col) for v in sorted(str(t["value"]) for t in top)]
+
+
 def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: str,
                caption: str, cols: dict[str, dict[str, Any]],
                spark: bool = False) -> str | None:  # fmt: skip
@@ -571,10 +584,17 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
         rule = _sub(style, "style-rule", {"element": "mark"})
         coded = _sub(rule, "encoding", {"attr": "color", "field": enc["color"][0],
                                         "type": "palette"})  # fmt: skip
-        palette = _sub(coded, "color-palette", {"custom": "true", "name": "",
-                                                "type": "regular"})  # fmt: skip
-        for color in palette_of(spec.theme):
-            _sub(palette, "color", text=color)
+        colors = palette_of(spec.theme)
+        # Each value pinned to the color the preview gives it (values sorted, palette in turn),
+        # as Tableau's own workbooks write it: Tableau would otherwise go by its sort order.
+        values = _color_values(chart, cols)
+        for i, value in enumerate(values):
+            _sub(_sub(coded, "map", {"to": colors[i % len(colors)]}), "bucket", text=value)
+        if not values:
+            palette = _sub(coded, "color-palette", {"custom": "true", "name": "",
+                                                    "type": "regular"})  # fmt: skip
+            for color in colors:
+                _sub(palette, "color", text=color)
     panes = _sub(table, "panes")
     pane = _sub(panes, "pane", {"selection-relaxation-option": "selection-relaxation-allow"})
     _sub(_sub(pane, "view"), "breakdown", {"value": "auto"})

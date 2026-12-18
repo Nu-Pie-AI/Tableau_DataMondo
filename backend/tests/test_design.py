@@ -108,7 +108,17 @@ def test_the_workbook_carries_the_dashboards_layout_and_theme(profile):
     # color the theme's first; the preview draws the same (frontend paletteOf, rampOf).
     stacked = sheet[by_type["bar_stacked"].id].find(".//style-rule[@element='mark']/encoding")
     assert stacked.get("type") == "palette"
-    assert [c.text for c in stacked.find("color-palette")] == PALETTES["ocean"]
+    # Each value is pinned to its color in the preview's order (values sorted), as Tableau's
+    # own workbooks write it; found end to end, where Tableau's sort order swapped two colors.
+    color_field = by_type["bar_stacked"].color.field
+    values = sorted(
+        str(t["value"])
+        for t in next(c for c in profile["columns"] if c["name"] == color_field)["top_values"]
+    )
+    pinned = [(m.get("to"), m.findtext("bucket")) for m in stacked.findall("map")]
+    assert pinned == [
+        (PALETTES["ocean"][i % len(PALETTES["ocean"])], f'"{v}"') for i, v in enumerate(values)
+    ]
     heat = sheet[by_type["heatmap"].id].find(".//style-rule[@element='mark']/encoding")
     assert tuple(c.text for c in heat.find("color-palette")) == RAMPS["ocean"]
     single = sheet[by_type["bar"].id].find(".//pane/style/style-rule/format[@attr='mark-color']")
