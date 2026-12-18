@@ -928,3 +928,81 @@ describe("before download", () => {
     expect(preflight({ spec: { ...spec, pages: [], charts: [spec.charts[1]] }, sources: [] })).toEqual([])
   })
 })
+
+describe("analytics, parameters and story (spec 5.8)", () => {
+  test("a share of total reads as a percent, a rank as a whole number, with Tableau's axis names", () => {
+    expect(valueFormat(chart({ calc: "pct_total" }), profile.columns)).toBe("percent")
+    expect(valueFormat(chart({ calc: "rank" }), profile.columns)).toBe("integer")
+    expect(yTitle(chart({ calc: "pct_total" }), profile.columns)).toBe("% of Total Sum of Sales")
+    expect(yTitle(chart({ calc: "running_total" }), profile.columns)).toBe("Running Total of Sum of Sales")
+  })
+
+  test("reference lines and a second axis draw as layers; plain charts stay one layer", () => {
+    const rows = [{ x: "West", y: 10, y2: 3, t0: 5 }, { x: "East", y: 4, y2: 1, t0: 2 }]
+    const lines = [{ kind: "average" as const, label: null, values: [7] }, { kind: "constant" as const, label: "Goal", values: [9] }]
+    type Layer = { mark: { type: string }; data?: { values: { v: number; label: string }[] }; encoding: { y?: { field: string; axis?: unknown }; tooltip?: { field: string; title: string }[] } }
+    const spec = toVegaLite(chart({ y2: { field: "Profit", agg: "sum" }, tooltip: ["Profit"] }), rows, profile.columns, { ...look, lines }) as never as {
+      layer: [{ layer: Layer[] }, Layer]
+      resolve: { scale: { y: string } }
+    }
+    // The bars and their lines share one scale; the second measure has its own.
+    const [shared, second] = spec.layer
+    expect(shared.layer.map((l) => l.mark.type)).toEqual(["bar", "rule", "text"])
+    expect(shared.layer[1].encoding.y?.axis).toEqual(shared.layer[0].encoding.y?.axis)
+    expect(second.mark.type).toBe("line")
+    expect(second.encoding.y?.field).toBe("y2")
+    expect(spec.resolve.scale.y).toBe("independent")
+    expect(shared.layer[1].data?.values).toEqual([{ v: 7, label: "Average" }, { v: 9, label: "Goal" }])
+    const lineOnly = toVegaLite(chart(), rows, profile.columns, { ...look, lines }) as never as { layer: Layer[]; resolve?: unknown }
+    expect(lineOnly.layer.map((l) => l.mark.type)).toEqual(["bar", "rule", "text"])
+    expect(lineOnly.resolve).toBeUndefined()
+    const tips = shared.layer[0].encoding.tooltip!.map((t) => t.title)
+    expect(tips).toContain("Sum of Profit")
+    expect(tips).toContain("Profit")
+    const plain = toVegaLite(chart(), rows, profile.columns, look) as never as { layer?: unknown; encoding: object }
+    expect(plain.layer).toBeUndefined()
+    expect(plain.encoding).toBeDefined()
+  })
+
+  test("chart settings offer calculation, second value, lines and tooltip fields", () => {
+    const html = renderToStaticMarkup(
+      <ChartMenu chart={chart({ lines: [{ kind: "parameter", parameter: "Target" }], calc: "rank" })} profile={profile} clicked={undefined} busy={false} onOps={() => {}} onClose={() => {}} parameters={[{ name: "Target", type: "number", value: 5 }]} />,
+    )
+    for (const text of ["Analytics", "Calculation", "Rank", "Second value", "Reference lines", "A parameter", "Target", "Add a line", "Tooltip also shows"]) expect(html).toContain(text)
+    const kpi = renderToStaticMarkup(<ChartMenu chart={chart({ type: "kpi", x: null })} profile={profile} clicked={undefined} busy={false} onOps={() => {}} onClose={() => {}} />)
+    expect(kpi).not.toContain("Calculation")
+    expect(kpi).not.toContain("Reference lines")
+  })
+
+  test("the pages bar shows each parameter as its control, and the filter's card style button", async () => {
+    const { PageBar } = await import("./components/PageBar")
+    const spec = {
+      title: "T", charts: [],
+      filters: [{ id: "f1", field: "Region", op: "in", values: ["West"], control: "multi" }],
+      parameters: [
+        { name: "Growth", type: "number", value: 0.1, min: 0, max: 1, step: 0.05 },
+        { name: "Target", type: "number", value: 500 },
+        { name: "View", type: "text", value: "All", values: ["All", "Top"] },
+      ],
+    } as unknown as Spec
+    const html = renderToStaticMarkup(<PageBar spec={spec} sources={[]} editable busy={false} active="p1" onActive={() => {}} onOps={() => {}} />)
+    expect(html).toContain('type="range"')
+    expect(html).toContain('type="number"')
+    expect(html).toContain("Card style for Region: West")
+    expect(html).toContain("Remove parameter View")
+    expect(html).toContain("Parameter")
+    const view = renderToStaticMarkup(<PageBar spec={spec} sources={[]} editable={false} busy={false} active="p1" onActive={() => {}} onOps={() => {}} />)
+    expect(view).not.toContain("Remove parameter")
+    expect(view).toContain("Growth")
+  })
+
+  test("the Design panel has a story with a caption per page", () => {
+    const dash = {
+      id: "d", title: "T", version: 1, mine: true, access: { edit: true }, file_name: "s.csv",
+      spec: { title: "Sales", theme: { palette: "tableau10", font_size: "normal" }, charts: [], filters: [], pages: [{ id: "p1", name: "Overview" }, { id: "p2", name: "Detail" }], story: { title: "Q4", points: [{ page: "p2", caption: "West leads." }] } },
+    } as unknown as Dashboard
+    const api = { templates: async () => [], saveTemplate: async () => ({}), deleteTemplate: async () => {} } as never
+    const html = renderToStaticMarkup(<DesignPanel api={api} dashboard={dash} busy={false} onOps={() => {}} onClose={() => {}} />)
+    for (const text of ["Story", "Story title", "Overview", "Detail", "West leads.", "Update story", "No story"]) expect(html).toContain(text)
+  })
+})

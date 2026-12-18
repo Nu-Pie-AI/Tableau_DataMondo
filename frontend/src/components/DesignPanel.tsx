@@ -4,7 +4,8 @@
 
 import { useEffect, useState } from "react"
 import type { Api } from "../api"
-import { LAYOUTS, THEMES, paletteOf, type Box, type Dashboard, type DesignTemplate, type LayoutName, type Op, type Theme, type ThemeName } from "../types"
+import { pageList } from "../logic"
+import { LAYOUTS, THEMES, paletteOf, type Box, type Dashboard, type DesignTemplate, type LayoutName, type Op, type Story, type Theme, type ThemeName } from "../types"
 import { Icon } from "./Icon"
 
 type Props = {
@@ -202,6 +203,52 @@ export function DesignPanel({ api, dashboard, busy, onOps, onClose }: Props) {
           </p>
         )}
       </section>
+
+      <StoryEditor dashboard={dashboard} editable={editable} busy={busy} onOps={onOps} />
     </aside>
+  )
+}
+
+/** The workbook's story (docs/spec.md section 5.8): a story tab in Tableau with one point per
+ * page, each with its caption. Saved as one edit; "No story" takes it off. */
+function StoryEditor({ dashboard, editable, busy, onOps }: { dashboard: Dashboard; editable: boolean; busy: boolean; onOps: (ops: Op[]) => void }) {
+  const pages = pageList(dashboard.spec)
+  const current = dashboard.spec.story ?? null
+  const [title, setTitle] = useState(current?.title ?? `${dashboard.spec.title} story`)
+  const [captions, setCaptions] = useState<Record<string, string>>(() => Object.fromEntries((current?.points ?? []).map((p) => [p.page, p.caption])))
+  useEffect(() => {
+    setTitle(current?.title ?? `${dashboard.spec.title} story`)
+    setCaptions(Object.fromEntries((current?.points ?? []).map((p) => [p.page, p.caption])))
+  }, [current, dashboard.spec.title])
+  const points = pages.filter((p) => (captions[p.id] ?? "").trim()).map((p) => ({ page: p.id, caption: captions[p.id].trim() }))
+  const story: Story = { title: title.trim(), points }
+  const ready = story.title.length > 0 && points.length > 0
+  return (
+    <section aria-labelledby="design-story">
+      <h3 id="design-story">Story</h3>
+      <p className="muted small">A story tab in the Tableau workbook: one point per page, with what it shows. Pages with no caption are left out.</p>
+      <label className="menu-row">
+        <span>Story title</span>
+        <input value={title} maxLength={80} disabled={!editable || busy} onChange={(e) => setTitle(e.target.value)} />
+      </label>
+      {pages.map((p) => (
+        <label key={p.id} className="menu-row">
+          <span>{p.name}</span>
+          <input value={captions[p.id] ?? ""} maxLength={120} placeholder="What this page shows" disabled={!editable || busy} onChange={(e) => setCaptions({ ...captions, [p.id]: e.target.value })} />
+        </label>
+      ))}
+      {editable && (
+        <span className="form-actions">
+          <button type="button" className="btn btn-primary small" disabled={busy || !ready} onClick={() => onOps([{ op: "set_story", story }])}>
+            {current ? "Update story" : "Add story"}
+          </button>
+          {current && (
+            <button type="button" className="btn btn-quiet small" disabled={busy} onClick={() => onOps([{ op: "set_story", story: null }])}>
+              No story
+            </button>
+          )}
+        </span>
+      )}
+    </section>
   )
 }

@@ -3,13 +3,15 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { formatAs, formatValue, shownName, toVegaLite, valueFormat, yTitle } from "../preview/vegalite"
 import { Icon } from "./Icon"
-import { paletteOf, type Chart, type Column, type Explanation, type Row, type Theme } from "../types"
+import { paletteOf, type Chart, type Column, type Explanation, type LineValues, type Row, type Theme } from "../types"
 
 type Props = {
   chart: Chart
   rows: Row[] | undefined
   /** A number card's trend: its number per period, oldest first (docs/spec.md 5.7). */
   series?: Row[]
+  /** Its reference lines' values (docs/spec.md 5.8). */
+  lines?: LineValues[]
   truncated: boolean
   columns: Column[]
   dark: boolean
@@ -114,14 +116,14 @@ export function TableView({ chart, rows, columns }: { chart: Chart; rows: Row[];
   )
 }
 
-function VegaView({ chart, rows, columns, dark, theme, onMarkClick, highlight }: Pick<Props, "chart" | "columns" | "dark" | "theme" | "onMarkClick"> & { rows: Row[]; highlight?: unknown[] }) {
+function VegaView({ chart, rows, columns, dark, theme, onMarkClick, highlight, lines }: Pick<Props, "chart" | "columns" | "dark" | "theme" | "onMarkClick" | "lines"> & { rows: Row[]; highlight?: unknown[] }) {
   const [box, size] = useSize<HTMLDivElement>()
   const target = useRef<HTMLDivElement>(null)
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     if (!target.current || size.width < 40 || size.height < 40) return
-    const spec = toVegaLite(chart, rows, columns, { dark, theme, width: size.width, height: size.height, highlight })
+    const spec = toVegaLite(chart, rows, columns, { dark, theme, width: size.width, height: size.height, highlight, lines })
     if (!spec) return
     let finalize: (() => void) | undefined
     let live = true
@@ -144,7 +146,7 @@ function VegaView({ chart, rows, columns, dark, theme, onMarkClick, highlight }:
       live = false
       finalize?.()
     }
-  }, [chart, rows, columns, dark, theme, size.width, size.height, onMarkClick, highlight])
+  }, [chart, rows, columns, dark, theme, size.width, size.height, onMarkClick, highlight, lines])
 
   return (
     <div className="vega-box" ref={box}>
@@ -231,7 +233,7 @@ export function ChartCard(props: Props) {
       ) : chart.type === "table" ? (
         <TableView chart={chart} rows={rows} columns={props.columns} />
       ) : (
-        <VegaView chart={chart} rows={rows} columns={props.columns} dark={props.dark} theme={props.theme} onMarkClick={props.onMarkClick} highlight={highlight} />
+        <VegaView chart={chart} rows={rows} columns={props.columns} dark={props.dark} theme={props.theme} onMarkClick={props.onMarkClick} highlight={highlight} lines={props.lines} />
       )}
     </section>
   )

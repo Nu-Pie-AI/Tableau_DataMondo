@@ -3,7 +3,7 @@
 // aggregated by the backend (DuckDB), so Vega-Lite only draws: it never sums anything itself.
 
 import type { TopLevelSpec } from "vega-lite"
-import { paletteOf, rampOf, type Chart, type Column, type FieldFormat, type Row, type Theme } from "../types"
+import { paletteOf, rampOf, type Chart, type Column, type FieldFormat, type LineValues, type Row, type Theme } from "../types"
 
 export type Look = {
   dark: boolean
@@ -13,6 +13,8 @@ export type Look = {
   height: number
   /** Points to mark (from "Explain this chart"): their x values; the others fade. */
   highlight?: unknown[]
+  /** The chart's reference lines, as the backend worked them out (docs/spec.md 5.8). */
+  lines?: LineValues[]
 }
 
 /** The name a field shows under: its label (docs/spec.md section 5.5), else the column name. */
@@ -27,6 +29,9 @@ const AGG_LABEL: Record<string, string> = {
 /** The number format a chart's values show in: its measure's format (docs/spec.md section 5.5),
  * except for counts, which are always whole numbers. */
 export function valueFormat(chart: Chart, columns?: Pick<Column, "name" | "format">[]): FieldFormat | null {
+  // A share of the total or a change reads as a percent; a rank is a whole number.
+  if (chart.calc === "pct_total" || chart.calc === "pct_diff") return "percent"
+  if (chart.calc === "rank") return "integer"
   if (chart.y.agg === "count" || chart.y.agg === "countd") return null
   return columns?.find((c) => c.name === chart.y.field)?.format ?? null
 }
@@ -46,10 +51,32 @@ export function formatAs(value: number | null | undefined, format: FieldFormat |
   return value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })
 }
 
+/** A table calculation as Tableau names it on the axis: "% of Total Sum of Sales". */
+const CALC_LABEL: Record<string, string> = {
+  pct_total: "% of Total", rank: "Rank of", running_total: "Running Total of", pct_diff: "% Difference in",
+}
+
 export function yTitle(chart: Chart, columns?: Pick<Column, "name" | "label">[]): string {
   const label = AGG_LABEL[chart.y.agg] ?? ""
   const name = shownName(columns, chart.y.field)
+  const plain = label ? `${label} ${name}` : name
+  return chart.calc ? `${CALC_LABEL[chart.calc]} ${plain}` : plain
+}
+
+/** The second axis's title, as yTitle. */
+export function y2Title(chart: Chart, columns?: Pick<Column, "name" | "label">[]): string {
+  if (!chart.y2) return ""
+  const label = AGG_LABEL[chart.y2.agg] ?? ""
+  const name = shownName(columns, chart.y2.field)
   return label ? `${label} ${name}` : name
+}
+
+/** How a reference line is labelled: its own label, else Tableau's ("Average", "Median"...). */
+export function lineLabel(line: Pick<LineValues, "kind" | "label">, index = 0): string {
+  if (line.label) return line.label
+  if (line.kind === "quartiles") return ["Q1", "Median", "Q3"][index] ?? "Quartile"
+  if (line.kind === "parameter" || line.kind === "constant") return ""
+  return line.kind[0].toUpperCase() + line.kind.slice(1)
 }
 
 const TIME_UNIT: Record<string, string> = {
@@ -115,12 +142,79 @@ function xTip(chart: Chart, cols: Map<string, Column>) {
   return { field: "x", type: "temporal", title, ...(part ? { timeUnit: TIME_UNIT[part] } : {}), format: DATE_TIP[part ?? "day"] }
 }
 
-const tooltip = (chart: Chart, cols: Map<string, Column>, extra: object[] = []) => [
+/** The tooltip's added measures (t0, t1...) and, with a table calculation, the plain value. */
+function extraTips(chart: Chart, cols: Map<string, Column>, rows: Row[]): object[] {
+  const out: object[] = []
+  if (chart.calc && rows.some((r) => r.base !== undefined)) {
+    const plain = { ...chart, calc: null }
+    const f = valueFormat(plain, [...cols.values()])
+    out.push({ field: "base", title: yTitle(plain, [...cols.values()]), format: f ? D3_FORMAT[f].tip : ",.2~f" })
+  }
+  if (chart.y2) out.push({ field: "y2", title: y2Title(chart, [...cols.values()]), format: ",.2~f" })
+  ;(chart.tooltip ?? []).forEach((field, i) => {
+    const col = cols.get(field)
+    const f = col?.format ? D3_FORMAT[col.format].tip : ",.2~f"
+    out.push({ field: `t${i}`, title: col?.label || field, format: f })
+  })
+  return out
+}
+
+const baseTooltip = (chart: Chart, cols: Map<string, Column>, extra: object[] = []) => [
   ...(chart.x ? [xTip(chart, cols)] : []),
   ...(chart.color.field ? [{ field: "color", title: cols.get(chart.color.field)?.label || chart.color.field }] : []),
   { field: "y", title: yTitle(chart, [...cols.values()]), format: tipFormat(chart, cols) },
   ...extra,
 ]
+
+/** Reference lines and a second axis (docs/spec.md 5.8) laid over a chart: the same spec as a
+ * layer, with a rule per line value and, for y2, a line on its own right-hand axis. Charts
+ * without them keep their single-layer spec. */
+function withExtras(spec: TopLevelSpec, chart: Chart, columns: Column[], look: Look): TopLevelSpec {
+  const lines = (look.lines ?? []).filter((l) => l.values.length)
+  const y2 = chart.y2 && ["bar", "line", "area"].includes(chart.type)
+  if (!lines.length && !y2) return spec
+  const { mark, encoding, data, ...rest } = spec as unknown as { mark: object; encoding: Record<string, unknown>; data: { values: Row[] } }
+  const horizontal = chart.type === "bar_horizontal" || chart.type === "map"
+  const axis = horizontal ? "x" : "y"
+  const valueEnc = encoding[axis] as Record<string, unknown>
+  const text = look.dark ? "#d4d4d8" : "#3f3f46"
+  const fmt = valueFormat(chart, columns)
+  // The chart and its lines share one value scale (the lines draw no axis of their own); the
+  // second measure gets its own scale and right-hand axis.
+  const layers: object[] = [{ mark, encoding }]
+  const second: object[] = []
+  if (y2) {
+    second.push({
+      mark: { type: "line", point: true, color: paletteOf(look.theme)[1] },
+      encoding: {
+        x: encoding.x,
+        y: { field: "y2", type: "quantitative", title: y2Title(chart, columns), axis: { orient: "right", format: "~s" } },
+        tooltip: encoding.tooltip,
+      },
+    })
+  }
+  const ruleValues = lines.flatMap((l) => l.values.map((v, i) => ({ v, label: lineLabel(l, i) })))
+  if (ruleValues.length) {
+    const scale = { [axis]: { field: "v", type: "quantitative", title: valueEnc?.title, axis: valueEnc?.axis } }
+    layers.push({
+      data: { values: ruleValues },
+      mark: { type: "rule", strokeDash: [4, 3], color: text, strokeWidth: 1 },
+      encoding: { ...scale, tooltip: [{ field: "label", title: "Line" }, { field: "v", title: "Value", format: fmt ? D3_FORMAT[fmt].tip : ",.2~f" }] },
+    })
+    layers.push({
+      data: { values: ruleValues },
+      mark: { type: "text", align: horizontal ? "left" : "right", baseline: "bottom", dx: horizontal ? 3 : 0, dy: -2, color: text, fontSize: 10 },
+      encoding: {
+        ...scale,
+        // At the plot's right edge (its own width after the axes), so it never hides behind one.
+        ...(horizontal ? { y: { value: 0 } } : { x: { value: { expr: "width" } } }),
+        text: { field: "label" },
+      },
+    })
+  }
+  if (!y2) return { ...rest, data, layer: layers } as unknown as TopLevelSpec
+  return { ...rest, data, layer: [{ layer: layers }, ...second], resolve: { scale: { y: "independent" } } } as unknown as TopLevelSpec
+}
 
 /** The Vega-Lite spec for a chart, or null for chart types drawn in HTML (kpi, table). */
 /** When every value is the same (all 0, say), the axis has no range and Vega draws "NaN" ticks:
@@ -133,7 +227,14 @@ export function flatScale(rows: Row[]): { scale?: { domain: [number, number] } }
 }
 
 export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: Look): TopLevelSpec | null {
+  const spec = drawn(chart, rows, columns, look)
+  return spec && withExtras(spec, chart, columns, look)
+}
+
+function drawn(chart: Chart, rows: Row[], columns: Column[], look: Look): TopLevelSpec | null {
   const cols = new Map(columns.map((c) => [c.name, c]))
+  const extra = extraTips(chart, cols, rows)
+  const tooltip = (c: Chart, m: Map<string, Column>) => baseTooltip(c, m, extra)
   const base = {
     $schema: "https://vega.github.io/schema/vega-lite/v6.json",
     data: { values: rows.map((r) => ({ ...r, x: r.x ?? "Null", color: r.color ?? "Null" })) },
@@ -184,7 +285,7 @@ export function toVegaLite(chart: Chart, rows: Row[], columns: Column[], look: L
           x: { field: "x", type: "quantitative", title: nm(chart.x!.field), axis: { format: "~s" } },
           y: { field: "y", type: "quantitative", title: nm(chart.y.field), axis: { format: "~s" } },
           ...colorEncoding(chart, cols),
-          tooltip: [{ field: "x", title: nm(chart.x!.field) }, { field: "y", title: nm(chart.y.field) }],
+          tooltip: [{ field: "x", title: nm(chart.x!.field) }, { field: "y", title: nm(chart.y.field) }, ...extra],
         },
       } as TopLevelSpec
     case "pie":

@@ -713,6 +713,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
                 chart={c}
                 rows={data?.charts[c.id]?.rows}
                 series={data?.charts[c.id]?.series}
+                lines={data?.charts[c.id]?.lines}
                 truncated={data?.charts[c.id]?.truncated ?? false}
                 columns={sourceOf(dashboard, c).profile.columns}
                 dark={dark || spec.theme.background === "dark"}
@@ -782,7 +783,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
               </>
             )}
             {shownRight === "chart" && chart && (
-              <ChartMenu chart={chart} theme={spec.theme} pages={pages} profile={sourceOf(dashboard, chart).profile} sources={sources} clicked={clicked} busy={busy} onOps={edit} onClose={() => (setSelected(null), backToChat())} />
+              <ChartMenu chart={chart} theme={spec.theme} pages={pages} parameters={spec.parameters ?? []} profile={sourceOf(dashboard, chart).profile} sources={sources} clicked={clicked} busy={busy} onOps={edit} onClose={() => (setSelected(null), backToChat())} />
             )}
             {shownRight === "usage" && <UsagePanel api={api} dashboardId={dashboard.id} tick={usageTick} onClose={backToChat} />}
             {shownRight === "design" && <DesignPanel api={api} dashboard={dashboard} busy={busy} onOps={edit} onClose={backToChat} />}

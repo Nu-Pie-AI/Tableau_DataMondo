@@ -5,7 +5,20 @@ import type { ReactNode } from "react"
 import { FieldMark, roleOf } from "./FieldMark"
 import { Icon } from "./Icon"
 import { AGG_LABEL, aggsFor, colorFields, describeFilter, moveToSource, needsColorField, TYPE_LABEL, typesFor, xFields, yFields, changeType } from "../logic"
-import { DATE_PARTS, paletteOf, type Chart, type Column, type Op, type Page, type Profile, type Source, type Theme } from "../types"
+import { DATE_PARTS, paletteOf, type Chart, type Column, type Op, type Page, type Parameter, type Profile, type RefKind, type RefLine, type Source, type TableCalc, type Theme } from "../types"
+
+/** docs/spec.md section 5.8, in Tableau's words. */
+export const CALC_NAME: Record<TableCalc, string> = {
+  pct_total: "Percent of total", rank: "Rank", running_total: "Running total", pct_diff: "Percent difference",
+}
+export const LINE_NAME: Record<RefKind, string> = {
+  average: "Average", median: "Median", min: "Minimum", max: "Maximum", quartiles: "Quartiles", constant: "A fixed value", parameter: "A parameter",
+}
+const CALC_TYPES = ["bar", "bar_horizontal", "bar_stacked", "line", "area", "table", "heatmap", "map", "pie"]
+const LINE_TYPES = ["bar", "bar_horizontal", "bar_stacked", "line", "area", "scatter"]
+const Y2_TYPES = ["bar", "line", "area"]
+const MAX_LINES = 3
+const MAX_TIPS = 5
 
 type Props = {
   /** The dashboard's theme: the colors a chart can take. */
@@ -20,6 +33,8 @@ type Props = {
   busy: boolean
   onOps: (ops: Op[]) => void
   onClose: () => void
+  /** The dashboard's parameters: a reference line can sit at a number one. */
+  parameters?: Parameter[]
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -41,7 +56,108 @@ function Pill({ column, children }: { column: Column | undefined; children: Reac
   )
 }
 
-export function ChartMenu({ chart, profile, sources = [], pages, clicked, busy, onOps, onClose, theme }: Props) {
+/** Table calculation, second axis, reference lines and tooltip fields (docs/spec.md 5.8). */
+function Analytics({ chart, profile, parameters, onOps }: { chart: Chart; profile: Profile; parameters: Parameter[]; onOps: (ops: Op[]) => void }) {
+  const id = chart.id
+  const lines = chart.lines ?? []
+  const tips = chart.tooltip ?? []
+  const measures = profile.columns.filter((c) => (c.type === "integer" || c.type === "number") && c.role === "measure" && !c.code)
+  const numberParams = parameters.filter((p) => p.type === "number")
+  const setLines = (next: RefLine[]) => onOps([{ op: "set_chart_options", chart_id: id, lines: next }])
+  const kinds = (Object.keys(LINE_NAME) as RefKind[]).filter((k) => k !== "parameter" || numberParams.length)
+  return (
+    <div className="menu-section" aria-label="Analytics">
+      <h3 className="menu-section-head">Analytics</h3>
+      {CALC_TYPES.includes(chart.type) && chart.x && (
+        <Field label="Calculation">
+          <Select value={chart.calc ?? ""} onChange={(e) => onOps([{ op: "set_chart_options", chart_id: id, calc: e.target.value || "none" }])}>
+            <option value="">None</option>
+            {(Object.keys(CALC_NAME) as TableCalc[]).map((c) => (
+              <option key={c} value={c}>{CALC_NAME[c]}</option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      {Y2_TYPES.includes(chart.type) && (
+        <Field label="Second value">
+          <span className="menu-pair">
+            <Select value={chart.y2?.field ?? ""} aria-label="Second value field" onChange={(e) => onOps([{ op: "set_chart_options", chart_id: id, y2: e.target.value ? { field: e.target.value, agg: chart.y2?.agg ?? "sum" } : null }])}>
+              <option value="">None</option>
+              {measures.filter((c) => c.name !== chart.y.field).map((c) => (
+                <option key={c.name} value={c.name}>{c.label || c.name}</option>
+              ))}
+            </Select>
+            {chart.y2 && (
+              <Select value={chart.y2.agg} aria-label="Second value aggregation" onChange={(e) => onOps([{ op: "set_chart_options", chart_id: id, y2: { field: chart.y2!.field, agg: e.target.value } }])}>
+                {(["sum", "avg", "min", "max"] as const).map((a) => (
+                  <option key={a} value={a}>{AGG_LABEL[a]}</option>
+                ))}
+              </Select>
+            )}
+          </span>
+        </Field>
+      )}
+      {LINE_TYPES.includes(chart.type) && (
+        <div className="menu-field">
+          <span>Reference lines</span>
+          <ul className="line-list">
+            {lines.map((line, i) => (
+              <li key={i} className="line-row">
+                <Select value={line.kind} aria-label={`Line ${i + 1}`} onChange={(e) => {
+                  const kind = e.target.value as RefKind
+                  const next = { kind, label: line.label ?? null, value: kind === "constant" ? line.value ?? 0 : null, parameter: kind === "parameter" ? numberParams[0]?.name ?? null : null }
+                  setLines(lines.map((l, j) => (j === i ? next : l)))
+                }}>
+                  {kinds.map((k) => (
+                    <option key={k} value={k}>{LINE_NAME[k]}</option>
+                  ))}
+                </Select>
+                {line.kind === "constant" && (
+                  <input type="number" aria-label={`Line ${i + 1} value`} defaultValue={line.value ?? 0} key={`${i}-${line.value}`} className="line-value"
+                    onBlur={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v !== line.value) setLines(lines.map((l, j) => (j === i ? { ...l, value: v } : l))) }} />
+                )}
+                {line.kind === "parameter" && (
+                  <Select value={line.parameter ?? ""} aria-label={`Line ${i + 1} parameter`} onChange={(e) => setLines(lines.map((l, j) => (j === i ? { ...l, parameter: e.target.value } : l)))}>
+                    {numberParams.map((p) => (
+                      <option key={p.name} value={p.name}>{p.name}</option>
+                    ))}
+                  </Select>
+                )}
+                <button type="button" className="btn btn-quiet btn-icon" aria-label={`Remove line ${i + 1}`} onClick={() => setLines(lines.filter((_, j) => j !== i))}>
+                  <Icon name="close" size={14} />
+                </button>
+              </li>
+            ))}
+          </ul>
+          {lines.length < MAX_LINES && (
+            <button type="button" className="btn btn-quiet small" onClick={() => setLines([...lines, { kind: "average" }])}>
+              <Icon name="plus" size={14} /> Add a line
+            </button>
+          )}
+        </div>
+      )}
+      {chart.type !== "kpi" && measures.length > 0 && (
+        <div className="menu-field">
+          <span>Tooltip also shows</span>
+          <div className="tip-list">
+            {measures.map((c) => {
+              const on = tips.includes(c.name)
+              return (
+                <label key={c.name} className="tip-option">
+                  <input type="checkbox" checked={on} disabled={!on && tips.length >= MAX_TIPS}
+                    onChange={() => onOps([{ op: "set_chart_options", chart_id: id, tooltip: on ? tips.filter((t) => t !== c.name) : [...tips, c.name] }])} />
+                  {c.label || c.name}
+                </label>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function ChartMenu({ chart, profile, sources = [], pages, clicked, busy, onOps, onClose, theme, parameters = [] }: Props) {
   const cols = new Map(profile.columns.map((c) => [c.name, c]))
   const x = chart.x ? cols.get(chart.x.field) : undefined
   const y = cols.get(chart.y.field)
@@ -176,6 +292,7 @@ export function ChartMenu({ chart, profile, sources = [], pages, clicked, busy, 
             </Select>
           </Field>
         )}
+        <Analytics chart={chart} profile={profile} parameters={parameters} onOps={onOps} />
         {chart.filters.length > 0 && (
           <div className="menu-field">
             <span>Filters</span>

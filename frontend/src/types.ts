@@ -57,7 +57,29 @@ export type Filter = {
   max?: number | string | null
   n?: number | null
   unit?: "day" | "week" | "month" | "quarter" | "year" | null
+  /** How a dashboard filter shows on the Tableau dashboard (docs/spec.md section 5.8). */
+  control?: FilterControl | null
 }
+
+export type FilterControl = "list" | "dropdown" | "multi" | "radio" | "slider"
+export type RefKind = "average" | "median" | "min" | "max" | "constant" | "parameter" | "quartiles"
+export type TableCalc = "pct_total" | "rank" | "running_total" | "pct_diff"
+/** A reference line on a chart's value axis (docs/spec.md section 5.8). */
+export type RefLine = { kind: RefKind; value?: number | null; parameter?: string | null; label?: string | null }
+/** A value people set on the dashboard; formulas read it as [Parameters].[Name]. */
+export type Parameter = {
+  name: string
+  type: "number" | "text"
+  value: number | string
+  min?: number | null
+  max?: number | null
+  step?: number | null
+  values?: string[] | null
+}
+export type StoryPoint = { page: string; caption: string }
+export type Story = { title: string; points: StoryPoint[] }
+/** A line's values as the backend works them out: one, or three for quartiles. */
+export type LineValues = { kind: RefKind; label: string | null; values: number[] }
 
 export type Position = { col: number; row: number; w: number; h: number }
 
@@ -74,6 +96,11 @@ export type Chart = {
   position: Position | null
   /** The workbook page it sits on (docs/spec.md section 5.7); none means the first page. */
   page?: string | null
+  /** docs/spec.md section 5.8 */
+  lines?: RefLine[]
+  calc?: TableCalc | null
+  y2?: { field: string; agg: Agg } | null
+  tooltip?: string[]
 }
 
 /** A workbook page: one dashboard tab in Tableau, with its own grid. */
@@ -91,6 +118,8 @@ export type Spec = {
   calcs?: CalcField[]
   /** Empty or missing: one page, "Overview". */
   pages?: Page[]
+  parameters?: Parameter[]
+  story?: Story | null
 }
 
 export type Dataset = {
@@ -155,8 +184,9 @@ export type Version = {
   current: boolean
 }
 
-export type Row = { x?: unknown; y: number | null; color?: unknown }
-export type ChartData = Record<string, { rows: Row[]; truncated: boolean; series?: Row[] }>
+/** y2: the second axis's value; base: the value before a table calculation; t0..: tooltips. */
+export type Row = { x?: unknown; y: number | null; color?: unknown; y2?: number | null; base?: number | null; [tip: `t${number}`]: unknown }
+export type ChartData = Record<string, { rows: Row[]; truncated: boolean; series?: Row[]; lines?: LineValues[] }>
 
 /** One thing that stands out in a chart, read from its numbers (docs/spec.md section 5.4). */
 export type Finding = { chart_id: string; text: string }

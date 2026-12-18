@@ -4,7 +4,7 @@
    first page. */
 import { useEffect, useRef, useState } from "react"
 import { describeFilter, pageList } from "../logic"
-import type { Op, Source, Spec } from "../types"
+import type { Filter, FilterControl, Op, Parameter, Source, Spec } from "../types"
 import { Icon } from "./Icon"
 import { Select } from "./Select"
 
@@ -94,6 +94,7 @@ export function PageBar({ spec, sources, editable, busy, active, onActive, onOps
         {spec.filters.map((f) => (
           <span key={f.id} className="filter-pill" title={sources.length > 1 ? sources.find((s) => s.key === (f.source ?? "s1"))?.file_name : undefined}>
             {describeFilter(f)}
+            {editable && <ControlPicker filter={f} busy={busy} onOps={onOps} />}
             {editable && (
               <button type="button" disabled={busy} aria-label={`Remove filter ${describeFilter(f)}`} onClick={() => onOps([{ op: "remove_filter", scope: "dashboard", filter_id: f.id }])}>
                 <Icon name="close" size={12} />
@@ -110,6 +111,154 @@ export function PageBar({ spec, sources, editable, busy, active, onActive, onOps
           </span>
         )}
       </div>
+      {((spec.parameters?.length ?? 0) > 0 || editable) && (
+        <Parameters parameters={spec.parameters ?? []} editable={editable} busy={busy} onOps={onOps} />
+      )}
+    </div>
+  )
+}
+
+/** How a dashboard filter's card shows in Tableau (docs/spec.md section 5.8). */
+export const CONTROL_NAME: Record<FilterControl, string> = {
+  list: "List", dropdown: "Dropdown", multi: "Multi-select dropdown", radio: "Radio buttons", slider: "Slider",
+}
+
+function ControlPicker({ filter, busy, onOps }: { filter: Filter; busy: boolean; onOps: Props["onOps"] }) {
+  const [open, setOpen] = useState(false)
+  const range = filter.op === "between"
+  const choices = (Object.keys(CONTROL_NAME) as FilterControl[]).filter((c) => (c === "slider" ? range : !range || c === "list"))
+  return (
+    <span className="pill-menu-wrap">
+      <button type="button" className="pill-menu" aria-expanded={open} disabled={busy} aria-label={`Card style for ${describeFilter(filter)}`} title="How this filter's card shows in Tableau" onClick={() => setOpen(!open)}>
+        <Icon name="chevron" size={12} />
+      </button>
+      {open && (
+        <div className="add-filter-pop pill-pop" role="dialog" aria-label="Filter card style" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+          <label className="menu-row">
+            <span>Card in Tableau</span>
+            <Select value={filter.control ?? "list"} onChange={(e) => (setOpen(false), onOps([{ op: "set_filter_control", filter_id: filter.id, control: e.target.value }]))}>
+              {choices.map((c) => (
+                <option key={c} value={c}>{CONTROL_NAME[c]}</option>
+              ))}
+            </Select>
+          </label>
+        </div>
+      )}
+    </span>
+  )
+}
+
+/** The dashboard's parameters (docs/spec.md 5.8): each a slider, number box or list; a change
+ * is an edit (Undo puts it back). "+ Parameter" adds one. */
+export function Parameters({ parameters, editable, busy, onOps }: { parameters: Parameter[]; editable: boolean; busy: boolean; onOps: Props["onOps"] }) {
+  const [adding, setAdding] = useState(false)
+  return (
+    <div className="param-strip" aria-label="Parameters">
+      {parameters.map((p) => (
+        <ParameterControl key={p.name} parameter={p} editable={editable} busy={busy} onOps={onOps} />
+      ))}
+      {editable && (
+        <span className="add-filter-wrap">
+          <button type="button" className="btn btn-quiet small" aria-expanded={adding} disabled={busy || parameters.length >= 10} onClick={() => setAdding(!adding)} title="A value people set on the dashboard; formulas read it as [Parameters].[Name]">
+            <Icon name="plus" size={14} /> Parameter
+          </button>
+          {adding && <AddParameter taken={parameters.map((p) => p.name.toLowerCase())} onAdd={(param) => (setAdding(false), onOps([{ op: "add_parameter", parameter: param }]))} onCancel={() => setAdding(false)} />}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function ParameterControl({ parameter: p, editable, busy, onOps }: { parameter: Parameter; editable: boolean; busy: boolean; onOps: Props["onOps"] }) {
+  const [draft, setDraft] = useState(String(p.value))
+  useEffect(() => setDraft(String(p.value)), [p.value])
+  const commit = (raw: string) => {
+    const value = p.type === "number" ? Number(raw) : raw
+    if (p.type === "number" && !Number.isFinite(value)) return setDraft(String(p.value))
+    if (value !== p.value) onOps([{ op: "set_parameter", name: p.name, value }])
+  }
+  const ranged = p.type === "number" && p.min != null && p.max != null
+  return (
+    <span className="param-control">
+      <span className="param-name">{p.name}</span>
+      {p.type === "text" ? (
+        <Select value={String(p.value)} aria-label={p.name} disabled={!editable || busy} onChange={(e) => commit(e.target.value)}>
+          {(p.values ?? []).map((v) => (
+            <option key={v} value={v}>{v}</option>
+          ))}
+        </Select>
+      ) : ranged ? (
+        <>
+          <input type="range" aria-label={p.name} min={p.min!} max={p.max!} step={p.step ?? "any"} value={draft} disabled={!editable || busy}
+            onChange={(e) => setDraft(e.target.value)} onPointerUp={(e) => commit((e.target as HTMLInputElement).value)} onKeyUp={(e) => commit((e.target as HTMLInputElement).value)} />
+          <span className="param-value">{Number(draft).toLocaleString("en-US", { maximumFractionDigits: 4 })}</span>
+        </>
+      ) : (
+        <input type="number" className="param-number" aria-label={p.name} value={draft} disabled={!editable || busy}
+          onChange={(e) => setDraft(e.target.value)} onBlur={(e) => commit(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+      )}
+      {editable && (
+        <button type="button" className="param-remove" disabled={busy} aria-label={`Remove parameter ${p.name}`} onClick={() => onOps([{ op: "remove_parameter", name: p.name }])}>
+          <Icon name="close" size={12} />
+        </button>
+      )}
+    </span>
+  )
+}
+
+/** A new parameter: a number (with an optional range) or text with its choices. */
+export function AddParameter({ taken, onAdd, onCancel }: { taken: string[]; onAdd: (p: Parameter) => void; onCancel: () => void }) {
+  const [name, setName] = useState("")
+  const [type, setType] = useState<"number" | "text">("number")
+  const [value, setValue] = useState("0")
+  const [min, setMin] = useState("")
+  const [max, setMax] = useState("")
+  const [choices, setChoices] = useState("")
+  const num = (s: string) => (s.trim() === "" ? null : Number(s))
+  const list = choices.split(",").map((c) => c.trim()).filter(Boolean)
+  let problem = ""
+  const clean = name.trim()
+  if (!clean) problem = "Give it a name."
+  else if (/[[\]]/.test(clean)) problem = "A name can't have square brackets."
+  else if (taken.includes(clean.toLowerCase())) problem = "Another parameter has that name."
+  else if (type === "number") {
+    const v = Number(value), lo = num(min), hi = num(max)
+    if (!Number.isFinite(v) || (lo !== null && !Number.isFinite(lo)) || (hi !== null && !Number.isFinite(hi))) problem = "Use numbers."
+    else if ((lo !== null && v < lo) || (hi !== null && v > hi)) problem = "The value is outside min and max."
+    else if (lo !== null && hi !== null && lo >= hi) problem = "Min must be below max."
+  } else if (list.length < 2) problem = "List at least two choices, separated by commas."
+  const submit = () => {
+    if (problem) return
+    if (type === "number") onAdd({ name: clean, type, value: Number(value), min: num(min), max: num(max), step: null, values: null })
+    else onAdd({ name: clean, type, value: list[0], min: null, max: null, step: null, values: list })
+  }
+  return (
+    <div className="add-filter-pop" role="dialog" aria-label="Add a parameter" onKeyDown={(e) => e.key === "Escape" && onCancel()}>
+      <label className="menu-row">
+        <span>Name</span>
+        <input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} autoFocus />
+      </label>
+      <label className="menu-row">
+        <span>Kind</span>
+        <Select value={type} onChange={(e) => setType(e.target.value as "number" | "text")}>
+          <option value="number">Number</option>
+          <option value="text">Text choices</option>
+        </Select>
+      </label>
+      {type === "number" ? (
+        <>
+          <label className="menu-row"><span>Value</span><input type="number" value={value} onChange={(e) => setValue(e.target.value)} /></label>
+          <label className="menu-row"><span>Min (optional)</span><input type="number" value={min} onChange={(e) => setMin(e.target.value)} /></label>
+          <label className="menu-row"><span>Max (optional)</span><input type="number" value={max} onChange={(e) => setMax(e.target.value)} /></label>
+        </>
+      ) : (
+        <label className="menu-row"><span>Choices</span><input value={choices} placeholder="All, Top 10, Bottom 10" onChange={(e) => setChoices(e.target.value)} /></label>
+      )}
+      {problem && name && <p className="muted small" role="status">{problem}</p>}
+      <span className="form-actions">
+        <button type="button" className="btn btn-primary small" disabled={!!problem} onClick={submit}>Add parameter</button>
+        <button type="button" className="btn btn-quiet small" onClick={onCancel}>Cancel</button>
+      </span>
     </div>
   )
 }
