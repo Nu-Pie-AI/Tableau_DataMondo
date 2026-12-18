@@ -453,3 +453,98 @@ async def test_a_person_leaving_takes_their_unfinished_uploads(client, as_, sign
     assert list((tmp_path / "storage").rglob("*.part"))
     assert (await _send_event(client, signer, "user.deleted", PEOPLE["ana"])).status_code == 200
     assert list((tmp_path / "storage").rglob("*.part")) == []
+
+
+# ---- Saved relationships (docs/spec.md section 4.6) ----------------------------------------
+
+GOALS = "Region,Goal\nCentral,1\nEast,2\nNorth,3\n"
+
+
+@pytest.fixture
+async def with_goals(client, as_, made):
+    response = await add(client, as_("ana"), made, GOALS.encode(), "goals.csv")
+    assert response.status_code == 200, response.text
+    return response.json()["dashboard"]
+
+
+async def test_a_relationship_check_counts_unmatched_rows_on_both_sides(client, as_, with_goals):
+    import pandas as pd
+
+    orders = pd.read_csv(SAMPLE_CSV)
+    body = {"main": "s1", "other": "s2", "on": [["Region", "Region"]]}
+    response = await client.post(f"/dashboards/{with_goals['id']}/relationships/check",
+                                 json=body, headers=as_("ana"))  # fmt: skip
+    assert response.status_code == 200, response.text
+    got = response.json()
+    unmatched = int((~orders["Region"].isin(["Central", "East"])).sum())
+    assert got["main_rows"] == len(orders) and got["other_rows"] == 3
+    assert got["main_unmatched"] == unmatched and got["other_unmatched"] == 1  # North
+    assert got["main_side"] == "many" and got["other_side"] == "1"
+    assert got["warnings"] == [
+        f"{unmatched:,} rows of orders.csv have no match in goals.csv.",
+        "1 row of goals.csv has no match in orders.csv.",
+    ]
+
+
+async def test_many_to_many_keys_are_warned_about(client, as_, two):
+    body = {"main": "s1", "other": "s2", "on": [["Region", "Region"]]}
+    got = (await client.post(f"/dashboards/{two['id']}/relationships/check", json=body,
+                             headers=as_("ana"))).json()  # fmt: skip
+    assert got["main_side"] == "many" and got["other_side"] == "many"
+    assert any("many to many" in w for w in got["warnings"])
+
+
+async def test_relationship_checks_are_scoped(client, as_, with_goals):
+    url = f"/dashboards/{with_goals['id']}/relationships/check"
+    body = {"main": "s1", "other": "s2", "on": [["Region", "Region"]]}
+    other_org = await client.post(url, json=body, headers=as_("cat", org=ORG_B))
+    assert other_org.status_code == 404
+    same = await client.post(url, json={**body, "other": "s1"}, headers=as_("ana"))
+    assert same.status_code == 422
+    bad = await client.post(url, json={**body, "on": [["Nope", "Region"]]}, headers=as_("ana"))
+    assert bad.status_code == 422 and "no field" in bad.json()["error"]["message"]
+
+
+async def test_relationships_are_saved_in_the_spec_and_keep_their_files(client, as_, with_goals):
+    rel = {"main": "s1", "other": "s2", "on": [["Region", "Region"]]}
+    saved = await edit(client, as_("ana"), with_goals,
+                       [{"op": "add_relationship", "relationship": rel}])  # fmt: skip
+    assert saved.status_code == 200, saved.text
+    dash = saved.json()["dashboard"]
+    assert dash["spec"]["relationships"] == [{"id": "r1", **rel}]
+    # The same pair again, either way round, is refused.
+    mirror = {"main": "s2", "other": "s1", "on": [["Region", "Region"]]}
+    again = await edit(client, as_("ana"), dash,
+                       [{"op": "add_relationship", "relationship": mirror}])  # fmt: skip
+    assert again.status_code == 422 and "already related" in again.text
+    for wrong in (
+        {"main": "s1", "other": "s1", "on": [["Region", "Region"]]},
+        {"main": "s1", "other": "s2", "on": [["Region", "Goal Typo"]]},
+        {"main": "s1", "other": "s7", "on": [["Region", "Region"]]},
+    ):
+        refused = await edit(client, as_("ana"), dash,
+                             [{"op": "add_relationship", "relationship": wrong}])  # fmt: skip
+        assert refused.status_code == 422, wrong
+    # A file a relationship uses stays, like one a chart uses.
+    gone = [{"op": "remove_chart", "chart_id": c["id"]}
+            for c in dash["spec"]["charts"] if c["source"] == "s2"]  # fmt: skip
+    dash = (await edit(client, as_("ana"), dash, gone)).json()["dashboard"]
+    kept = await client.delete(f"/dashboards/{dash['id']}/files/s2", headers=as_("ana"))
+    assert kept.status_code == 409
+    removed = await edit(client, as_("ana"), dash, [{"op": "remove_relationship", "id": "r1"}])
+    assert removed.json()["dashboard"]["spec"]["relationships"] == []
+    missing = await edit(client, as_("ana"), removed.json()["dashboard"],
+                         [{"op": "remove_relationship", "id": "r1"}])  # fmt: skip
+    assert missing.status_code == 422
+
+
+def test_cleaning_moves_relationships_with_the_file():
+    from app.tableau_builder.prep import moved_to
+
+    spec = Spec.model_validate({
+        "title": "T", "dataset_id": "d", "charts": [],
+        "relationships": [{"id": "r1", "main": "s1", "other": "s2", "on": [["A", "B"]]}],
+    })  # fmt: skip
+    moved = moved_to(spec, "s2", "s3")
+    assert (moved.relationships[0].main, moved.relationships[0].other) == ("s1", "s3")
+    assert spec.relationships[0].other == "s2"  # the old version is untouched

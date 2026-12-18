@@ -158,3 +158,20 @@ def test_treat_as_a_number_undoes_the_ais_id():
     assert problems == []
     col = fields.effective(new, profile)["s1"]["columns"][0]
     assert col["role"] == "measure" and "code" not in col and col["amount"] is True
+
+
+async def test_a_cleaned_file_keeps_what_was_judged(client, as_, platform, made):
+    """Where Track 1 (cleaning) meets the id judging: ids and amounts survive a clean."""
+    platform.answer = kinds_answer(["EmployeeKey"])
+    repeated = (STAFF + "290,Sales Rep,1\n").encode()  # one repeated row to remove
+    dash = (await add(client, as_("ana"), made, repeated)).json()["dashboard"]
+    before = len(platform.requests)
+    cleaned = await client.post(f"/dashboards/{dash['id']}/files/s2/clean",
+                                json={"actions": [{"action": "dedupe"}],
+                                      "base_version": dash["version"]},
+                                headers=as_("ana"))  # fmt: skip
+    assert cleaned.status_code == 201, cleaned.text
+    body = cleaned.json()
+    assert column(body["dashboard"], body["key"], "EmployeeKey")["code"] is True
+    assert column(body["dashboard"], body["key"], "Units").get("amount") is True
+    assert len(platform.requests) == before  # nothing asked again

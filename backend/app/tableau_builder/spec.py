@@ -287,6 +287,19 @@ class Page(Strict):
     name: str = Field(min_length=1, max_length=40)
 
 
+MAX_RELATIONSHIPS = 10
+
+
+class Relationship(Strict):
+    """How two files of a dashboard belong together (docs/spec.md section 4.6): ``main``'s
+    fields matched to ``other``'s, pair by pair. It changes no data on its own."""
+
+    id: str = Field(default="", max_length=10)
+    main: str = Field(pattern=SOURCE_KEY)
+    other: str = Field(pattern=SOURCE_KEY)
+    on: list[tuple[str, str]] = Field(min_length=1, max_length=3)
+
+
 class Spec(Strict):
     spec_version: Literal[1] = 1
     title: str = Field(min_length=1, max_length=MAX_TITLE)
@@ -299,6 +312,7 @@ class Spec(Strict):
     calcs: list[CalcField] = Field(default_factory=list, max_length=MAX_CALCS)
     # Empty: one page, "Overview". Charts without a page are on the first one.
     pages: list[Page] = Field(default_factory=list, max_length=MAX_PAGES)
+    relationships: list[Relationship] = Field(default_factory=list, max_length=MAX_RELATIONSHIPS)
     parameters: list[Parameter] = Field(default_factory=list, max_length=MAX_PARAMETERS)
     story: Story | None = None
 

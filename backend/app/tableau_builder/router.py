@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import Viewer, get_viewer
 from app.core.exceptions import AppException
-from app.tableau_builder import pieces, service
+from app.tableau_builder import pieces, prep, service
 
 router = APIRouter()
 
@@ -548,6 +548,64 @@ async def stack_files(
     return await service.stack_files(
         session, viewer, state.storage, dashboard_id, [k[:4] for k in body.keys],
         state.platform, state.settings,
+    )  # fmt: skip
+
+
+# ---- Data prep (docs/spec.md sections 4.5 and 4.6) ----------------------------------------
+
+
+class CleanAction(BaseModel):
+    action: str = Field(max_length=20)
+    field: str | None = Field(default=None, max_length=200)
+    method: str | None = Field(default=None, max_length=10)
+    value: str | int | float | bool | None = None
+
+
+class CleanBody(BaseModel):
+    actions: list[CleanAction] = Field(min_length=1, max_length=20)
+    base_version: int
+
+
+@router.get("/dashboards/{dashboard_id}/files/{key}/clean")
+async def clean_suggestions(
+    dashboard_id: uuid.UUID,
+    key: str,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return await prep.clean_suggestions(
+        session, viewer, request.app.state.storage, dashboard_id, key[:4]
+    )
+
+
+@router.post("/dashboards/{dashboard_id}/files/{key}/clean", status_code=201)
+async def clean_file(
+    dashboard_id: uuid.UUID,
+    key: str,
+    body: CleanBody,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    actions = [a.model_dump(exclude_none=True) for a in body.actions]
+    return await prep.clean_file(
+        session, viewer, request.app.state.storage, dashboard_id, key[:4], actions,
+        body.base_version,
+    )  # fmt: skip
+
+
+@router.post("/dashboards/{dashboard_id}/relationships/check")
+async def check_relationship(
+    dashboard_id: uuid.UUID,
+    body: LinkBody,
+    request: Request,
+    viewer: Viewer = Depends(get_viewer),
+    session: AsyncSession = Depends(db),
+) -> dict[str, Any]:
+    return await prep.check_relationship(
+        session, viewer, request.app.state.storage, dashboard_id, body.main, body.other,
+        [(a[:200], b[:200]) for a, b in body.on],
     )  # fmt: skip
 
 

@@ -10,7 +10,7 @@ import { ACCEPT, filesProblem } from "./DropZone"
 import { describeData, describeValues, fileUses, filledText, health, HEALTH_LABEL, percentFilled } from "./DataPanel"
 import { FieldMark, roleOf } from "./FieldMark"
 import { Icon } from "./Icon"
-import { AGGS, type Agg, type Chart, type Column, type Dashboard, type FieldFormat, type Op, type RowsPage, type Source } from "../types"
+import { AGGS, type Agg, type Chart, type CleanAction, type CleanSuggestion, type Column, type Dashboard, type FieldFormat, type FillMethod, type Op, type RelationshipCheck, type RowsPage, type Source } from "../types"
 import { formatValue } from "../preview/vegalite"
 import { chartsThatFit, moveToSource } from "../logic"
 
@@ -110,8 +110,24 @@ export function DataPane(props: Props) {
       <div className="data-body">
         {tab === "fields" && <Fields {...props} source={source} />}
         {tab === "rows" && <Rows api={props.api} dashboardId={dashboard.id} source={source} version={dashboard.version} />}
-        {tab === "quality" && <Quality source={source} edit={editable ? props.edit : undefined} busy={busy} />}
-        {tab === "schema" && <Schema sources={sources} onPick={(key) => (setPicked(key), setTab("fields"))} />}
+        {tab === "quality" && (
+          <>
+            <CleanFixes api={props.api} dashboard={dashboard} source={source} editable={editable} busy={busy} onDashboard={props.onDashboard} onPick={setPicked} />
+            <Quality source={source} edit={editable ? props.edit : undefined} busy={busy} />
+          </>
+        )}
+        {tab === "schema" && (
+          <Schema
+            sources={sources}
+            onPick={(key) => (setPicked(key), setTab("fields"))}
+            api={props.api}
+            dashboard={dashboard}
+            editable={editable}
+            busy={busy}
+            edit={props.edit}
+            onLinked={(key, d) => (setPicked(key), props.onDashboard(d, "The linked file is added. Click “Use for … charts” to point charts at it."))}
+          />
+        )}
       </div>
       {!editable && <p className="muted small data-foot">Shared with you: look only.</p>}
       {busy && <span className="sr-only" role="status">Saving…</span>}
@@ -226,6 +242,7 @@ function Files({ sources, dashboard, editable, busy, picked, onPick, onAdd, onRe
           main={picked}
           busy={busy}
           onCancel={() => setOpen(null)}
+          onCheck={(other, on) => api.checkRelationship(dashboard.id, picked, other, on)}
           onLink={async (other, on) => {
             const made = await api.link(dashboard.id, picked, other, on)
             setOpen(null)
@@ -268,21 +285,61 @@ function useAction() {
   return { error, working, act }
 }
 
-export function LinkForm({ sources, main, busy, onLink, onCancel }: { sources: Source[]; main: string; busy: boolean; onLink: (other: string, on: [string, string][]) => Promise<void>; onCancel: () => void }) {
+type LinkFormProps = {
+  sources: Source[]
+  main: string
+  busy: boolean
+  onLink: (other: string, on: [string, string][], main: string) => Promise<void>
+  onCancel: () => void
+  /** Counts the matches before linking or saving (docs/spec.md section 4.6). */
+  onCheck?: (other: string, on: [string, string][], main: string) => Promise<RelationshipCheck>
+  /** Pick the main file too (relating any two files), and the button's words. */
+  pickMain?: boolean
+  label?: string
+}
+
+export function LinkForm(props: LinkFormProps) {
+  const { sources, busy, onLink, onCancel, onCheck } = props
+  const [mainKey, setMainKey] = useState(props.main)
+  const main = mainKey
   const others = sources.filter((s) => s.key !== main)
   const [other, setOther] = useState(others[0]?.key ?? "")
+  const [check, setCheck] = useState<RelationshipCheck | null>(null)
+  useEffect(() => setCheck(null), [main, other])
   const mainCols = sources.find((s) => s.key === main)?.profile.columns ?? []
   const otherCols = sources.find((s) => s.key === other)?.profile.columns ?? []
   // Start with a field both files have, when there is one.
   const common = mainCols.find((c) => !c.formula && otherCols.some((o) => o.name === c.name))?.name
-  const [pairs, setPairs] = useState<[string, string][]>([[common ?? mainCols[0]?.name ?? "", common ?? otherCols[0]?.name ?? ""]])
+  const start = (): [string, string][] => [[common ?? mainCols[0]?.name ?? "", common ?? otherCols[0]?.name ?? ""]]
+  const [pairs, setPairs] = useState<[string, string][]>(start)
+  const first = useRef(true)
+  useEffect(() => {
+    // Another pair of files starts again from a field both have.
+    if (first.current) first.current = false
+    else setPairs(start())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [main, other])
   const { error, working, act } = useAction()
   const mainName = sources.find((s) => s.key === main)?.file_name
   return (
-    <form className="mini-form" onSubmit={(e) => (e.preventDefault(), act(() => onLink(other, pairs)))}>
-      <p className="small">
-        Every row of <strong>{mainName}</strong> gets the matching row's fields from:
-      </p>
+    <form className="mini-form" onSubmit={(e) => (e.preventDefault(), act(() => onLink(other, pairs, main)))}>
+      {props.pickMain ? (
+        <>
+          <p className="small">Relate the rows of</p>
+          <Select aria-label="First file" value={mainKey} onChange={(e) => (setMainKey(e.target.value), setOther(sources.find((s) => s.key !== e.target.value)?.key ?? ""))}>
+            {sources.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.file_name}
+              </option>
+            ))}
+          </Select>
+          <p className="small">to the matching rows of:</p>
+        </>
+      ) : (
+        <p className="small">
+          Every row of <strong>{mainName}</strong> gets the matching row's fields from:
+        </p>
+      )}
       <Select aria-label="File to link" value={other} onChange={(e) => setOther(e.target.value)}>
         {others.map((s) => (
           <option key={s.key} value={s.key}>
@@ -310,10 +367,16 @@ export function LinkForm({ sources, main, busy, onLink, onCancel }: { sources: S
           <Icon name="plus" size={14} /> Match on another field
         </button>
       )}
+      {check && <MatchReport check={check} main={mainName ?? ""} other={sources.find((s) => s.key === other)?.file_name ?? ""} />}
       {error && <p className="error small" role="alert">{error}</p>}
       <span className="form-actions">
+        {onCheck && (
+          <button type="button" className="btn small" disabled={busy || working || !other} onClick={() => act(async () => setCheck(await onCheck(other, pairs, main)))}>
+            Check
+          </button>
+        )}
         <button type="submit" className="btn btn-primary small" disabled={busy || working || !other}>
-          {working ? "Linking…" : "Link files"}
+          {working ? "Working…" : (props.label ?? "Link files")}
         </button>
         <button type="button" className="btn btn-quiet small" onClick={onCancel}>
           Cancel
@@ -770,6 +833,131 @@ function Quality({ source, edit, busy }: { source: Source; edit?: Edit; busy: bo
   )
 }
 
+// ---- Cleaning (docs/spec.md section 4.5) ----------------------------------------------------
+
+const FIX_LABEL: Record<CleanSuggestion["action"], string> = {
+  trim: "Trim spaces",
+  dates: "Read as dates",
+  currency: "Read as numbers",
+  fill: "Fill empty values",
+  drop_empty: "Drop rows where it is empty",
+  dedupe: "Remove repeated rows",
+}
+
+const METHOD_LABEL: Record<FillMethod, string> = { median: "the median", mode: "the most common value", value: "a value" }
+
+const fixKey = (s: CleanSuggestion) => `${s.action}:${s.field ?? ""}`
+
+/** What one fix changes, in words: "12 values", "3 rows". */
+export function fixCount(s: CleanSuggestion): string {
+  const rows = s.action === "dedupe" || s.action === "drop_empty"
+  const word = rows ? "row" : s.action === "fill" ? "empty value" : "value"
+  return `${s.count.toLocaleString("en-US")} ${word}${s.count === 1 ? "" : "s"}`
+}
+
+/** The picked fixes as the request sends them, in the order the list shows them. */
+export function cleanActions(found: CleanSuggestion[], picked: Set<string>, methods: Record<string, FillMethod>, values: Record<string, string>): CleanAction[] {
+  return found
+    .filter((s) => picked.has(fixKey(s)))
+    .map((s) => {
+      const a: CleanAction = { action: s.action }
+      if (s.field !== undefined) a.field = s.field
+      if (s.action === "fill") {
+        a.method = methods[fixKey(s)] ?? s.methods?.[0] ?? "mode"
+        if (a.method === "value") a.value = values[fixKey(s)] ?? ""
+      }
+      return a
+    })
+}
+
+type CleanProps = {
+  api: Api
+  dashboard: Dashboard
+  source: Source
+  editable: boolean
+  busy: boolean
+  onDashboard: (d: Dashboard, done?: string) => void
+  onPick: (key: string) => void
+}
+
+function CleanFixes({ api, dashboard, source, editable, busy, onDashboard, onPick }: CleanProps) {
+  const [found, setFound] = useState<CleanSuggestion[] | null>(null)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [methods, setMethods] = useState<Record<string, FillMethod>>({})
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const { error, working, act } = useAction()
+  useEffect(() => {
+    let live = true
+    setFound(null)
+    setPicked(new Set())
+    setLoadError(null)
+    api
+      .cleanSuggestions(dashboard.id, source.key)
+      .then((s) => live && setFound(s))
+      .catch((e) => live && setLoadError((e as Error).message))
+    return () => {
+      live = false
+    }
+  }, [api, dashboard.id, dashboard.version, source.key])
+  if (loadError) return <p className="error small" role="alert">{loadError}</p>
+  if (found === null) return <p className="muted small" role="status">Looking for fixes…</p>
+  if (found.length === 0) return <p className="small clean-none">No fixes needed: no stray spaces, unread dates or amounts, empty values or repeated rows.</p>
+  const toggle = (k: string) => setPicked((p) => (p.has(k) ? new Set([...p].filter((x) => x !== k)) : new Set([...p, k])))
+  const apply = () =>
+    act(async () => {
+      const made = await api.clean(dashboard.id, source.key, cleanActions(found, picked, methods, values), dashboard.version)
+      onPick(made.key)
+      onDashboard(made.dashboard, `${made.changes.join(" ")} The dashboard now uses the cleaned copy; Undo goes back.`)
+    })
+  return (
+    <section className="clean" aria-label="Fixes for this file">
+      <h3 className="clean-head">
+        Fixes <span className="count">{found.length}</span>
+      </h3>
+      <ul className="clean-list">
+        {found.map((s) => {
+          const k = fixKey(s)
+          return (
+            <li key={k} className="clean-item">
+              <label className="check small">
+                {editable && <input type="checkbox" checked={picked.has(k)} disabled={busy || working} onChange={() => toggle(k)} />}
+                <span>
+                  <strong>{FIX_LABEL[s.action]}</strong>
+                  {s.field !== undefined && <> in {s.field}</>}
+                  <span className="muted"> · {fixCount(s)}</span>
+                </span>
+              </label>
+              {s.examples.length > 0 && <span className="muted small clean-examples">e.g. {s.examples.map((v) => `“${String(v)}”`).join(", ")}</span>}
+              {editable && s.action === "fill" && picked.has(k) && (
+                <span className="clean-method">
+                  <Select aria-label={`Fill ${s.field} with`} value={methods[k] ?? s.methods?.[0] ?? "mode"} onChange={(e) => setMethods({ ...methods, [k]: e.target.value as FillMethod })}>
+                    {(s.methods ?? ["mode", "value"]).map((m) => (
+                      <option key={m} value={m}>
+                        with {METHOD_LABEL[m]}
+                      </option>
+                    ))}
+                  </Select>
+                  {(methods[k] ?? s.methods?.[0]) === "value" && (
+                    <input className="input small" aria-label={`Value for ${s.field}`} placeholder="Value" value={values[k] ?? ""} onChange={(e) => setValues({ ...values, [k]: e.target.value })} />
+                  )}
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {error && <p className="error small" role="alert">{error}</p>}
+      {editable && (
+        <button type="button" className="btn btn-primary small" disabled={busy || working || picked.size === 0} onClick={apply}>
+          <Icon name="sparkle" size={14} /> {working ? "Cleaning…" : picked.size ? `Clean the file (${picked.size} fix${picked.size === 1 ? "" : "es"})` : "Pick fixes to apply"}
+        </button>
+      )}
+      <p className="muted small">The file itself stays as it is: the dashboard moves to a cleaned copy, and Undo takes it back.</p>
+    </section>
+  )
+}
+
 // ---- Schema ----------------------------------------------------------------------------------
 
 /** How two files could join: a column both have (by name), and which side has one row per
@@ -792,8 +980,61 @@ export function joinsOf(sources: Source[]): Join[] {
   return out
 }
 
-function Schema({ sources, onPick }: { sources: Source[]; onPick: (key: string) => void }) {
+type SchemaProps = {
+  sources: Source[]
+  onPick: (key: string) => void
+  api: Api
+  dashboard: Dashboard
+  editable: boolean
+  busy: boolean
+  edit: Edit
+  onLinked: (key: string, d: Dashboard) => void
+}
+
+/** "312 rows of orders.csv have no match in goals.csv" and the rest, from a check. */
+export function MatchReport({ check, main, other }: { check: RelationshipCheck; main: string; other: string }) {
+  return (
+    <div className={`match-report${check.warnings.length ? " warn" : ""}`} role="status">
+      <span className="schema-link">
+        <span className="schema-card">{check.main_side}</span>
+        <span className="small">
+          {main} · {other}
+        </span>
+        <span className="schema-card">{check.other_side}</span>
+      </span>
+      <span className="small">
+        Unmatched: {check.main_unmatched.toLocaleString("en-US")} of {check.main_rows.toLocaleString("en-US")} rows in {main},{" "}
+        {check.other_unmatched.toLocaleString("en-US")} of {check.other_rows.toLocaleString("en-US")} in {other}.
+      </span>
+      {check.warnings.map((w) => (
+        <span key={w} className="schema-warn small">
+          {w}
+        </span>
+      ))}
+      {check.warnings.length === 0 && <span className="small">Every row has a match, one row per key on the linked side.</span>}
+    </div>
+  )
+}
+
+function Schema({ sources, onPick, api, dashboard, editable, busy, edit, onLinked }: SchemaProps) {
   const joins = joinsOf(sources)
+  const saved = dashboard.spec.relationships ?? []
+  const [checks, setChecks] = useState<Record<string, RelationshipCheck | string>>({})
+  const [adding, setAdding] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  const { error, working, act } = useAction()
+  const name = (key: string) => sources.find((s) => s.key === key)?.file_name ?? key
+  useEffect(() => {
+    let live = true
+    for (const r of dashboard.spec.relationships ?? [])
+      api
+        .checkRelationship(dashboard.id, r.main, r.other, r.on)
+        .then((c) => live && setChecks((all) => ({ ...all, [r.id]: c })))
+        .catch((e) => live && setChecks((all) => ({ ...all, [r.id]: (e as Error).message })))
+    return () => {
+      live = false
+    }
+  }, [api, dashboard.id, dashboard.version, dashboard.spec.relationships])
   return (
     <div className="schema">
       <ul className="schema-files" aria-label="Data files">
@@ -809,6 +1050,75 @@ function Schema({ sources, onPick }: { sources: Source[]; onPick: (key: string) 
           </li>
         ))}
       </ul>
+      {sources.length >= 2 && (
+        <>
+          <h3 className="schema-head">Relationships</h3>
+          {saved.length === 0 && <p className="muted small">None saved yet. Relate two files to see how their rows match before you link them.</p>}
+          <ul className="schema-rels" aria-label="Saved relationships">
+            {saved.map((r) => {
+              const c = checks[r.id]
+              return (
+                <li key={r.id} className="schema-rel">
+                  <strong className="small">
+                    {name(r.main)} ⟷ {name(r.other)}
+                  </strong>
+                  <span className="muted small">on {r.on.map(([a, b]) => (a === b ? a : `${a} = ${b}`)).join(", ")}</span>
+                  {c === undefined ? (
+                    <span className="muted small">Counting matches…</span>
+                  ) : typeof c === "string" ? (
+                    <span className="error small">{c}</span>
+                  ) : (
+                    <MatchReport check={c} main={name(r.main)} other={name(r.other)} />
+                  )}
+                  {editable && (
+                    <span className="form-actions">
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={busy || working}
+                        title="A new data source: every row of the first file with the matching row's fields of the second"
+                        onClick={() =>
+                          act(async () => {
+                            const made = await api.link(dashboard.id, r.main, r.other, r.on)
+                            onLinked(made.key, made.dashboard)
+                          })
+                        }
+                      >
+                        Link files
+                      </button>
+                      <button type="button" className="btn btn-quiet small" disabled={busy || working} onClick={async () => setNote(await edit([{ op: "remove_relationship", id: r.id }]))}>
+                        Remove
+                      </button>
+                    </span>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+          {(error || note) && <p className="error small" role="alert">{error ?? note}</p>}
+          {editable &&
+            (adding ? (
+              <LinkForm
+                sources={sources}
+                main={sources[0].key}
+                busy={busy}
+                pickMain
+                label="Save relationship"
+                onCancel={() => setAdding(false)}
+                onCheck={(other, on, main) => api.checkRelationship(dashboard.id, main, other, on)}
+                onLink={async (other, on, main) => {
+                  const problem = await edit([{ op: "add_relationship", relationship: { main, other, on } }])
+                  if (problem) throw new Error(problem)
+                  setAdding(false)
+                }}
+              />
+            ) : (
+              <button type="button" className="btn btn-quiet small" disabled={busy} onClick={() => setAdding(true)}>
+                <Icon name="plus" size={14} /> Relate two files
+              </button>
+            ))}
+        </>
+      )}
       {sources.length < 2 ? (
         <p className="muted small">Add another data file to see how the files connect.</p>
       ) : joins.length === 0 ? (
@@ -830,7 +1140,7 @@ function Schema({ sources, onPick }: { sources: Source[]; onPick: (key: string) 
               </li>
             ))}
           </ul>
-          <p className="muted small">"1" means one row per value in that file. To bring one file's fields onto another's rows, use Link under Files.</p>
+          <p className="muted small">"1" means one row per value in that file. Relate two files above to count the rows with no match.</p>
         </>
       )}
     </div>

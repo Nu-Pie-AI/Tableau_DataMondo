@@ -21,6 +21,7 @@ from app.tableau_builder.spec import (
     MAX_CHARTS,
     MAX_PAGES,
     MAX_PARAMETERS,
+    MAX_RELATIONSHIPS,
     MAX_TITLE,
     Agg,
     CalcField,
@@ -36,6 +37,7 @@ from app.tableau_builder.spec import (
     Parameter,
     Position,
     RefLine,
+    Relationship,
     Sort,
     Spec,
     Story,
@@ -243,6 +245,18 @@ class SetStory(Op):
     story: Story | None
 
 
+class AddRelationship(Op):
+    """Saves how two files belong together (docs/spec.md section 4.6); the id is given here."""
+
+    op: Literal["add_relationship"]
+    relationship: Relationship
+
+
+class RemoveRelationship(Op):
+    op: Literal["remove_relationship"]
+    id: str
+
+
 AnyOp = Annotated[
     AddChart
     | RemoveChart
@@ -269,7 +283,9 @@ AnyOp = Annotated[
     | AddParameter
     | SetParameter
     | RemoveParameter
-    | SetStory,
+    | SetStory
+    | AddRelationship
+    | RemoveRelationship,
     Field(discriminator="op"),
 ]
 OPS = TypeAdapter(list[AnyOp])
@@ -286,6 +302,7 @@ OP_MODELS: dict[str, tuple[type[Op], ...]] = {
     "set_filter_control": (SetFilterControl,), "add_parameter": (AddParameter,),
     "set_parameter": (SetParameter,), "remove_parameter": (RemoveParameter,),
     "set_story": (SetStory,),
+    "add_relationship": (AddRelationship,), "remove_relationship": (RemoveRelationship,),
 }  # fmt: skip
 
 
@@ -615,6 +632,7 @@ def check_spec(spec: Spec, profiles: dict[str, Any]) -> list[str]:
         for index, point in enumerate(spec.story.points):
             if point.page not in known_pages:
                 problems.append(f"story.points[{index}]: there is no page {point.page!r}")
+    problems += check_relationships(spec, by_source)
     return problems
 
 
@@ -640,6 +658,34 @@ def check_parameters(spec: Spec) -> list[str]:
         for name in formula.parameters_used(calc.formula):
             if spec.parameter(name) is None:
                 problems.append(f"calculated field {calc.name!r} uses a missing parameter {name!r}")
+    return problems
+
+
+def check_relationships(spec: Spec, by_source: dict[str, dict[str, dict[str, Any]]]) -> list[str]:
+    problems: list[str] = []
+    seen: set[tuple[str, str, tuple[tuple[str, str], ...]]] = set()
+    for r in spec.relationships:
+        where = f"relationship {r.id or '(new)'}"
+        if r.main == r.other:
+            problems.append(f"{where}: relate two different files")
+            continue
+        missing = [k for k in (r.main, r.other) if k not in by_source]
+        if missing:
+            problems.append(f"{where}: there is no data source {missing[0]!r}")
+            continue
+        for left, right in r.on:
+            for key, name in ((r.main, left), (r.other, right)):
+                col = by_source[key].get(name)
+                if col is None or col.get("formula"):
+                    problems.append(f"{where}: {key} has no data field {name!r}")
+        pair = (r.main, r.other, tuple(sorted(r.on)))
+        mirror = (r.other, r.main, tuple(sorted((b, a) for a, b in r.on)))
+        if pair in seen or mirror in seen:
+            problems.append(f"{where}: these files are already related on these fields")
+        seen.add(pair)
+    ids = [r.id for r in spec.relationships]
+    if len(set(ids)) != len(ids):
+        problems.append("relationship ids must be unique")
     return problems
 
 
@@ -879,6 +925,17 @@ def _apply_one(
                 spec.parameters = [p for p in spec.parameters if p.name != op.name]
     elif isinstance(op, SetStory):
         spec.story = op.story.model_copy(deep=True) if op.story else None
+    elif isinstance(op, AddRelationship):
+        if len(spec.relationships) >= MAX_RELATIONSHIPS:
+            return [f"{where}: a dashboard keeps at most {MAX_RELATIONSHIPS} relationships"]
+        rel = op.relationship.model_copy(deep=True)
+        rel.id = _next_id("r", [r.id for r in spec.relationships])
+        spec.relationships.append(rel)
+    elif isinstance(op, RemoveRelationship):
+        before = len(spec.relationships)
+        spec.relationships = [r for r in spec.relationships if r.id != op.id]
+        if len(spec.relationships) == before:
+            problems.append(f"{where}: there is no relationship {op.id!r}")
     return problems
 
 

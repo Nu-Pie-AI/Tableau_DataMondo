@@ -6,7 +6,7 @@
 // JSON) and hands the kit an empty JSON answer in its place.
 
 import { AgentApiError, type AgentApi, type Method } from "@datamondo/agent-kit"
-import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Design, DesignTemplate, Explanation, Finding, Me, Member, Op, RowsPage, Summary, Usage, UsageReport, Version } from "./types"
+import type { ChartData, ChatMessage, CleanAction, CleanSuggestion, Dashboard, DashboardSummary, Design, DesignTemplate, Explanation, Finding, Me, Member, Op, RelationshipCheck, RowsPage, Summary, Usage, UsageReport, Version } from "./types"
 
 export const SLUG = "tableau-builder"
 const PREFIX = `/api/v1/agents/${SLUG}`
@@ -249,6 +249,12 @@ export function createApi(api: AgentApi, failures: Capture) {
       call<{ key: string; dashboard: Dashboard }>("POST", `${dash(id)}/files/link`, { main, other, on }),
     stack: (id: string, keys: string[]) =>
       call<{ key: string; dashboard: Dashboard }>("POST", `${dash(id)}/files/stack`, { keys }),
+    cleanSuggestions: (id: string, key: string) =>
+      call<{ key: string; suggestions: CleanSuggestion[] }>("GET", `${dash(id)}/files/${key}/clean`).then((r) => r.suggestions),
+    clean: (id: string, key: string, actions: CleanAction[], base: number) =>
+      call<{ key: string; changes: string[]; dashboard: Dashboard }>("POST", `${dash(id)}/files/${key}/clean`, { actions, base_version: base }),
+    checkRelationship: (id: string, main: string, other: string, on: [string, string][]) =>
+      call<RelationshipCheck>("POST", `${dash(id)}/relationships/check`, { main, other, on }),
     members: (search: string) =>
       call<{ members: Member[] }>("GET", `/members?search=${encodeURIComponent(search)}`).then((r) => r.members),
     share: (id: string, org: boolean, userIds: string[]) =>

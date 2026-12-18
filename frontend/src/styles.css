@@ -959,6 +959,20 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .schema-key { padding: 1px 8px; border-radius: 999px; background: color-mix(in oklab, var(--signal) 14%, var(--bg)); font-size: 12px; font-weight: 600; }
 .schema-card { font-size: 11px; color: var(--muted); }
 .schema-warn { flex-basis: 100%; color: #b45309; }
+.schema-rels { display: grid; gap: 8px; margin: 0 0 8px; padding: 0; list-style: none; }
+.schema-rel { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.match-report { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-sunk); }
+.match-report.warn { border-color: #f59e0b; }
+.match-report .schema-link { display: flex; align-items: center; gap: 8px; }
+.clean { display: grid; gap: 8px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.clean-head { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
+.clean-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.clean-item { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.clean-item .check { display: flex; align-items: flex-start; gap: 8px; }
+.clean-examples { padding-left: 24px; overflow-wrap: anywhere; }
+.clean-method { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 24px; }
+.clean-method .input { flex: 1 1 120px; min-width: 0; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; }
+.clean-none { margin: 0 0 12px; }
 .quality .fix { justify-self: start; margin-top: 4px; }
 .fix-all { justify-self: start; gap: 6px; }
 .fix-all .icon { color: var(--signal-strong); }

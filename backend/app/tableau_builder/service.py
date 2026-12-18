@@ -661,8 +661,10 @@ async def remove_file(
         raise AppException("file_not_found", "This dashboard has no such file.", 404)
 
     def uses(spec: Spec) -> bool:
-        return any(c.source == key for c in spec.charts) or any(
-            f.source == key for f in spec.filters
+        return (
+            any(c.source == key for c in spec.charts)
+            or any(f.source == key for f in spec.filters)
+            or any(key in (r.main, r.other) for r in spec.relationships)
         )
 
     if uses(await spec_of(session, dashboard)):
