@@ -80,7 +80,7 @@ def _zones(xml: bytes) -> dict[str, dict[str, int]]:
     its right, its color legend, as the preview's chart box holds both."""
     out = {}
     for dash in etree.fromstring(xml).iter("dashboard"):
-        for z in dash.iter("zone"):
+        for z in dash.find("zones").iter("zone"):
             name, kind = z.get("name"), z.get("type-v2")
             if name and not kind:
                 out[name] = {k: int(z.get(k)) for k in ("x", "y", "w", "h")} | {

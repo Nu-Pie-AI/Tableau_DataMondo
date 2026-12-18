@@ -35,6 +35,7 @@ from app.tableau_builder.spec import (
     TITLE_SIZES,
     Chart,
     Filter,
+    Parameter,
     Spec,
     palette_of,
     ramp_of,
@@ -113,6 +114,20 @@ LEGEND_PX = 140
 # A map (a stand-in bar in the preview) and a table show none.
 NO_LEGEND = ("map", "table", "kpi")
 PIE_TITLE_PX = 50  # the zone's title and padding above the pie
+# docs/spec.md section 5.8, as Tableau writes them (its Superstore and World Indicators samples).
+CALC_PREFIX = {"pct_total": "pcto", "rank": "rank", "running_total": "cum", "pct_diff": "pcdf"}
+CALC_TYPE = {"pct_total": "PctTotal", "rank": "Rank", "running_total": "CumTotal",
+             "pct_diff": "PctDiff"}  # fmt: skip
+LINE_FORMULA = {
+    "average": "average", "median": "median", "min": "min", "max": "max",
+    "constant": "constant", "parameter": "average", "quartiles": "quantiles",
+}  # fmt: skip
+CONTROL_MODE = {"dropdown": "dropdown", "multi": "checkdropdown", "radio": "radiolist"}
+FILTER_GROUP_BASE = 1000  # dashboard filter n links its copies on every sheet: filter-group
+CONTROLS_PX = 64  # the strip of filter and parameter cards above the charts
+PHONE_PX = {"kpi": 120}  # a chart's height in the phone layout; others PHONE_CHART_PX
+PHONE_CHART_PX = 300
+PARAMETERS = "Parameters"
 PIE_SIZES = (0.5, 4.0)
 
 
@@ -152,6 +167,8 @@ class Instance:
     derivation: str  # None, Sum, Month-Trunc, ...
     prefix: str  # none, sum, tmn, ...
     kind: str  # nominal, ordinal, quantitative
+    calc: str | None = None  # a table calculation on it (docs/spec.md section 5.8)
+    order: str = ""  # the field the table calculation runs along
 
     @property
     def key(self) -> str:
@@ -159,7 +176,8 @@ class Instance:
 
     @property
     def name(self) -> str:
-        return "[" + f"{self.prefix}:{self.field}:{self.key}".replace("]", "]]") + "]"
+        head = f"{CALC_PREFIX[self.calc]}:" if self.calc else ""
+        return "[" + f"{head}{self.prefix}:{self.field}:{self.key}".replace("]", "]]") + "]"
 
 
 class Sheet:
@@ -169,6 +187,8 @@ class Sheet:
         self.ds = ds
         self.cols = cols
         self.instances: dict[str, Instance] = {}
+        self.y_ref = ""
+        self.y2_ref: str | None = None
 
     def ref(self, inst: Instance) -> str:
         self.instances[inst.name] = inst
@@ -185,10 +205,11 @@ class Sheet:
             return self.ref(Instance(field, "None", "none", "quantitative"))
         return self.ref(Instance(field, "None", "none", "nominal"))
 
-    def measure(self, field: str, agg: str) -> str:
+    def measure(self, field: str, agg: str, calc: str | None = None, order: str = "") -> str:
         if agg == "none":
             return self.ref(Instance(field, "None", "none", "quantitative"))
-        return self.ref(Instance(field, AGG_DERIVATION[agg], AGG_PREFIX[agg], "quantitative"))
+        return self.ref(Instance(field, AGG_DERIVATION[agg], AGG_PREFIX[agg], "quantitative",
+                                 calc, order))  # fmt: skip
 
 
 def _sub(parent: etree._Element, tag: str, attrs: dict[str, Any] | None = None, text=None):
@@ -292,13 +313,17 @@ def _literal(value: Any, col: dict[str, Any]) -> str:
     return '"' + str(value).replace('"', '""') + '"'
 
 
-def _filter(view: etree._Element, sheet: Sheet, f: Filter) -> str:
-    """Adds one filter to the view; answers the filtered column's reference (for slices)."""
+def _filter(view: etree._Element, sheet: Sheet, f: Filter, group: int | None = None) -> str:
+    """Adds one filter to the view; answers the filtered column's reference (for slices).
+
+    ``group``: a dashboard filter's number, the same on every sheet, so one filter card on
+    the dashboard changes them all (Tableau's filter-group)."""
     col = sheet.cols[f.field]
+    linked = {"filter-group": group} if group is not None else {}
     if f.op in ("in", "not_in"):
         column = sheet.ref(Instance(f.field, "None", "none", "nominal"))
         level = column.split("].", 1)[1]
-        el = _sub(view, "filter", {"class": "categorical", "column": column})
+        el = _sub(view, "filter", {"class": "categorical", "column": column, **linked})
         members = [
             {"function": "member", "level": level, "member": _literal(v, col)}
             for v in (f.values or [])
@@ -330,7 +355,7 @@ def _filter(view: etree._Element, sheet: Sheet, f: Filter) -> str:
         low, high = f.min, f.max
     dates = col["type"] in ("date", "datetime")
     column = sheet.ref(Instance(f.field, "None", "none", "quantitative"))
-    el = _sub(view, "filter", {"class": "quantitative", "column": column,
+    el = _sub(view, "filter", {"class": "quantitative", "column": column, **linked,
                                "included-values": "in-range"})  # fmt: skip
     if low is not None:
         _sub(el, "min", text=f"#{str(low)[:10]}#" if dates else repr(float(low)))
@@ -345,24 +370,45 @@ def _filter(view: etree._Element, sheet: Sheet, f: Filter) -> str:
 def _shelves(chart: Chart, sheet: Sheet) -> tuple[str, str, dict[str, list[str]], str | None]:
     """(rows, cols, encodings, sort-by column) for one chart."""
     t = chart.type
-    y = sheet.measure(chart.y.field, chart.y.agg)
     enc: dict[str, list[str]] = {}
     color = chart.color.field
     if color and t not in ("kpi", "map", "pie", "heatmap", "table"):
         enc["color"] = [sheet.dim(color)]
     x_field = chart.x.field if chart.x else None
     part = chart.x.date_part if chart.x else None
+    if chart.calc and x_field is not None and t != "scatter":
+        # The table calculation runs along the chart's category (Tableau's "Specific
+        # Dimensions" on it), in its sort order: the marks' order in the preview.
+        along = sheet.dim(x_field, part, continuous=t in ("line", "area"))
+        y = sheet.measure(chart.y.field, chart.y.agg, chart.calc, along)
+    else:
+        y = sheet.measure(chart.y.field, chart.y.agg)
+    sheet.y_ref = y
+    sheet.y2_ref = None
+    if chart.tooltip:
+        tips = []
+        for name in chart.tooltip:
+            if name in sheet.cols:
+                agg = "none" if t == "scatter" else query.tooltip_agg(sheet.cols[name])
+                tips.append(sheet.measure(name, agg))
+        if tips:
+            enc["tooltip"] = tips
 
     if t == "kpi":
         enc["text"] = [y]
         return "", "", enc, None
     assert x_field is not None
+    rows_y = y
+    if chart.y2 is not None and t in ("bar", "line", "area"):
+        # A second measure on its own axis: Tableau's dual axis, two panes folded together.
+        sheet.y2_ref = sheet.measure(chart.y2.field, chart.y2.agg)
+        rows_y = f"({y} + {sheet.y2_ref})"
     if t in ("bar", "bar_stacked"):
-        return y, sheet.dim(x_field, part), enc, None
+        return rows_y, sheet.dim(x_field, part), enc, None
     if t == "bar_horizontal":
         return sheet.dim(x_field, part), y, enc, None
     if t in ("line", "area"):
-        return y, sheet.dim(x_field, part, continuous=True), enc, None
+        return rows_y, sheet.dim(x_field, part, continuous=True), enc, None
     if t == "scatter":
         return y, sheet.measure(x_field, "none"), enc, None
     if t == "pie":
@@ -438,8 +484,9 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     deps = _sub(view, "datasource-dependencies", {"datasource": ds})
 
     rows, columns, enc, _ = _shelves(chart, sheet)
+    groups = {id(f): FILTER_GROUP_BASE + n for n, f in enumerate(spec.filters)}
     applies = [f for f in spec.filters if f.source == chart.source] + chart.filters
-    slices = [_filter(view, sheet, f) for f in applies]
+    slices = [_filter(view, sheet, f, groups.get(id(f))) for f in applies]
     # Sort: by the measure (computed) or by the category itself (alphabetic).
     if chart.sort is not None and chart.x is not None and chart.type not in ("kpi", "scatter"):
         x_ref = next(
@@ -470,13 +517,23 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
                                   "name": bracket(generated), "role": "measure",
                                   "type": "quantitative", "value": "0.0"})  # fmt: skip
     for inst in sorted(sheet.instances.values(), key=lambda i: i.name):
-        _sub(deps, "column-instance", {"column": bracket(inst.field),
-                                       "derivation": inst.derivation, "name": inst.name,
-                                       "pivot": "key", "type": inst.kind})  # fmt: skip
+        ci = _sub(deps, "column-instance", {"column": bracket(inst.field),
+                                            "derivation": inst.derivation, "name": inst.name,
+                                            "pivot": "key", "type": inst.kind})  # fmt: skip
+        if inst.calc:
+            _table_calc(ci, inst)
     # The view's children must follow the schema's order: dependencies right after the
     # datasources (and the map source, on a map).
     view.remove(deps)
     view.insert(2 if view.find("mapsources") is not None else 1, deps)
+    used_params = _parameters_of(spec, chart, [cols[f] for f in used])
+    if used_params:
+        # Formulas and reference lines reading parameters: the sheet lists them too.
+        view.find("datasources").append(etree.Element("datasource", {"name": PARAMETERS}))
+        param_deps = etree.Element("datasource-dependencies", {"datasource": PARAMETERS})
+        for param in used_params:
+            _parameter_column(param_deps, param)
+        view.insert(list(view).index(deps) + 1, param_deps)
 
     style = _sub(table, "style")
     if spark:
@@ -484,6 +541,12 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
         for scope, ref in (("rows", rows), ("cols", columns)):
             _sub(rule, "format", {"attr": "display", "class": "0", "field": ref,
                                   "scope": scope, "value": "false"})  # fmt: skip
+    if sheet.y2_ref:
+        # The second measure's axis folds onto the first's: a dual axis, each with its scale.
+        rule = _sub(style, "style-rule", {"element": "axis"})
+        _sub(rule, "encoding", {"attr": "space", "class": "0", "field": sheet.y2_ref,
+                                "field-type": "quantitative", "fold": "true", "scope": "rows",
+                                "type": "space"})  # fmt: skip
     if spec.theme.background != "light":
         # The theme's background and text, as the preview draws them.
         back, text = BACKGROUNDS[spec.theme.background]
@@ -516,26 +579,129 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     pane = _sub(panes, "pane", {"selection-relaxation-option": "selection-relaxation-allow"})
     _sub(_sub(pane, "view"), "breakdown", {"value": "auto"})
     _sub(pane, "mark", {"class": MARK[chart.type]})
+    if enc:
+        encodings = _sub(pane, "encodings")
+        for channel in ("color", "size", "wedge-size", "text", "lod", "tooltip"):
+            for column in enc.get(channel, []):
+                _sub(encodings, channel, {"column": column})
+    for index, line in enumerate(chart.lines):
+        _reference_line(pane, sheet, line, index)
     if "color" not in enc and chart.type not in ("kpi", "table"):
-        # One color: the chart's own, or the theme's first (the preview's default).
+        # One color: the chart's own, or the theme's first (the preview's default). The
+        # pane's style comes after its encodings and lines, in the schema's order.
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
         value = chart.color.value or palette_of(spec.theme)[0]
         _sub(rule, "format", {"attr": "mark-color", "value": value})
-    if enc:
-        encodings = _sub(pane, "encodings")
-        for channel in ("color", "size", "wedge-size", "text", "lod"):
-            for column in enc.get(channel, []):
-                _sub(encodings, channel, {"column": column})
     if chart.type == "kpi":
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
         _sub(rule, "format", {"attr": "font-size", "value": "28"})
     if chart.type == "pie":
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
         _sub(rule, "format", {"attr": "size", "value": pie_size(spec, chart)})
+    if sheet.y2_ref:
+        # One pane per measure: the chart's own mark, then the second measure as a line in
+        # the theme's second color (the preview's).
+        own_color = chart.color.value or palette_of(spec.theme)[0]
+        for pane_id, (axis, mark, color) in enumerate(
+            ((sheet.y_ref, MARK[chart.type], own_color),
+             (sheet.y2_ref, "Line", palette_of(spec.theme)[1])), start=1,
+        ):  # fmt: skip
+            extra = _sub(panes, "pane", {"id": pane_id, "y-axis-name": axis,
+                                         "selection-relaxation-option":
+                                         "selection-relaxation-allow"})  # fmt: skip
+            _sub(_sub(extra, "view"), "breakdown", {"value": "auto"})
+            _sub(extra, "mark", {"class": mark})
+            rule = _sub(_sub(extra, "style"), "style-rule", {"element": "mark"})
+            _sub(rule, "format", {"attr": "mark-color", "value": color})
     _sub(table, "rows", text=rows or None)
     _sub(table, "cols", text=columns or None)
     _sub(ws, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "sheet", name)})
     return enc["color"][0] if "color" in enc and chart.type not in NO_LEGEND else None
+
+
+def _table_calc(column_instance: etree._Element, inst: Instance) -> None:
+    """A quick table calculation, addressed along the chart's category (docs/spec.md 5.8)."""
+    attrs: dict[str, Any] = {"ordering-field": inst.order, "ordering-type": "Field",
+                             "type": CALC_TYPE[inst.calc or ""]}  # fmt: skip
+    if inst.calc == "rank":
+        attrs["rank-options"] = "Competition,Descending"
+    elif inst.calc == "pct_diff":
+        attrs["diff-options"] = "Relative"
+    elif inst.calc == "running_total":
+        attrs["aggregation"] = "Sum"
+    _sub(column_instance, "table-calc", attrs)
+
+
+def _reference_line(pane: etree._Element, sheet: Sheet, line: Any, index: int) -> None:
+    """A reference line on the value axis, over the whole chart (Tableau's per-table scope):
+    the preview's line_values (app/tableau_builder/query.py) gives the same values."""
+    attrs: dict[str, Any] = {
+        "axis-column": sheet.y_ref, "enable-instant-analytics": "false",
+        "formula": LINE_FORMULA[line.kind], "id": f"refline{index}", "scope": "per-table",
+        "value-column": sheet.y_ref, "z-order": index + 1,
+    }  # fmt: skip
+    if line.kind == "constant":
+        attrs["value"] = repr(float(line.value))
+    elif line.kind == "parameter":
+        attrs["value-column"] = f"[{PARAMETERS}].{bracket(line.parameter)}"
+    elif line.kind == "quartiles":
+        attrs["tile-count"] = 4
+    if line.label:
+        attrs.update({"label": f"{line.label} <Value>", "label-type": "custom"})
+    else:
+        attrs["label-type"] = "automatic"
+    _sub(pane, "reference-line", attrs)
+
+
+def _parameter_literal(param: Parameter, value: Any) -> str:
+    if param.type == "number":
+        number = float(value)
+        return str(int(number)) if number.is_integer() else repr(number)
+    return '"' + str(value).replace('"', '""') + '"'
+
+
+def _parameter_column(parent: etree._Element, param: Parameter) -> None:
+    """A parameter as Tableau stores it in its Parameters data source."""
+    number = param.type == "number"
+    has_range = number and (param.min is not None or param.max is not None)
+    value = _parameter_literal(param, param.value)
+    domain = "list" if not number else "range" if has_range else "any"
+    column = _sub(parent, "column", {
+        "caption": param.name, "datatype": "real" if number else "string",
+        "name": bracket(param.name), "param-domain-type": domain, "role": "measure",
+        "type": "quantitative" if number else "nominal", "value": value,
+    })  # fmt: skip
+    _sub(column, "calculation", {"class": "tableau", "formula": value})
+    if has_range:
+        bounds = {k: repr(float(v)) for k, v in (("min", param.min), ("max", param.max))
+                  if v is not None}  # fmt: skip
+        if param.step:
+            bounds["granularity"] = repr(float(param.step))
+        _sub(column, "range", bounds)
+    elif not number:
+        members = _sub(column, "members")
+        for item in param.values or []:
+            _sub(members, "member", {"value": _parameter_literal(param, item)})
+
+
+def _parameters_of(spec: Spec, chart: Chart, used_cols: list[dict[str, Any]]) -> list[Parameter]:
+    """The parameters a sheet reads: in its calculated fields' formulas and its lines."""
+    names: list[str] = []
+    for col in used_cols:
+        if col.get("formula"):
+            names += [p.name for p in spec.parameters
+                      if f"[{PARAMETERS}].{bracket(p.name)}" in col["formula"]]  # fmt: skip
+    names += [line.parameter for line in chart.lines if line.kind == "parameter"]
+    return [p for name in dict.fromkeys(names) if (p := spec.parameter(name)) is not None]
+
+
+def _parameters_datasource(datasources: etree._Element, spec: Spec) -> None:
+    source = _sub(datasources, "datasource", {"hasconnection": "false", "inline": "true",
+                                              "name": PARAMETERS,
+                                              "version": WORKBOOK_VERSION})  # fmt: skip
+    _sub(source, "aliases", {"enabled": "yes"})
+    for param in spec.parameters:
+        _parameter_column(source, param)
 
 
 # ---- Dashboard -------------------------------------------------------------------------------
@@ -623,6 +789,7 @@ class _Tiler:
         self.names = names
         self.charts = {c.id: c.position for c in spec.charts if c.position is not None}
         self.next_id = 2
+        self.zone_ids: dict[str, list[int]] = {}  # chart id -> its sheet zones (phone layout)
 
     def _attrs(self, box: Box) -> dict[str, Any]:
         col, row, w, h = box
@@ -686,15 +853,20 @@ class _Tiler:
             outer = self._attrs(box)
             half = outer["w"] // 2
             _sub(pair, "zone", {**outer, "name": name, "show-title": "true", "w": half})
-            _sub(pair, "zone", {**self._attrs(box), "name": spark, "show-title": "false",
+            trend = self._attrs(box)
+            _sub(pair, "zone", {**trend, "name": spark, "show-title": "false",
                                 "w": outer["w"] - half, "x": outer["x"] + half})  # fmt: skip
+            self.zone_ids[chart_id] = [outer["id"], trend["id"]]
             return
         if legend is None:
-            _sub(parent, "zone", {**self._attrs(box), **extra, "name": name, "show-title": "true"})
+            attrs = self._attrs(box)
+            _sub(parent, "zone", {**attrs, **extra, "name": name, "show-title": "true"})
+            self.zone_ids[chart_id] = [attrs["id"]]
             return
         pair = _sub(parent, "zone", {**self._attrs(box), **extra, "param": "horz",
                                      "type-v2": "layout-flow"})  # fmt: skip
         outer = self._attrs(box)
+        self.zone_ids[chart_id] = [outer["id"]]
         legend_w = min(round(LEGEND_PX * ZONE_SCALE / REFERENCE_WIDTH), outer["w"] // 2)
         _sub(pair, "zone", {**outer, "name": name, "show-title": "true",
                             "w": outer["w"] - legend_w})  # fmt: skip
@@ -748,10 +920,72 @@ class _Tiler:
                 self.place(group, sub_part, sub_members)
 
 
+def _controls(spec: Spec, names: dict[str, str]) -> list[dict[str, Any]]:
+    """The page's filter and parameter cards (docs/spec.md 5.8): each dashboard filter of a
+    file a chart here uses (on one of its sheets; filter-group links the rest), then every
+    parameter."""
+    cards: list[dict[str, Any]] = []
+    for f in spec.filters:
+        chart = next((c for c in spec.charts if c.source == f.source), None)
+        if chart is None:
+            continue
+        ds = datasource_name(spec.dataset_id, f.source)
+        kind = "nominal" if f.op in ("in", "not_in") else "quantitative"
+        column = Instance(f.field, "None", "none", kind).name
+        card = {"name": names[chart.id], "param": f"[{ds}].{column}", "type-v2": "filter"}
+        if f.control in CONTROL_MODE:
+            card["mode"] = CONTROL_MODE[f.control]
+        cards.append(card)
+    for param in spec.parameters:
+        ranged = param.type == "number" and param.min is not None and param.max is not None
+        mode = "compact" if param.type == "text" else "slider" if ranged else "type_in"
+        cards.append({"mode": mode, "param": f"[{PARAMETERS}].{bracket(param.name)}",
+                      "type-v2": "paramctrl"})  # fmt: skip
+    return cards
+
+
+def _phone_layout(dash: etree._Element, spec: Spec, tiler: _Tiler, control_ids: list[int],
+                  title: str) -> None:  # fmt: skip
+    """Tableau's phone layout: the cards, then every chart one under another in reading order,
+    scrolling (the preview's Phone view)."""
+    parts: list[tuple[int, int, str | None]] = [(i, 56, None) for i in control_ids]
+    ordered = sorted(spec.charts, key=lambda c: (c.position.row, c.position.col)
+                     if c.position else (0, 0))  # fmt: skip
+    for chart in ordered:
+        ids = tiler.zone_ids.get(chart.id, [])
+        height = PHONE_PX.get(chart.type, PHONE_CHART_PX)
+        for n, zone_id in enumerate(ids):
+            parts.append((zone_id, height, chart.id if n == 0 else f"{chart.id}:trend"))
+    if not parts:
+        return
+    total = sum(h for _, h, _ in parts)
+    layouts = _sub(dash, "devicelayouts")
+    phone = _sub(layouts, "devicelayout", {"auto-generated": "true", "name": "Phone"})
+    _sub(phone, "size", {"maxheight": total, "minheight": total, "sizing-mode": "vscroll"})
+    zones = _sub(phone, "zones")
+    next_id = tiler.next_id + len(control_ids) + 10
+    root = _sub(zones, "zone", {"h": ZONE_SCALE, "id": next_id, "type-v2": "layout-basic",
+                                "w": ZONE_SCALE, "x": 0, "y": 0})  # fmt: skip
+    flow = _sub(root, "zone", {"h": ZONE_SCALE, "id": next_id + 1, "param": "vert",
+                               "type-v2": "layout-flow", "w": ZONE_SCALE, "x": 0,
+                               "y": 0})  # fmt: skip
+    top = 0
+    by_zone = {z.get("id"): z for z in dash.find("zones").iter("zone")}
+    for zone_id, height, _ in parts:
+        source = by_zone.get(str(zone_id))
+        attrs = {k: v for k, v in (source.attrib if source is not None else {}).items()
+                 if k in ("name", "param", "type-v2", "mode", "show-title")}  # fmt: skip
+        h = round(height * ZONE_SCALE / total)
+        _sub(flow, "zone", {**attrs, "fixed-size": height, "h": h, "id": zone_id,
+                            "is-fixed": "true", "w": ZONE_SCALE, "x": 0, "y": top})  # fmt: skip
+        top += h
+
+
 def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
                legends: dict[str, str | None], title: str,
                sparks: dict[str, str] | None = None) -> str:  # fmt: skip
-    """One page: a dashboard that fills the window, laid out like the grid (see _Tiler)."""
+    """One page: a dashboard that fills the window, laid out like the grid (see _Tiler), with
+    its filter and parameter cards in a strip on top and a phone layout."""
     dash = _sub(parent, "dashboard", {"name": title})
     style = _sub(dash, "style")
     if spec.theme.background != "light":
@@ -759,13 +993,73 @@ def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
         _sub(rule, "format", {"attr": "background-color",
                               "value": BACKGROUNDS[spec.theme.background][0]})  # fmt: skip
     _sub(dash, "size", {"sizing-mode": "automatic"})
+    cards = _controls(spec, names)
+    if spec.parameters:
+        _sub(_sub(dash, "datasources"), "datasource", {"name": PARAMETERS})
+        deps = _sub(dash, "datasource-dependencies", {"datasource": PARAMETERS})
+        for param in spec.parameters:
+            _parameter_column(deps, param)
     zones = _sub(dash, "zones")
     root = _sub(zones, "zone", {"h": ZONE_SCALE, "id": 1, "type-v2": "layout-basic",
                                 "w": ZONE_SCALE, "x": 0, "y": 0})  # fmt: skip
     tiler = _Tiler(spec, names, legends, sparks)
-    tiler.place(root, (0, 0, spec.grid.columns, tiler.rows), list(tiler.charts))
+    control_ids: list[int] = []
+    area = root
+    if cards:
+        # Cards on top, the charts below (zone ids after the tiler's, so they stay unique).
+        stack = _sub(root, "zone", {"h": ZONE_SCALE, "id": 9000, "param": "vert",
+                                    "type-v2": "layout-flow", "w": ZONE_SCALE, "x": 0,
+                                    "y": 0})  # fmt: skip
+        strip_h = round(CONTROLS_PX * ZONE_SCALE / PAGE_PX)
+        strip = _sub(stack, "zone", {"fixed-size": CONTROLS_PX, "h": strip_h, "id": 9001,
+                                     "is-fixed": "true", "param": "horz",
+                                     "type-v2": "layout-flow", "w": ZONE_SCALE, "x": 0,
+                                     "y": 0})  # fmt: skip
+        width = ZONE_SCALE // len(cards)
+        for n, card in enumerate(cards):
+            control_ids.append(9002 + n)
+            _sub(strip, "zone", {**card, "h": strip_h, "id": 9002 + n, "w": width,
+                                 "x": n * width, "y": 0})  # fmt: skip
+        area = _sub(stack, "zone", {"h": ZONE_SCALE - strip_h, "id": 8999,
+                                    "type-v2": "layout-basic", "w": ZONE_SCALE, "x": 0,
+                                    "y": strip_h})  # fmt: skip
+    tiler.place(area, (0, 0, spec.grid.columns, tiler.rows), list(tiler.charts))
+    _phone_layout(dash, spec, tiler, control_ids, title)
     _sub(dash, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "dashboard", title)})
     return title
+
+
+def _story(parent: etree._Element, spec: Spec, title: str, captured: dict[str, str]) -> bool:
+    """Tableau's story (docs/spec.md 5.8): a story point per page, each with its caption."""
+    assert spec.story is not None
+    points = [(p, captured[p.page]) for p in spec.story.points if p.page in captured]
+    if not points:
+        return False
+    dash = _sub(parent, "dashboard", {"name": title, "type": "storyboard"})
+    run = _sub(_sub(_sub(dash, "layout-options"), "title"), "formatted-text")
+    _sub(run, "run", text=spec.story.title)
+    _sub(dash, "size", {"sizing-mode": "automatic"})
+    zones = _sub(dash, "zones")
+    root = _sub(zones, "zone", {"h": ZONE_SCALE, "id": 2, "type-v2": "layout-basic",
+                                "w": ZONE_SCALE, "x": 0, "y": 0})  # fmt: skip
+    flow = _sub(root, "zone", {"h": ZONE_SCALE, "id": 1, "param": "vert", "removable": "false",
+                               "type-v2": "layout-flow", "w": ZONE_SCALE, "x": 0,
+                               "y": 0})  # fmt: skip
+    _sub(flow, "zone", {"h": 4453, "id": 3, "type-v2": "title", "w": ZONE_SCALE, "x": 0, "y": 0})
+    _sub(flow, "zone", {"fixed-size": 125, "h": 16869, "id": 4, "is-fixed": "true",
+                        "paired-zone-id": 5, "removable": "false", "type-v2": "flipboard-nav",
+                        "w": ZONE_SCALE, "x": 0, "y": 4453})  # fmt: skip
+    board = _sub(flow, "zone", {"h": 78678, "id": 5, "paired-zone-id": 4, "removable": "false",
+                                "type-v2": "flipboard", "w": ZONE_SCALE, "x": 0,
+                                "y": 21322})  # fmt: skip
+    flip = _sub(board, "flipboard", {"active-id": 1, "nav-type": "caption",
+                                     "show-nav-arrows": "true"})  # fmt: skip
+    story_points = _sub(flip, "story-points")
+    for n, (point, sheet) in enumerate(points, start=1):
+        _sub(story_points, "story-point", {"caption": point.caption, "captured-sheet": sheet,
+                                           "id": n})  # fmt: skip
+    _sub(dash, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "story", title)})
+    return True
 
 
 def sheet_name(title: str, taken: set[str]) -> str:
@@ -813,6 +1107,8 @@ def build_twb(
         _sub(manifest, feature)
     _sub(root, "preferences")
     datasources = _sub(root, "datasources")
+    if spec.parameters:
+        _parameters_datasource(datasources, spec)
     ds_names = {s.key: _datasource(datasources, spec, s) for s in sources}
 
     names: dict[str, str] = {}
@@ -844,6 +1140,7 @@ def build_twb(
     # page has nothing to show and is left out.
     page_specs: list[Spec] = []
     titles: list[str] = []
+    captured: dict[str, str] = {}  # page id -> its first dashboard (a story point shows it)
     for page in spec.page_list():
         on_page = spec.model_copy(update={"charts": spec.charts_on(page.id)})
         if not on_page.charts:
@@ -855,7 +1152,13 @@ def build_twb(
             part = _page_spec(on_page, start, end)
             page_specs.append(part)
             titles.append(_dashboard(dashboards, part, names, legends, title, sparks))
+            captured.setdefault(page.id, title)
     dashboard = titles[0]
+    story_title = None
+    if spec.story is not None:
+        wanted = sheet_name(spec.story.title, taken | set(titles))
+        if _story(dashboards, spec, wanted, captured):
+            story_title = wanted
 
     windows = _sub(root, "windows", {"source-height": 30})
     for title, page in zip(titles, page_specs, strict=True):
@@ -870,6 +1173,11 @@ def build_twb(
                 _sub(vp, "zoom", {"type": "entire-view"})
         _sub(window, "active", {"id": -1})
         _sub(window, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "window", title)})
+    if story_title is not None:
+        window = _sub(windows, "window", {"class": "dashboard", "name": story_title})
+        _sub(window, "viewpoints")
+        _sub(window, "active", {"id": -1})
+        _sub(window, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "window", story_title)})
     for sheet in [*names.values(), *sparks.values()]:
         w = _sub(windows, "window", {"class": "worksheet", "hidden": "true", "name": sheet})
         strip = _sub(_sub(_sub(w, "cards"), "edge", {"name": "left"}), "strip", {"size": 160})

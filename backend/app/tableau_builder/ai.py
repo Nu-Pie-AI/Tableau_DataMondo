@@ -95,6 +95,38 @@ _FILTER = {
     },
     "required": ["field", "op"],
 }
+_LINE = {
+    "type": "object",
+    "properties": {
+        "kind": {
+            "type": "string",
+            "enum": ["average", "median", "min", "max", "constant", "parameter", "quartiles"],
+        },  # fmt: skip
+        "value": {"type": ["number", "null"], "description": "For constant: where it sits."},
+        "parameter": {"type": ["string", "null"], "description": "For parameter: its name."},
+        "label": {"type": ["string", "null"]},
+    },
+    "required": ["kind"],
+}
+_PARAMETER = {
+    "type": "object",
+    "description": "A value people set on the dashboard (a slider or a list). Formulas read "
+    "it as [Parameters].[Name]; a reference line can sit at it.",
+    "properties": {
+        "name": {"type": "string", "description": "No square brackets."},
+        "type": {"type": "string", "enum": ["number", "text"]},
+        "value": {"type": ["number", "string"]},
+        "min": {"type": ["number", "null"]},
+        "max": {"type": ["number", "null"]},
+        "step": {"type": ["number", "null"]},
+        "values": {
+            "type": ["array", "null"],
+            "items": {"type": "string"},
+            "description": "For text: the choices.",
+        },  # fmt: skip
+    },
+    "required": ["name", "type", "value"],
+}
 _CHART = {
     "type": "object",
     "properties": {
@@ -143,6 +175,17 @@ _CHART = {
         },
         "filters": {"type": "array", "items": _FILTER},
         "position": _POSITION,
+        "lines": {"type": "array", "maxItems": 3, "items": _LINE},
+        "calc": {"type": "string", "enum": ["pct_total", "rank", "running_total", "pct_diff"]},
+        "y2": {
+            "type": "object",
+            "properties": {
+                "field": {"type": "string"},
+                "agg": {"type": "string", "enum": list(AGGS)},
+            },
+            "required": ["field", "agg"],
+        },  # fmt: skip
+        "tooltip": {"type": "array", "maxItems": 5, "items": {"type": "string"}},
     },
     "required": ["title", "type", "y"],
 }
@@ -249,6 +292,12 @@ EDIT_TOOL = Tool(
                                 "rename_page",
                                 "remove_page",
                                 "set_page",
+                                "set_chart_options",
+                                "set_filter_control",
+                                "add_parameter",
+                                "set_parameter",
+                                "remove_parameter",
+                                "set_story",
                             ],
                         },  # fmt: skip
                         "chart_id": {"type": ["string", "null"]},
@@ -268,6 +317,19 @@ EDIT_TOOL = Tool(
                         "source": {"type": "string"},
                         "page_id": {"type": "string"},
                         "name": {"type": "string"},
+                        "lines": {"type": "array", "maxItems": 3, "items": _LINE},
+                        "calc": {
+                            "type": "string",
+                            "enum": ["pct_total", "rank", "running_total", "pct_diff", "none"],
+                        },  # fmt: skip
+                        "y2": {"type": ["object", "null"]},
+                        "tooltip": {"type": "array", "maxItems": 5, "items": {"type": "string"}},
+                        "control": {
+                            "type": "string",
+                            "enum": ["list", "dropdown", "multi", "radio", "slider"],
+                        },
+                        "parameter": _PARAMETER,
+                        "story": {"type": ["object", "null"]},
                     },
                     "required": ["op"],
                 },
@@ -290,6 +352,18 @@ EDIT_OPS_GUIDE = """Operations (each an object with "op"):
   first page); set_page {chart_id, page_id}. Pages are the workbook's dashboard tabs ("pages"
   in the dashboard, "page" on a chart: none means the first page). A new page's id is the
   next free "p<n>"; add_chart with "page" puts a chart on it. Each page has its own grid.
+- set_chart_options {chart_id, lines?, calc?, y2?, tooltip?}: only the keys given change.
+  lines: up to 3 reference lines on the value axis (average, median, min, max, quartiles, a
+  constant value, or at a number parameter). calc: a table calculation along the category:
+  pct_total (share of total), rank, running_total, pct_diff (change from the mark before),
+  "none" to take it off; not on kpi or scatter. y2: {field, agg} a second measure on its own
+  axis (bar, line, area), null to take it off. tooltip: measures added to the tooltip.
+- set_filter_control {filter_id, control}: how a dashboard filter shows: list, dropdown,
+  multi (multi-select dropdown), radio, or slider (range filters only).
+- add_parameter {parameter}; set_parameter {name, value}; remove_parameter {name} (refused
+  while a calculated field or a line uses it).
+- set_story {story: {title, points: [{page, caption}]}} or {story: null}: the workbook's
+  story, one point per page with its caption.
 
 When the dashboard has several data files ("sources"), each chart and each dashboard filter
 uses one of them, named by its key ("s1", "s2", ...). A new chart or filter names its source;
@@ -317,6 +391,8 @@ def _clean_op(raw: Any) -> Any:
     keep = {k: v for k, v in raw.items() if k in allowed}
     # null is meaningful for these (clear, or the dashboard's title); others drop when null
     nullable = {"field", "value", "sort", "chart_id", "date_part"}
+    if op in ("set_chart_options", "set_story"):
+        nullable |= {"y2", "story"}  # null takes the second axis or the story off
     keep = {k: v for k, v in keep.items() if v is not None or k in nullable}
     if "chart" in keep:
         keep["chart"] = _clean_chart(keep["chart"])
@@ -790,8 +866,13 @@ class FormulaAnswer:
     formula: str
 
 
-def formula_step(cols: dict[str, dict[str, Any]], calc_names: set[str]) -> AiStep[FormulaAnswer]:
-    """``cols`` are the data file's own columns; a formula may only use them."""
+def formula_step(
+    cols: dict[str, dict[str, Any]],
+    calc_names: set[str],
+    params: dict[str, tuple[str, Any]] | None = None,
+) -> AiStep[FormulaAnswer]:
+    """``cols`` are the data file's own columns; a formula may only use them (and the
+    dashboard's parameters, ``params``)."""
     data_cols = {k: v for k, v in cols.items() if not v.get("formula")}
 
     def check(arguments: dict[str, Any], text: str) -> tuple[FormulaAnswer | None, list[str]]:
@@ -803,7 +884,7 @@ def formula_step(cols: dict[str, dict[str, Any]], calc_names: set[str]) -> AiSte
         elif name in data_cols:
             problems.append(f"{name!r} is already a column; pick another name")
         try:
-            compiled = formula.compile_formula(text_formula, data_cols)
+            compiled = formula.compile_formula(text_formula, data_cols, params)
         except formula.FormulaError as exc:
             problems.append(f"formula: {exc}")
         if problems:
@@ -818,9 +899,13 @@ def formula_step(cols: dict[str, dict[str, Any]], calc_names: set[str]) -> AiSte
             "You turn a person's description of a new field into a Tableau formula. You get "
             "the data file's columns and their types. Use only these columns, written in "
             "brackets like [Sales]. The formula works row by row: no SUM, AVG or other "
-            "aggregations (the chart picks those). You can use + - * /, comparisons, AND, OR, "
-            "NOT, IF ... THEN ... ELSEIF ... ELSE ... END, 'text', numbers, #2025-01-31# and "
-            f"these functions: {allowed}. DATEDIFF's first value is 'day', 'month' or 'year'. "
+            "aggregations (the chart picks those), except inside a level of detail expression "
+            "like {FIXED [Customer] : SUM([Sales])}, which gives every row the total for its "
+            "customer. You can use + - * /, comparisons, AND, OR, NOT, IF ... THEN ... ELSEIF "
+            "... ELSE ... END, CASE [Field] WHEN 'a' THEN ... ELSE ... END, 'text', numbers, "
+            f"#2025-01-31# and these functions: {allowed}. DATEDIFF's first value is 'day', "
+            "'month' or 'year'. The dashboard's parameters, if any, are written "
+            "[Parameters].[Name]. "
             "Give the field a short, clear name. Existing calculated fields: "
             + (", ".join(sorted(calc_names)) or "none")
             + "; using one of their names replaces it."
@@ -829,10 +914,13 @@ def formula_step(cols: dict[str, dict[str, Any]], calc_names: set[str]) -> AiSte
     )
 
 
-def formula_text(cols: dict[str, dict[str, Any]], message: str) -> str:
+def formula_text(cols: dict[str, dict[str, Any]], message: str,
+                 parameters: list[Any] | None = None) -> str:  # fmt: skip
     data = profile_for_ai({"row_count": 0, "columns": [c for c in cols.values()
                                                         if not c.get("formula")]})  # fmt: skip
-    return json.dumps({"columns": data["columns"], "request": message}, default=str)
+    params = [{"name": p.name, "type": p.type, "value": p.value} for p in parameters or []]
+    return json.dumps({"columns": data["columns"], "parameters": params, "request": message},
+                      default=str)  # fmt: skip
 
 
 # ---- Explain a chart (docs/spec.md section 7) ---------------------------------------------

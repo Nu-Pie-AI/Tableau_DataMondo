@@ -14,6 +14,12 @@ from typing import Any
 from app.tableau_builder import formula
 from app.tableau_builder.spec import Spec, as_profiles
 
+
+def parameter_values(spec: Spec) -> dict[str, tuple[str, Any]]:
+    """The dashboard's parameters for formulas: name -> (type, current value)."""
+    return {p.name: (p.type, p.value) for p in spec.parameters}
+
+
 NUMERIC = ("integer", "number")
 
 
@@ -23,6 +29,7 @@ def effective(spec: Spec, profiles: dict[str, Any]) -> dict[str, dict[str, Any]]
     A calculated field's column carries ``formula`` (Tableau's syntax) and ``sql`` (DuckDB's),
     both written from its formula now, never read from storage."""
     out: dict[str, dict[str, Any]] = {}
+    params = parameter_values(spec)
     for key, base in as_profiles(profiles).items():
         profile = copy.deepcopy(base)
         cols = {c["name"]: c for c in profile["columns"]}
@@ -30,7 +37,7 @@ def effective(spec: Spec, profiles: dict[str, Any]) -> dict[str, dict[str, Any]]
             if calc.source != key or calc.name in cols or not calc.column:
                 continue
             try:
-                compiled = formula.compile_formula(calc.formula, cols)
+                compiled = formula.compile_formula(calc.formula, cols, params)
             except formula.FormulaError:
                 continue  # its columns are gone; charts that use it say so
             column = {**copy.deepcopy(calc.column), "name": calc.name,

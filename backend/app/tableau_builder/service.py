@@ -881,6 +881,9 @@ async def with_calc_columns(
     whatever the request sent there is replaced. A formula that doesn't fit is left for
     ``ops.apply`` to explain."""
     by_key = {s.key: s for s in sources}
+    params = fields.parameter_values(spec)
+    params.update({op.parameter.name: (op.parameter.type, op.parameter.value)
+                   for op in parsed if isinstance(op, ops.AddParameter)})  # fmt: skip
     for op in parsed:
         if not isinstance(op, ops.AddCalc):
             continue
@@ -890,7 +893,7 @@ async def with_calc_columns(
             continue
         cols = {c["name"]: c for c in source.dataset.profile["columns"]}
         try:
-            compiled = formula.compile_formula(op.formula, cols)
+            compiled = formula.compile_formula(op.formula, cols, params)
         except formula.FormulaError:
             continue
         name = " ".join(op.name.split())
@@ -1366,8 +1369,9 @@ async def calc_from_words(
     calc_names = {c.name for c in current.calcs if c.source == source}
     before = new_usage(session)
     answer = await run_ai_step(
-        session, viewer, platform, ai.formula_step(cols, calc_names),
-        ai.formula_text(cols, message), model=model, settings=settings,
+        session, viewer, platform,
+        ai.formula_step(cols, calc_names, fields.parameter_values(current)),
+        ai.formula_text(cols, message, current.parameters), model=model, settings=settings,
     )  # fmt: skip
     ai_rows = new_usage(session) - before
     if answer is None:

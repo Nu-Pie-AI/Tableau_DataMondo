@@ -107,8 +107,15 @@ def x_sql(chart: Chart, cols: dict[str, dict[str, Any]]) -> str:
     return q
 
 
+def tooltip_agg(col: dict[str, Any]) -> str:
+    """A tooltip measure's aggregation: the field's default, or sum (as Tableau adds it)."""
+    agg = col.get("default_agg") or "sum"
+    return agg if agg in AGG_SQL else "sum"
+
+
 def chart_sql(spec: Spec, chart: Chart, profile: dict[str, Any], source: str) -> tuple[str, list]:
-    """The query for one chart: columns ``x``, ``y`` and ``color`` where used."""
+    """The query for one chart: columns ``x``, ``y`` and ``color`` where used, ``y2`` for a
+    second axis and ``t0``... for the tooltip's measures (docs/spec.md section 5.8)."""
     cols = {c["name"]: c for c in profile["columns"]}
     params: list[Any] = []
     # Dashboard filters apply to the charts of their data source, as in Tableau.
@@ -121,10 +128,12 @@ def chart_sql(spec: Spec, chart: Chart, profile: dict[str, Any], source: str) ->
     if chart.type == "kpi":
         return f"SELECT {AGG_SQL[chart.y.agg].format(yq)} AS y FROM {source}{where_sql}", params
 
+    tips = [(f"t{i}", name) for i, name in enumerate(chart.tooltip) if name in cols]
     if chart.type == "scatter":
         select = [f"{quote(chart.x.field)} AS x", f"{yq} AS y"]  # type: ignore[union-attr]
         if color:
             select.append(f"{quote(color)} AS color")
+        select += [f"{quote(name)} AS {alias}" for alias, name in tips]
         return f"SELECT {', '.join(select)} FROM {source}{where_sql}", params
 
     select = [f"{x_sql(chart, cols)} AS x", f"{AGG_SQL[chart.y.agg].format(yq)} AS y"]
@@ -132,6 +141,11 @@ def chart_sql(spec: Spec, chart: Chart, profile: dict[str, Any], source: str) ->
     if color:
         select.append(f"{quote(color)} AS color")
         group.append("3")
+    if chart.y2 is not None and chart.y2.field in cols and chart.y2.agg in AGG_SQL:
+        select.append(f"{AGG_SQL[chart.y2.agg].format(quote(chart.y2.field))} AS y2")
+    select += [
+        f"{AGG_SQL[tooltip_agg(cols[name])].format(quote(name))} AS {alias}" for alias, name in tips
+    ]
     return (
         f"SELECT {', '.join(select)} FROM {source}{where_sql} GROUP BY {', '.join(group)}",
         params,
@@ -161,10 +175,73 @@ def source_sql(path: Path, profile: dict[str, Any]) -> str:
     return f"(SELECT *, {extra} FROM {parquet_source(path)})"
 
 
+def _window_order(chart: Chart) -> str:
+    """The order a table calculation runs along: the chart's marks, as they're shown."""
+    if chart.sort is not None:
+        key = "y" if chart.sort.by == "y" else "x"
+        return f"{key} {chart.sort.dir.upper()} NULLS LAST"
+    return "x ASC NULLS LAST"
+
+
+def table_calc_sql(chart: Chart, sql: str) -> str:
+    """``sql`` with ``y`` replaced by the chart's table calculation and the measure kept as
+    ``base`` (docs/spec.md section 5.8), the same results as Tableau's quick table calcs:
+    percent of total, rank (competition, highest first), running total, percent difference
+    from the previous mark ((y - previous) / |previous|)."""
+    order = _window_order(chart)
+    expr = {
+        "pct_total": "y / NULLIF(sum(y) OVER (), 0)",
+        "rank": "CAST(rank() OVER (ORDER BY y DESC NULLS LAST) AS BIGINT)",
+        "running_total": f"sum(y) OVER (ORDER BY {order} ROWS BETWEEN UNBOUNDED PRECEDING "
+        "AND CURRENT ROW)",
+        "pct_diff": f"(y - lag(y) OVER (ORDER BY {order})) / "
+        f"NULLIF(abs(lag(y) OVER (ORDER BY {order})), 0)",
+    }[chart.calc or ""]
+    return f"SELECT * REPLACE ({expr} AS y), y AS base FROM ({sql})"
+
+
+def _quantile(values: list[float], q: float) -> float:
+    """Linear between the closest ranks, as Tableau's percentiles."""
+    ordered = sorted(values)
+    pos = (len(ordered) - 1) * q
+    low = int(pos)
+    high = min(low + 1, len(ordered) - 1)
+    return ordered[low] + (ordered[high] - ordered[low]) * (pos - low)
+
+
+def line_values(spec: Spec, chart: Chart, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each reference line's value(s), over the chart's marks (Tableau's per-table scope)."""
+    ys = [float(r["y"]) for r in rows if isinstance(r.get("y"), int | float)]
+    out: list[dict[str, Any]] = []
+    for line in chart.lines:
+        values: list[float] = []
+        if line.kind == "constant" and line.value is not None:
+            values = [line.value]
+        elif line.kind == "parameter":
+            param = spec.parameter(line.parameter or "")
+            if param is not None and isinstance(param.value, int | float):
+                values = [float(param.value)]
+        elif ys:
+            if line.kind == "average":
+                values = [sum(ys) / len(ys)]
+            elif line.kind == "median":
+                values = [_quantile(ys, 0.5)]
+            elif line.kind == "min":
+                values = [min(ys)]
+            elif line.kind == "max":
+                values = [max(ys)]
+            elif line.kind == "quartiles":
+                values = [_quantile(ys, q) for q in (0.25, 0.5, 0.75)]
+        out.append({"kind": line.kind, "label": line.label, "values": values})
+    return out
+
+
 def chart_rows(
     con: duckdb.DuckDBPyConnection, spec: Spec, chart: Chart, profile: dict[str, Any], path: Path
 ) -> dict[str, Any]:
     sql, params = chart_sql(spec, chart, profile, source_sql(path, profile))
+    if chart.calc is not None and chart.type not in ("kpi", "scatter"):
+        sql = table_calc_sql(chart, sql)
     has_color = chart.color.field is not None and chart.type not in ("kpi", "map", "pie")
     count = con.execute(f"SELECT count(*) FROM ({sql})", params).fetchone()[0]
     truncated = count > MAX_ROWS
@@ -174,6 +251,8 @@ def chart_rows(
     names = [d[0] for d in result.description]
     rows = [{k: plain(v) for k, v in zip(names, row, strict=True)} for row in result.fetchall()]
     out: dict[str, Any] = {"rows": rows, "truncated": truncated}
+    if chart.lines:
+        out["lines"] = line_values(spec, chart, rows)
     if chart.type == "kpi" and chart.x is not None:
         out["series"] = trend_rows(con, spec, chart, profile, path)
     return out
@@ -184,7 +263,8 @@ def trend_rows(
 ) -> list[dict[str, Any]]:
     """A number card's trend (docs/spec.md 5.7): its number per date period, oldest first, the
     last MAX_TREND periods. The card's change is the last period against the one before."""
-    line = chart.model_copy(update={"type": "line", "sort": None})
+    line = chart.model_copy(update={"type": "line", "sort": None, "y2": None, "tooltip": [],
+                                    "calc": None})  # fmt: skip
     sql, params = chart_sql(spec, line, profile, source_sql(path, profile))
     result = con.execute(
         f"SELECT * FROM (SELECT * FROM ({sql}) WHERE x IS NOT NULL ORDER BY x DESC LIMIT "

@@ -8,14 +8,20 @@ the same in both is allowed, so the numbers on screen and in Tableau agree:
 - + - * / (``/`` always gives a decimal and gives NULL when dividing by zero, as in Tableau),
   + on two texts joins them
 - = <> < <= > >=, AND, OR, NOT, IF ... THEN ... ELSEIF ... ELSE ... END
-- ABS, ROUND(x[, digits]), ZN, IFNULL, UPPER, LOWER, YEAR, MONTH, DAY,
+- CASE [Field] WHEN value THEN result ... ELSE result END
+- ABS, ROUND(x[, digits]), FLOOR, CEILING, ZN, IFNULL, UPPER, LOWER, YEAR, MONTH, DAY,
   DATEDIFF('day' | 'month' | 'year', start, end)
+- [Parameters].[Name]: a dashboard parameter's current value (docs/spec.md section 5.8)
+- {FIXED [Field], ... : SUM(expr)} (also AVG, MIN, MAX, COUNT, COUNTD, MEDIAN): an
+  aggregate per value of those fields, on every row (Tableau's level of detail expression;
+  the preview computes it before filters, as Tableau's FIXED does)
 
-Row-level only: aggregations (SUM, AVG, ...) are chosen on the chart, not in the formula.
+Otherwise row-level: aggregations (SUM, AVG, ...) are chosen on the chart, not in the formula.
 """
 
 from __future__ import annotations
 
+import contextvars
 import datetime as dt
 import re
 from dataclasses import dataclass, field
@@ -29,6 +35,14 @@ MAX_DEPTH = 40
 NUMERIC = ("integer", "number")
 DATES = ("date", "datetime")
 AGGREGATES = ("SUM", "AVG", "COUNT", "COUNTD", "MIN", "MAX", "MEDIAN", "ATTR")
+LOD_AGGREGATES = ("SUM", "AVG", "COUNT", "COUNTD", "MIN", "MAX", "MEDIAN")
+LOD_SQL = {"SUM": "sum({})", "AVG": "avg({})", "COUNT": "count({})",
+           "COUNTD": "count(DISTINCT {})", "MIN": "min({})", "MAX": "max({})",
+           "MEDIAN": "median({})"}  # fmt: skip
+# The dashboard's parameters while a formula is checked: name -> (type, value).
+_PARAMETERS: contextvars.ContextVar[dict[str, tuple[str, Any]] | None] = contextvars.ContextVar(
+    "parameters", default=None
+)
 
 
 class FormulaError(ValueError):
@@ -43,7 +57,7 @@ _TOKEN = re.compile(
       | (?P<number>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+)
       | (?P<text>'(?:[^']|'')*'|"(?:[^"]|"")*")
       | (?P<date>\#\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?\#)
-      | (?P<op><>|!=|<=|>=|==|[-+*/=<>(),])
+      | (?P<op><>|!=|<=|>=|==|[-+*/=<>(),.{}:])
       | (?P<word>[A-Za-z_][A-Za-z_0-9]*)
     )""",
     re.VERBOSE,
@@ -73,7 +87,8 @@ def tokens(text: str) -> list[Tok]:
 
 @dataclass
 class Node:
-    kind: str  # num, text, bool, null, date, field, neg, not, bin, cmp, and, or, if, call
+    kind: str  # num, text, bool, null, date, field, param, lod, neg, not, bin, cmp, and, or,
+    # if, call
     value: Any = None
     args: list[Node] = field(default_factory=list)
     type: str = ""
@@ -191,7 +206,16 @@ class _Parser:
         if t.kind == "date":
             return Node("date", t.text[1:-1].replace("T", " "))
         if t.kind == "field":
-            return Node("field", t.text[1:-1].replace("]]", "]"))
+            name = t.text[1:-1].replace("]]", "]")
+            if name == "Parameters" and self.op("."):
+                self.i += 1
+                param = self.take()
+                if param.kind != "field":
+                    raise FormulaError("Write a parameter like [Parameters].[Growth].")
+                return Node("param", param.text[1:-1].replace("]]", "]"))
+            return Node("field", name)
+        if t.kind == "op" and t.text == "{":
+            return self.lod()
         if t.kind == "op" and t.text == "(":
             node = self.expr()
             self.expect_op(")")
@@ -204,6 +228,8 @@ class _Parser:
                 return Node("null")
             if upper == "IF":
                 return self.if_()
+            if upper == "CASE":
+                return self.case()
             if self.op("("):
                 return self.call(upper)
             raise FormulaError(
@@ -227,6 +253,51 @@ class _Parser:
             args.append(Node("null"))
         self.expect_word("END")
         return Node("if", args=args)
+
+    def case(self) -> Node:
+        """CASE x WHEN a THEN r ... ELSE e END, read as IF x = a THEN r ... END."""
+        subject = self.expr()
+        args: list[Node] = []
+        while self.word("WHEN"):
+            self.i += 1
+            value = self.expr()
+            self.expect_word("THEN")
+            args += [Node("cmp", "=", [subject, value]), self.expr()]
+        if not args:
+            raise FormulaError("CASE needs at least one WHEN ... THEN ....")
+        if self.word("ELSE"):
+            self.i += 1
+            args.append(self.expr())
+        else:
+            args.append(Node("null"))
+        self.expect_word("END")
+        return Node("if", args=args)
+
+    def lod(self) -> Node:
+        """{FIXED [a], [b] : AGG(expr)}"""
+        if not self.word("FIXED"):
+            raise FormulaError("A level of detail expression starts with FIXED, like "
+                               "{FIXED [Customer] : SUM([Sales])}.")  # fmt: skip
+        self.i += 1
+        dims: list[str] = []
+        while not self.op(":"):
+            t = self.take()
+            if t.kind != "field":
+                raise FormulaError("List the fields after FIXED in brackets, then a colon.")
+            dims.append(t.text[1:-1].replace("]]", "]"))
+            if self.op(","):
+                self.i += 1
+        self.expect_op(":")
+        t = self.take()
+        upper = t.text.upper() if t.kind == "word" else ""
+        if upper not in LOD_AGGREGATES or not self.op("("):
+            raise FormulaError(f"After the colon comes one of {', '.join(LOD_AGGREGATES)}, like "
+                               "SUM([Sales]).")  # fmt: skip
+        self.expect_op("(")
+        inner = self.expr()
+        self.expect_op(")")
+        self.expect_op("}")
+        return Node("lod", dims, [Node("call", upper, [inner])])
 
     def call(self, name: str) -> Node:
         self.expect_op("(")
@@ -254,6 +325,7 @@ def parse(text: str) -> Node:
 FUNCTIONS: dict[str, tuple[int, int]] = {
     "ABS": (1, 1), "ROUND": (1, 2), "ZN": (1, 1), "IFNULL": (2, 2), "UPPER": (1, 1),
     "LOWER": (1, 1), "YEAR": (1, 1), "MONTH": (1, 1), "DAY": (1, 1), "DATEDIFF": (3, 3),
+    "FLOOR": (1, 1), "CEILING": (1, 1),
 }  # fmt: skip
 DATE_UNITS = ("day", "month", "year")
 
@@ -304,6 +376,27 @@ def check(node: Node, cols: dict[str, dict[str, Any]]) -> str:
         if col is None or col.get("formula"):
             raise FormulaError(f"[{node.value}] isn't a column of this data file.")
         node.type = col["type"]
+    elif k == "param":
+        param = (_PARAMETERS.get() or {}).get(node.value)
+        if param is None:
+            raise FormulaError(f"There is no parameter [{node.value}].")
+        node.type = "number" if param[0] == "number" else "text"
+    elif k == "lod":
+        for dim in node.value:
+            col = cols.get(dim)
+            if col is None or col.get("formula"):
+                raise FormulaError(f"[{dim}] isn't a column of this data file.")
+        agg = node.args[0]
+        inner = check(agg.args[0], cols)
+        if agg.value in ("SUM", "AVG", "MEDIAN"):
+            _need(agg.args[0], NUMERIC, agg.value)
+        if agg.value in ("COUNT", "COUNTD"):
+            node.type = "integer"
+        elif agg.value in ("MIN", "MAX"):
+            node.type = inner
+        else:
+            node.type = "number"
+        agg.type = node.type
     elif k == "neg":
         inner = check(node.args[0], cols)
         _need(node.args[0], NUMERIC, "Minus")
@@ -365,7 +458,10 @@ def _check_call(node: Node, cols: dict[str, dict[str, Any]]) -> None:
         count = str(low) if low == high else f"{low} or {high}"
         raise FormulaError(f"{name} takes {count} values.")
     types = [check(a, cols) for a in args]
-    if name in ("ABS", "ZN"):
+    if name in ("FLOOR", "CEILING"):
+        _need(args[0], NUMERIC, name)
+        node.type = "integer"
+    elif name in ("ABS", "ZN"):
         _need(args[0], NUMERIC, name)
         node.type = types[0] if types[0] != "null" else "number"
     elif name == "ROUND":
@@ -413,6 +509,13 @@ def to_sql(node: Node) -> str:
         return f"{'DATE' if node.type == 'date' else 'TIMESTAMP'} {_sql_text(node.value)}"
     if k == "field":
         return quote(node.value)
+    if k == "param":
+        kind, value = (_PARAMETERS.get() or {})[node.value]
+        return repr(float(value)) if kind == "number" else _sql_text(str(value))
+    if k == "lod":
+        agg = a[0]
+        over = f"PARTITION BY {', '.join(quote(d) for d in node.value)}" if node.value else ""
+        return f"({LOD_SQL[agg.value].format(to_sql(agg.args[0]))} OVER ({over}))"
     if k == "neg":
         return f"(-{to_sql(a[0])})"
     if k == "not":
@@ -435,6 +538,8 @@ def to_sql(node: Node) -> str:
         return f"(CASE {' '.join(parts)} ELSE {to_sql(a[-1])} END)"
     if k == "call":
         name = node.value
+        if name in ("FLOOR", "CEILING"):
+            return f"CAST({name.lower()}({to_sql(a[0])}) AS BIGINT)"
         if name == "ABS":
             return f"abs({to_sql(a[0])})"
         if name == "ROUND":
@@ -472,6 +577,12 @@ def to_tableau(node: Node) -> str:
         return f"#{node.value}#"
     if k == "field":
         return _tableau_field(node.value)
+    if k == "param":
+        return "[Parameters]." + _tableau_field(node.value)
+    if k == "lod":
+        dims = "".join(" " + _tableau_field(d) + "," for d in node.value).rstrip(",")
+        agg = a[0]
+        return f"{{FIXED{dims} : {agg.value}({to_tableau(agg.args[0])})}}"
     if k == "neg":
         return f"(-{to_tableau(a[0])})"
     if k == "not":
@@ -501,16 +612,38 @@ class Compiled:
 
 
 def _fields(node: Node) -> list[str]:
-    own = [node.value] if node.kind == "field" else []
+    own = [node.value] if node.kind == "field" else list(node.value) if node.kind == "lod" else []
     return own + [f for arg in node.args for f in _fields(arg)]
 
 
-def compile_formula(text: str, cols: dict[str, dict[str, Any]]) -> Compiled:
-    """Parses and checks ``text`` against the data file's columns; raises FormulaError."""
-    node = parse(text)
-    kind = check(node, cols)
-    if kind == "null":
-        raise FormulaError("This formula is always NULL.")
-    if not _fields(node):
-        raise FormulaError("A calculated field uses at least one field of the data, like [Sales].")
-    return Compiled(kind, to_sql(node), to_tableau(node), tuple(dict.fromkeys(_fields(node))))
+def _params(node: Node) -> list[str]:
+    own = [node.value] if node.kind == "param" else []
+    return own + [p for arg in node.args for p in _params(arg)]
+
+
+def parameters_used(text: str) -> list[str]:
+    """The parameters a formula names (empty when it can't be read)."""
+    try:
+        return list(dict.fromkeys(_params(parse(text))))
+    except FormulaError:
+        return []
+
+
+def compile_formula(
+    text: str, cols: dict[str, dict[str, Any]], params: dict[str, tuple[str, Any]] | None = None
+) -> Compiled:
+    """Parses and checks ``text`` against the data file's columns (and the dashboard's
+    parameters, name -> (type, value)); raises FormulaError."""
+    token = _PARAMETERS.set(params or {})
+    try:
+        node = parse(text)
+        kind = check(node, cols)
+        if kind == "null":
+            raise FormulaError("This formula is always NULL.")
+        if not _fields(node):
+            raise FormulaError(
+                "A calculated field uses at least one field of the data, like [Sales]."
+            )
+        return Compiled(kind, to_sql(node), to_tableau(node), tuple(dict.fromkeys(_fields(node))))
+    finally:
+        _PARAMETERS.reset(token)

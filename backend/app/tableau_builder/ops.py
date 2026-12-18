@@ -20,6 +20,7 @@ from app.tableau_builder.spec import (
     MAX_CALCS,
     MAX_CHARTS,
     MAX_PAGES,
+    MAX_PARAMETERS,
     MAX_TITLE,
     Agg,
     CalcField,
@@ -30,10 +31,15 @@ from app.tableau_builder.spec import (
     FieldFormat,
     FieldSetting,
     Filter,
+    FilterControl,
     Page,
+    Parameter,
     Position,
+    RefLine,
     Sort,
     Spec,
+    Story,
+    TableCalc,
     Theme,
     XEncoding,
     YEncoding,
@@ -194,6 +200,49 @@ class SetPage(Op):
     page_id: str
 
 
+class SetChartOptions(Op):
+    """A chart's extras (docs/spec.md section 5.8). Leave one out to keep it; ``calc`` "none"
+    clears the table calculation, ``y2`` null removes the second axis."""
+
+    op: Literal["set_chart_options"]
+    chart_id: str
+    lines: list[RefLine] | None = Field(default=None, max_length=3)
+    calc: TableCalc | Literal["none"] | None = None
+    y2: YEncoding | None = None
+    tooltip: list[str] | None = Field(default=None, max_length=5)
+
+
+class SetFilterControl(Op):
+    op: Literal["set_filter_control"]
+    filter_id: str
+    control: FilterControl
+
+
+class AddParameter(Op):
+    """Adds a parameter, or replaces the one with that name."""
+
+    op: Literal["add_parameter"]
+    parameter: Parameter
+
+
+class SetParameter(Op):
+    op: Literal["set_parameter"]
+    name: str = Field(max_length=60)
+    value: float | str
+
+
+class RemoveParameter(Op):
+    op: Literal["remove_parameter"]
+    name: str = Field(max_length=60)
+
+
+class SetStory(Op):
+    """Tableau's story: one point per page with a caption; null removes it."""
+
+    op: Literal["set_story"]
+    story: Story | None
+
+
 AnyOp = Annotated[
     AddChart
     | RemoveChart
@@ -214,7 +263,13 @@ AnyOp = Annotated[
     | AddPage
     | RenamePage
     | RemovePage
-    | SetPage,
+    | SetPage
+    | SetChartOptions
+    | SetFilterControl
+    | AddParameter
+    | SetParameter
+    | RemoveParameter
+    | SetStory,
     Field(discriminator="op"),
 ]
 OPS = TypeAdapter(list[AnyOp])
@@ -227,7 +282,10 @@ OP_MODELS: dict[str, tuple[type[Op], ...]] = {
     "set_theme": (SetTheme,), "set_layout": (SetLayout,), "set_source": (SetSource,),
     "set_field_options": (SetFieldOptions,), "add_calc": (AddCalc,), "remove_calc": (RemoveCalc,),
     "add_page": (AddPage,), "rename_page": (RenamePage,), "remove_page": (RemovePage,),
-    "set_page": (SetPage,),
+    "set_page": (SetPage,), "set_chart_options": (SetChartOptions,),
+    "set_filter_control": (SetFilterControl,), "add_parameter": (AddParameter,),
+    "set_parameter": (SetParameter,), "remove_parameter": (RemoveParameter,),
+    "set_story": (SetStory,),
 }  # fmt: skip
 
 
@@ -347,6 +405,66 @@ def check_chart(chart: Chart, cols: dict[str, dict[str, Any]], where: str) -> li
 
     for index, f in enumerate(chart.filters):
         problems += check_filter(f, cols, f"{where}.filters[{index}]")
+    problems += check_extras(chart, cols, where)
+    return problems
+
+
+# Chart types with a value axis that reference lines, a table calculation and a second axis
+# fit (docs/spec.md section 5.8).
+LINE_TYPES = ("bar", "bar_horizontal", "line", "area", "scatter")
+CALC_TYPES = ("bar", "bar_horizontal", "line", "area", "table", "pie")
+Y2_TYPES = ("bar", "line", "area")
+
+
+def check_extras(chart: Chart, cols: dict[str, dict[str, Any]], where: str,
+                 parameters: list[Parameter] | None = None) -> list[str]:  # fmt: skip
+    """Reference lines, the table calculation, the second axis and the tooltip of a chart."""
+    problems: list[str] = []
+    t = chart.type
+    if chart.lines and t not in LINE_TYPES:
+        problems.append(f"{where}: a {t} chart has no value axis for reference lines")
+    for index, line in enumerate(chart.lines):
+        at = f"{where}.lines[{index}]"
+        if line.kind == "constant" and line.value is None:
+            problems.append(f"{at}: a constant line needs a value")
+        if line.kind != "constant" and line.value is not None:
+            problems.append(f"{at}: only a constant line has a value")
+        if line.kind == "parameter":
+            if line.parameter is None:
+                problems.append(f"{at}: name the parameter the line sits at")
+            elif parameters is not None:
+                param = next((p for p in parameters if p.name == line.parameter), None)
+                if param is None:
+                    problems.append(f"{at}: there is no parameter {line.parameter!r}")
+                elif param.type != "number":
+                    problems.append(f"{at}: a line sits at a number parameter")
+        elif line.parameter is not None:
+            problems.append(f"{at}: only a parameter line names a parameter")
+    if chart.calc is not None:
+        if t not in CALC_TYPES:
+            problems.append(f"{where}: a {t} chart can't take a table calculation")
+        elif chart.color.field is not None:
+            problems.append(f"{where}: a table calculation works on a chart without a color field")
+    if chart.y2 is not None:
+        if t not in Y2_TYPES:
+            problems.append(f"{where}: only bar, line and area charts take a second axis")
+        elif chart.color.field is not None:
+            problems.append(f"{where}: a second axis works on a chart without a color field")
+        col = cols.get(chart.y2.field)
+        if col is None:
+            problems.append(f"{where}: y2 field {chart.y2.field!r} is not a column of the data")
+        elif chart.y2.agg == "none":
+            problems.append(f"{where}: the second axis needs an aggregation")
+        elif not _agg_fits(col, chart.y2.agg):
+            problems.append(f"{where}: {col['name']!r} on the second axis takes count or countd")
+    for name in chart.tooltip:
+        col = cols.get(name)
+        if col is None:
+            problems.append(f"{where}: tooltip field {name!r} is not a column of the data")
+        elif col["type"] not in NUMERIC or col.get("code"):
+            problems.append(f"{where}: the tooltip adds measures; {name!r} isn't one")
+    if len(set(chart.tooltip)) != len(chart.tooltip):
+        problems.append(f"{where}: a tooltip field is listed twice")
     return problems
 
 
@@ -466,6 +584,11 @@ def check_spec(spec: Spec, profiles: dict[str, Any]) -> list[str]:
             problems.append(f"{chart.id}: there is no data source {chart.source!r}")
             continue
         problems += check_chart(chart, by_source[chart.source], chart.id)
+        problems += [
+            p for p in check_extras(chart, by_source[chart.source], chart.id, spec.parameters)
+            if "parameter" in p
+        ]  # fmt: skip
+    problems += check_parameters(spec)
     palette = palette_of(spec.theme)
     for chart in spec.charts:
         if chart.color.value is not None and chart.color.value.lower() not in palette:
@@ -485,6 +608,38 @@ def check_spec(spec: Spec, profiles: dict[str, Any]) -> list[str]:
         if chart.page is not None and chart.page not in known:
             problems.append(f"{chart.id}: there is no page {chart.page!r}")
     problems += check_layout(spec.charts, spec)
+    for index, f in enumerate(spec.filters):
+        problems += check_control(f, by_source.get(f.source, {}), f"filters[{index}]")
+    if spec.story is not None:
+        known_pages = {p.id for p in spec.page_list()}
+        for index, point in enumerate(spec.story.points):
+            if point.page not in known_pages:
+                problems.append(f"story.points[{index}]: there is no page {point.page!r}")
+    return problems
+
+
+def check_control(f: Filter, cols: dict[str, dict[str, Any]], where: str) -> list[str]:
+    """A dashboard filter's card: a slider is for a range, the others for values."""
+    if f.control is None:
+        return []
+    if f.control == "slider":
+        return [] if f.op == "between" else [f"{where}: a slider shows a range (between) filter"]
+    if f.op not in ("in", "not_in"):
+        return [f"{where}: a {f.control} shows a filter on values (in or not_in)"]
+    if f.control in ("dropdown", "radio") and len(f.values or []) > 1:
+        return [f"{where}: a {f.control} picks one value; this filter has several"]
+    return []
+
+
+def check_parameters(spec: Spec) -> list[str]:
+    problems: list[str] = []
+    names = [p.name for p in spec.parameters]
+    if len(set(names)) != len(names):
+        problems.append("parameter names must be unique")
+    for calc in spec.calcs:
+        for name in formula.parameters_used(calc.formula):
+            if spec.parameter(name) is None:
+                problems.append(f"calculated field {calc.name!r} uses a missing parameter {name!r}")
     return problems
 
 
@@ -676,6 +831,54 @@ def _apply_one(
         spec.fields = [f for f in spec.fields if not (f.source == op.source and f.field == op.name)]
     elif isinstance(op, AddPage | RenamePage | RemovePage | SetPage):
         problems += _page_op(spec, op, where)
+    elif isinstance(op, SetChartOptions):
+        if chart := chart_of(op.chart_id):
+            given = op.model_fields_set
+            if "lines" in given and op.lines is not None:
+                chart.lines = [line.model_copy() for line in op.lines]
+            if "calc" in given and op.calc is not None:
+                chart.calc = None if op.calc == "none" else op.calc
+            if "y2" in given:
+                chart.y2 = op.y2
+            if "tooltip" in given and op.tooltip is not None:
+                chart.tooltip = list(op.tooltip)
+    elif isinstance(op, SetFilterControl):
+        f = next((g for g in spec.filters if g.id == op.filter_id), None)
+        if f is None:
+            problems.append(f"{where}: there is no dashboard filter {op.filter_id!r}")
+        else:
+            f.control = op.control
+    elif isinstance(op, AddParameter):
+        others = [p for p in spec.parameters if p.name != op.parameter.name]
+        if len(others) >= MAX_PARAMETERS:
+            problems.append(f"{where}: a dashboard has at most {MAX_PARAMETERS} parameters")
+        else:
+            spec.parameters = others + [op.parameter.model_copy()]
+    elif isinstance(op, SetParameter):
+        param = spec.parameter(op.name)
+        if param is None:
+            problems.append(f"{where}: there is no parameter {op.name!r}")
+        else:
+            try:
+                updated = Parameter.model_validate({**param.model_dump(), "value": op.value})
+            except ValidationError as exc:
+                problems.append(f"{where}: {exc.errors()[0].get('msg', 'invalid value')}")
+            else:
+                spec.parameters = [updated if p.name == op.name else p for p in spec.parameters]
+    elif isinstance(op, RemoveParameter):
+        if spec.parameter(op.name) is None:
+            problems.append(f"{where}: there is no parameter {op.name!r}")
+        else:
+            users = [c.name for c in spec.calcs if op.name in formula.parameters_used(c.formula)]
+            users += [c.title for c in spec.charts
+                      if any(line.parameter == op.name for line in c.lines)]  # fmt: skip
+            if users:
+                problems.append(f"{where}: {op.name!r} is used by {', '.join(users[:3])}; "
+                                "change those first")  # fmt: skip
+            else:
+                spec.parameters = [p for p in spec.parameters if p.name != op.name]
+    elif isinstance(op, SetStory):
+        spec.story = op.story.model_copy(deep=True) if op.story else None
     return problems
 
 
@@ -793,7 +996,7 @@ def _add_calc(
         return [f"{where}: a dashboard has at most {MAX_CALCS} calculated fields"]
     data_cols = {k: v for k, v in cols.items() if not v.get("formula")}
     try:
-        compiled = formula.compile_formula(op.formula, data_cols)
+        compiled = formula.compile_formula(op.formula, data_cols, fields.parameter_values(spec))
     except formula.FormulaError as exc:
         return [f"{where}: {exc}"]
     if not op.column:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from sqlalchemy import select
 
 from app.core.models import AiUsage
@@ -388,3 +389,29 @@ async def test_every_whole_number_column_is_judged_and_number_cards_are_not_repe
     assert {p["row"] for t, p in pos.items() if t != "By region"} == {0}
     assert {p["h"] for t, p in pos.items() if t != "By region"} == {2}
     assert pos["By region"]["row"] == 2
+
+
+async def test_chat_adds_a_parameter_a_line_at_it_and_a_share_of_total(client, as_, platform):
+    dash = await upload(client, as_("ana"))
+    chart = next(c for c in dash["spec"]["charts"] if c["type"] in ("bar", "bar_horizontal"))
+    platform.answer = edit_answer("Added a target line and shares.", [
+        {"op": "add_parameter", "parameter": {"name": "Target", "type": "number",
+                                              "value": 1000, "min": 0, "max": 5000}},
+        # Models send every key; unrelated nulls must not clear anything.
+        {"op": "set_chart_options", "chart_id": chart["id"], "calc": "pct_total",
+         "lines": [{"kind": "parameter", "parameter": "Target", "value": None}],
+         "tooltip": None, "control": None},
+    ])  # fmt: skip
+    response = await chat(client, as_("ana"), dash, "add a target and show shares")
+    assert response.status_code == 200, response.text
+    spec = response.json()["dashboard"]["spec"]
+    assert spec["parameters"][0]["name"] == "Target"
+    changed = next(c for c in spec["charts"] if c["id"] == chart["id"])
+    assert changed["calc"] == "pct_total"
+    assert changed["lines"] == [{"kind": "parameter", "parameter": "Target", "value": None,
+                                 "label": None}]  # fmt: skip
+    data = (await client.get(f"/dashboards/{dash['id']}/data",
+                             headers=as_("ana"))).json()  # fmt: skip
+    shares = [r["y"] for r in data["charts"][chart["id"]]["rows"]]
+    assert sum(shares) == pytest.approx(1.0)
+    assert data["charts"][chart["id"]]["lines"][0]["values"] == [1000.0]

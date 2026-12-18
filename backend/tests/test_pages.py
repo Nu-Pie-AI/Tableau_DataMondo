@@ -63,7 +63,7 @@ def test_pages_are_added_renamed_and_hold_their_own_charts(profile):
     assert validate.problems(xml) == []
     assert tabs(xml) == ["Summary", "Territory detail"]
     p2 = etree.fromstring(xml).find("dashboards/dashboard[@name='Territory detail']")
-    shown = {z.get("name") for z in p2.iter("zone") if z.get("name")}
+    shown = {z.get("name") for z in p2.find("zones").iter("zone") if z.get("name")}
     assert {names[c.id] for c in second} <= shown
     assert names[spec.charts_on("p1")[0].id] not in shown
 

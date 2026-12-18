@@ -50,6 +50,11 @@ FILTERS = [
 ]  # fmt: skip
 
 
+def main_zones(root):
+    """The dashboards' own zones, not their phone layouts'."""
+    return root.iterfind("dashboards/dashboard/zones//zone")
+
+
 @pytest.fixture(scope="module")
 def sample(tmp_path_factory):
     return sample_parquet(tmp_path_factory.mktemp("tableau"))
@@ -68,12 +73,12 @@ def spec_with(profile, chart_type):
     return spec
 
 
-
 def no_trends(spec):
     """The dashboard with its number cards' trends taken off: one zone per chart, so layout
     tests can match each chart's box (test_kpi_trend checks a card with its trend)."""
     charts = [c.model_copy(update={"x": None}) if c.type == "kpi" else c for c in spec.charts]
     return spec.model_copy(update={"charts": charts})
+
 
 @pytest.mark.parametrize("chart_type", list(CHARTS))
 def test_every_chart_type_passes_the_format_xsd_and_reference_checks(sample, chart_type):
@@ -93,7 +98,7 @@ def test_every_chart_type_passes_the_format_xsd_and_reference_checks(sample, cha
     assert {"SheetIdentifierTracking", "SortTagCleanup"} <= features
     layout = root.find("datasources/datasource/layout")
     assert layout.get("dim-percentage") and layout.get("measure-percentage")
-    sheet_zones = [z for z in root.iter("zone") if z.get("name") and not z.get("type-v2")]
+    sheet_zones = [z for z in main_zones(root) if z.get("name") and not z.get("type-v2")]
     # A number card with a trend has its trend line's sheet right beside it.
     expected = []
     for c in spec.charts:
@@ -353,7 +358,7 @@ def test_the_dashboard_fills_the_window_with_tiled_rows_and_columns(sample):
     spec = no_trends(rules.build(profile, "ds-1", "orders.csv"))
     dash, names = _layout(spec, profile)
     assert dict(dash.find("size").attrib) == {"sizing-mode": "automatic"}
-    zones = list(dash.iter("zone"))
+    zones = list(dash.find("zones").iter("zone"))
     assert not any(z.get("floating") for z in zones)
     assert sorted(z.get("name") for z in zones if z.get("name") and not z.get("type-v2")) == (
         sorted(names.values())
@@ -410,7 +415,7 @@ def test_a_narrow_chart_keeps_its_width_beside_a_wide_one(sample):
     # Three 4-row bands: equal, so even.
     assert top.get("layout-strategy-id") == "distribute-evenly"
     assert _tree(top) == ("vert", [("horz", [a, b]), ("horz", [c, d]), e])
-    narrow = next(z for z in dash.iter("zone") if z.get("name") == a)
+    narrow = next(z for z in dash.find("zones").iter("zone") if z.get("name") == a)
     assert (narrow.get("is-fixed"), narrow.get("fixed-size")) == ("true", "400")
     assert top[0].get("layout-strategy-id") is None  # 4 + 8: not even
     assert top[1].get("layout-strategy-id") == "distribute-evenly"
@@ -438,7 +443,7 @@ def test_color_legends_sit_where_the_preview_shows_them(sample, chart_type, lege
     chart = next(c for c in spec.charts if c.type == chart_type)
     xml, names, _ = twb.build_twb(spec, profile, caption="o", hyper_path="Data/Extracts/o.hyper")
     assert validate.problems(xml) == []
-    legends = [z for z in etree.fromstring(xml).iter("zone") if z.get("type-v2") == "color"]
+    legends = [z for z in main_zones(etree.fromstring(xml)) if z.get("type-v2") == "color"]
     if legend is None:
         assert [z.get("name") for z in legends] == []
         return
@@ -486,7 +491,9 @@ def test_a_tall_dashboard_is_cut_into_pages_between_rows_of_charts(sample):
     title = spec.title
     assert [d.get("name") for d in dashes] == [title, f"{title} (2)", f"{title} (3)"]
     assert first == title
-    on = [sorted(z.get("name") for z in d.iter("zone") if z.get("name")) for d in dashes]
+    on = [
+        sorted(z.get("name") for z in d.find("zones").iter("zone") if z.get("name")) for d in dashes
+    ]
     assert on == [["a", "b", "k"], ["c", "d"], ["tall"]]
     # Each page fills the window and has its own tab.
     assert all(d.find("size").get("sizing-mode") == "automatic" for d in dashes)

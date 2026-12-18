@@ -104,6 +104,27 @@ class Position(Strict):
     h: int = Field(ge=1, le=MAX_HEIGHT)
 
 
+# How a dashboard filter shows on the dashboard (docs/spec.md section 5.8), as Tableau's filter
+# cards: a list of checkboxes, a single-value dropdown, a multi-value dropdown, radio buttons,
+# or a range slider.
+FilterControl = Literal["list", "dropdown", "multi", "radio", "slider"]
+# A reference line on a chart's value axis (docs/spec.md section 5.8): computed over the
+# chart's marks (as Tableau's per-table lines), at a fixed value, at a parameter's value, or
+# the quartiles (25th, 50th and 75th percentile).
+RefKind = Literal["average", "median", "min", "max", "constant", "parameter", "quartiles"]
+# A table calculation on a chart's measure (Tableau's quick table calculations), computed
+# along the chart's marks in their order.
+TableCalc = Literal["pct_total", "rank", "running_total", "pct_diff"]
+MAX_PARAMETERS = 10
+
+
+class RefLine(Strict):
+    kind: RefKind
+    value: float | None = None  # constant
+    parameter: str | None = Field(default=None, max_length=60)
+    label: str | None = Field(default=None, max_length=40)
+
+
 class Filter(Strict):
     id: str = Field(default="", max_length=10)
     # A dashboard filter applies to the charts of this source; a chart's filter to its chart.
@@ -115,6 +136,7 @@ class Filter(Strict):
     max: float | str | None = None
     n: int | None = Field(default=None, ge=1, le=1000)
     unit: DateUnit | None = None
+    control: FilterControl | None = None
 
 
 class Chart(Strict):
@@ -130,6 +152,12 @@ class Chart(Strict):
     position: Position | None = None
     # The workbook page it sits on (docs/spec.md section 5.7); none means the first page.
     page: str | None = Field(default=None, pattern=r"^p[0-9]{1,2}$")
+    # docs/spec.md section 5.8: reference lines, a table calculation on y, a second measure on
+    # its own axis (a line on the right), and extra measures in the tooltip.
+    lines: list[RefLine] = Field(default_factory=list, max_length=3)
+    calc: TableCalc | None = None
+    y2: YEncoding | None = None
+    tooltip: list[str] = Field(default_factory=list, max_length=5)
 
 
 FieldFormat = Literal["integer", "decimal", "percent"]
@@ -205,6 +233,53 @@ FIRST_PAGE = "p1"
 FIRST_PAGE_NAME = "Overview"
 
 
+class Parameter(Strict):
+    """A value the person sets on the dashboard (docs/spec.md section 5.8), used in formulas as
+    [Parameters].[Name] and by reference lines; a number in a range or a text from a list."""
+
+    name: str = Field(min_length=1, max_length=60, pattern=r"^[^\[\]]+$")
+    type: Literal["number", "text"]
+    value: float | str
+    min: float | None = None
+    max: float | None = None
+    step: float | None = Field(default=None, gt=0)
+    values: list[str] | None = Field(default=None, max_length=20)
+
+    @model_validator(mode="after")
+    def _fits(self) -> Parameter:
+        if self.type == "number":
+            if not isinstance(self.value, int | float) or isinstance(self.value, bool):
+                raise ValueError("a number parameter's value is a number")
+            if self.min is not None and self.max is not None and self.min > self.max:
+                raise ValueError("min is above max")
+            if (self.min is not None and self.value < self.min) or (
+                self.max is not None and self.value > self.max
+            ):
+                raise ValueError("the value is outside min and max")
+            if self.values is not None:
+                raise ValueError("only a text parameter has a list of values")
+        else:
+            if not isinstance(self.value, str):
+                raise ValueError("a text parameter's value is text")
+            if not self.values or self.value not in self.values:
+                raise ValueError("a text parameter has a list of values that includes its value")
+            if self.min is not None or self.max is not None or self.step is not None:
+                raise ValueError("only a number parameter has min, max or step")
+        return self
+
+
+class StoryPoint(Strict):
+    page: str = Field(pattern=r"^p[0-9]{1,2}$")
+    caption: str = Field(min_length=1, max_length=120)
+
+
+class Story(Strict):
+    """Tableau's story: one point per page, each with a caption (docs/spec.md section 5.8)."""
+
+    title: str = Field(min_length=1, max_length=MAX_TITLE)
+    points: list[StoryPoint] = Field(min_length=1, max_length=20)
+
+
 class Page(Strict):
     """A workbook page: one dashboard tab in Tableau, with its own grid of charts."""
 
@@ -224,6 +299,11 @@ class Spec(Strict):
     calcs: list[CalcField] = Field(default_factory=list, max_length=MAX_CALCS)
     # Empty: one page, "Overview". Charts without a page are on the first one.
     pages: list[Page] = Field(default_factory=list, max_length=MAX_PAGES)
+    parameters: list[Parameter] = Field(default_factory=list, max_length=MAX_PARAMETERS)
+    story: Story | None = None
+
+    def parameter(self, name: str) -> Parameter | None:
+        return next((p for p in self.parameters if p.name == name), None)
 
     def chart(self, chart_id: str) -> Chart | None:
         return next((c for c in self.charts if c.id == chart_id), None)
