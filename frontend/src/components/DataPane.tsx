@@ -478,6 +478,18 @@ function FieldMenu(props: Props & { source: Source; column: Column; onEditCalc: 
               </button>
             </form>
           </Row>
+          {isNumber(c) && !c.formula && (
+            <Row label="Its values">
+              <span className="segmented" role="group" aria-label="What its values are">
+                <button type="button" aria-pressed={!!c.code} title="Ids, keys or codes: counted, never added up" onClick={() => !c.code && set({ kind: "id" })}>
+                  Treat as an ID
+                </button>
+                <button type="button" aria-pressed={!c.code} title="Amounts or quantities: adding them up means something" onClick={() => c.code && set({ kind: "amount" })}>
+                  Treat as a number
+                </button>
+              </span>
+            </Row>
+          )}
           {isNumber(c) && !c.code && (
             <>
               <Row label="Role">

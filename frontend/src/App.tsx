@@ -391,11 +391,15 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
     setBusy(true)
     setNotice(undefined)
     try {
+      const notes: string[] = []
       for (file of files) {
-        current = await api.addFile(current.id, file, current.version)
+        const added = await api.addFileNoting(current.id, file, current.version)
+        current = added.dashboard
+        if (added.notice) notes.push(added.notice)
         setDashboard(current)
       }
-      setNotice({ text: files.length > 1 ? `${files.length} files added, each with a few charts.` : `${files[0].name} is added, with a few charts of it.` })
+      const done = files.length > 1 ? `${files.length} files added, each with a few charts.` : `${files[0].name} is added, with a few charts of it.`
+      setNotice({ text: [done, ...notes].join(" ") })
     } catch (e) {
       const err = e as AgentError
       if (err.code === "version_conflict") await fail(e)

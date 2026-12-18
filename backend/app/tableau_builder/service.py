@@ -512,6 +512,50 @@ def new_dataset(
 
 # ---- More data files -----------------------------------------------------------------------
 
+IDS_UNCHECKED = (
+    "The AI couldn't check which whole-number fields of {file} are ids, so some charts may add "
+    'them up. Use "Treat as an ID" in a field\'s menu for any that are.'
+)
+
+
+async def judge_ids(
+    session: AsyncSession, viewer: Viewer, platform: Any, settings: Settings | None,
+    profile: dict[str, Any], file_name: str,
+) -> tuple[dict[str, Any], str | None]:  # fmt: skip
+    """The profile with its whole-number columns judged by the AI as ids or amounts (docs/spec.md
+    section 7, ``column_kinds``), so no chart adds up an id. Nothing to judge costs nothing.
+    Without AI the profile stays as it was, with a note saying so."""
+    if not ai.unjudged(profile):
+        return profile, None
+    answer = None
+    if platform is not None and settings is not None and await ai.can_ask(platform, viewer):
+        answer = await run_ai_step(
+            session, viewer, platform, ai.kinds_step(profile),
+            ai.kinds_text(profile, file_name), settings=settings,
+        )  # fmt: skip
+    if answer is None:
+        return profile, IDS_UNCHECKED.format(file=file_name)
+    return answer, None
+
+
+def inherited_kinds(profile: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, Any]:
+    """A linked or stacked file keeps what was already judged about its columns: a column of
+    the same name and type that was an id (or an amount) in a file it came from still is."""
+    codes, amounts = set(), set()
+    for part in parts:
+        for c in part["columns"]:
+            if c.get("code"):
+                codes.add((c["name"], c["type"]))
+            elif c.get("amount"):
+                amounts.add((c["name"], c["type"]))
+    marked = [
+        {**c, "role": "dimension", "code": True} if (c["name"], c["type"]) in codes
+        else {**c, "amount": True} if (c["name"], c["type"]) in amounts else c
+        for c in profile["columns"]
+    ]  # fmt: skip
+    return {**profile, "columns": marked}
+
+
 TOO_MANY_FILES = f"A dashboard can use at most {MAX_SOURCES} data files."
 FILE_IN_USE = (
     "Charts or filters still use this file. Remove them, or point them at another file, first."
@@ -531,6 +575,8 @@ async def add_file(
     file_name: str,
     sheet: str | None,
     base_version: int,
+    platform: Any = None,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     """Adds a data file to a dashboard as its own data source (docs/spec.md section 4), with a
     few charts of it from the rules where there is room. Saves a new version (``source``
@@ -546,6 +592,7 @@ async def add_file(
         viewer, storage, dataset_id, data, file_name, sheet
     )
     try:
+        profile, note = await judge_ids(session, viewer, platform, settings, profile, name)
         added = new_dataset(viewer, storage, dataset_id, name, folder, read, len(data), profile)
         session.add(added)
         await session.flush()
@@ -559,7 +606,8 @@ async def add_file(
     except BaseException:
         storage.remove(folder)
         raise
-    return await view(session, viewer, dashboard, dataset, new)
+    shown = await view(session, viewer, dashboard, dataset, new)
+    return {**shown, "notice": note} if note else shown
 
 
 ADDED_CHARTS = 3
@@ -1457,8 +1505,12 @@ async def _combined_source(
     sources: list[DataSource],
     name: str,
     write: Any,
+    parts: list[dict[str, Any]] | None = None,
+    platform: Any = None,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
-    """Writes a combined file with ``write(target) -> rows`` and adds it as a data source."""
+    """Writes a combined file with ``write(target) -> rows`` and adds it as a data source. Its
+    columns keep what was judged in ``parts`` (the files' profiles); the AI judges the rest."""
     key = next_source_key([s.key for s in sources])
     if key is None:
         raise AppException("too_many_files", TOO_MANY_FILES, 422)
@@ -1467,6 +1519,8 @@ async def _combined_source(
     try:
         rows = await asyncio.to_thread(write, folder / PARQUET)
         profile = await asyncio.to_thread(profile_parquet, folder / PARQUET)
+        profile = inherited_kinds(profile, parts or [])
+        profile, note = await judge_ids(session, viewer, platform, settings, profile, name)
         read = ingest.Ingested(rows=rows, columns=[c["name"] for c in profile["columns"]])
         size = (folder / PARQUET).stat().st_size
         combined = new_dataset(viewer, storage, dataset_id, name[:255], folder, read, size, profile)
@@ -1480,7 +1534,8 @@ async def _combined_source(
         storage.remove(folder)
         raise
     spec = await spec_of(session, dashboard)
-    return {"key": key, "dashboard": await view(session, viewer, dashboard, dataset, spec)}
+    shown = await view(session, viewer, dashboard, dataset, spec)
+    return {"key": key, "dashboard": shown, **({"notice": note} if note else {})}
 
 
 async def link_files(
@@ -1491,6 +1546,8 @@ async def link_files(
     main_key: str,
     other_key: str,
     keys: list[tuple[str, str]],
+    platform: Any = None,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
     sources = await sources_of(session, dashboard, dataset)
@@ -1506,6 +1563,7 @@ async def link_files(
     return await _combined_source(
         session, viewer, storage, dashboard, dataset, sources, name,
         lambda target: combine.link(left, right, keys, target),
+        [main.profile, other.profile], platform, settings,
     )  # fmt: skip
 
 
@@ -1515,6 +1573,8 @@ async def stack_files(
     storage: Storage,
     dashboard_id: uuid.UUID,
     keys: list[str],
+    platform: Any = None,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     dashboard, dataset = await load(session, viewer, dashboard_id, lock=True, need="edit")
     sources = await sources_of(session, dashboard, dataset)
@@ -1531,6 +1591,7 @@ async def stack_files(
     return await _combined_source(
         session, viewer, storage, dashboard, dataset, sources, name,
         lambda target: combine.stack(sides, target),
+        [s.profile for s in sides], platform, settings,
     )  # fmt: skip
 
 

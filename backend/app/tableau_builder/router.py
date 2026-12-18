@@ -433,9 +433,11 @@ async def add_file(
     data, name = await received(state, viewer, file, upload_id, file_name, encoding)
     updated = await service.add_file(
         session, viewer, state.storage, dashboard_id, data, name, sheet or None, base_version,
+        state.platform, state.settings,
     )  # fmt: skip
+    notice = updated.pop("notice", None)
     await service.register(state.platform, viewer, updated)
-    return {"dashboard": updated}
+    return {"dashboard": updated, **({"notice": notice} if notice else {})}
 
 
 @router.delete("/dashboards/{dashboard_id}/files/{key}")
@@ -523,9 +525,10 @@ async def link_files(
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
+    state = request.app.state
     return await service.link_files(
-        session, viewer, request.app.state.storage, dashboard_id, body.main, body.other,
-        [(a[:200], b[:200]) for a, b in body.on],
+        session, viewer, state.storage, dashboard_id, body.main, body.other,
+        [(a[:200], b[:200]) for a, b in body.on], state.platform, state.settings,
     )  # fmt: skip
 
 
@@ -541,9 +544,11 @@ async def stack_files(
     viewer: Viewer = Depends(get_viewer),
     session: AsyncSession = Depends(db),
 ) -> dict[str, Any]:
+    state = request.app.state
     return await service.stack_files(
-        session, viewer, request.app.state.storage, dashboard_id, [k[:4] for k in body.keys]
-    )
+        session, viewer, state.storage, dashboard_id, [k[:4] for k in body.keys],
+        state.platform, state.settings,
+    )  # fmt: skip
 
 
 @router.get("/templates")

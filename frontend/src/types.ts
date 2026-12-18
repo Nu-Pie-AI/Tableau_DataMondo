@@ -30,7 +30,7 @@ export type Column = {
 }
 
 export type FieldFormat = "integer" | "decimal" | "percent"
-export type FieldSetting = { source: SourceKey; field: string; label?: string | null; role?: "dimension" | "measure" | null; hidden: boolean; agg?: Agg | null; format?: FieldFormat | null }
+export type FieldSetting = { source: SourceKey; field: string; label?: string | null; role?: "dimension" | "measure" | null; hidden: boolean; agg?: Agg | null; format?: FieldFormat | null; kind?: "id" | "amount" | null }
 export type CalcField = { source: SourceKey; name: string; formula: string }
 
 export type Profile = { row_count: number; columns: Column[] }

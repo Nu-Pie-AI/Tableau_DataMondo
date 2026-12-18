@@ -245,7 +245,7 @@ async def test_the_ai_marks_fractions_as_percentages_when_the_data_agrees(client
     assert "percents: there is no column 'Nope'" in said
     got = (await client.get(f"/dashboards/{dash['id']}", headers=as_("ana"))).json()["dashboard"]
     assert {"source": "s1", "field": "Discount", "label": None, "role": None, "hidden": False,
-            "agg": None, "format": "percent"} in got["spec"]["fields"]  # fmt: skip
+            "agg": None, "format": "percent", "kind": None} in got["spec"]["fields"]  # fmt: skip
     shown = {c["name"]: c for c in got["sources"][0]["profile"]["columns"]}
     assert shown["Discount"]["format"] == "percent"
 

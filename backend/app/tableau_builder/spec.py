@@ -148,6 +148,9 @@ class FieldSetting(Strict):
     hidden: bool = False
     agg: Agg | None = None
     format: FieldFormat | None = None
+    # A whole-number field the person says names things (an id: counted, never added up) or
+    # counts things (an amount), whatever the AI judged.
+    kind: Literal["id", "amount"] | None = None
 
 
 class CalcField(Strict):

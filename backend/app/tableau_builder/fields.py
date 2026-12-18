@@ -52,6 +52,12 @@ def effective(spec: Spec, profiles: dict[str, Any]) -> dict[str, dict[str, Any]]
                 col["default_agg"] = setting.agg
             if setting.format and col["type"] in NUMERIC:
                 col["format"] = setting.format
+            if setting.kind == "id" and col["type"] in NUMERIC:
+                col.update(role="dimension", code=True)
+                col.pop("amount", None)
+            elif setting.kind == "amount" and col["type"] in NUMERIC:
+                col.update(role=setting.role or "measure", amount=True)
+                col.pop("code", None)
         out[key] = profile
     return out
 

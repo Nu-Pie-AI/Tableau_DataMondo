@@ -342,6 +342,25 @@ def with_codes(profile: dict[str, Any], codes: list[str]) -> dict[str, Any]:
     return {**profile, "columns": columns}
 
 
+def with_kinds(profile: dict[str, Any], codes: list[str], amounts: list[str]) -> dict[str, Any]:
+    """The profile with every judged whole-number column marked: codes as categories, amounts
+    as ``"amount": true`` so the file isn't asked about again."""
+    marked = with_codes(profile, codes)
+    kept = set(amounts)
+    columns = [{**c, "amount": True} if c["name"] in kept else c for c in marked["columns"]]
+    return {**marked, "columns": columns}
+
+
+def unjudged(profile: dict[str, Any]) -> list[str]:
+    """Whole-number columns nobody has said are ids or amounts yet."""
+    return [
+        c["name"]
+        for c in profile["columns"]
+        if c["type"] == "integer" and not c.get("code") and not c.get("amount")
+        and not c.get("formula")
+    ]  # fmt: skip
+
+
 def code_problems(profile: dict[str, Any], codes: Any) -> list[str]:
     if not isinstance(codes, list) or not all(isinstance(c, str) for c in codes):
         return ["codes must be a list of column names"]
@@ -362,14 +381,9 @@ def judged_problems(profile: dict[str, Any], codes: list[str], amounts: Any) -> 
         return ["amounts must be a list of column names"]
     both = sorted(set(codes) & set(amounts))
     problems = [f"{c!r} is in both codes and amounts; pick one" for c in both]
-    unjudged = [
-        c["name"]
-        for c in profile["columns"]
-        if c["type"] == "integer" and not c.get("code")
-        and c["name"] not in codes and c["name"] not in amounts
-    ]  # fmt: skip
-    if unjudged:
-        names = ", ".join(repr(n) for n in unjudged[:12])
+    left = [c for c in unjudged(profile) if c not in codes and c not in amounts]
+    if left:
+        names = ", ".join(repr(n) for n in left[:12])
         problems.append(
             f"say for each whole-number column whether its values name things (codes) or count "
             f"or measure something (amounts); not yet judged: {names}"
@@ -451,7 +465,8 @@ def create_step(
             # No layout asked for: the number cards in one short row, charts two by two, so
             # the first Tableau page shows charts too.
             parsed.append(ops.SetLayout(op="set_layout", layout="kpi_grid"))
-        marked = with_codes(profile, codes)
+        amounts = [a for a in arguments.get("amounts", []) if isinstance(a, str)]
+        marked = with_kinds(profile, codes, amounts)
         spec, problems = ops.apply(empty_spec(dataset_id, title.strip()), parsed, marked)
         if spec is None:
             return None, problems
@@ -661,6 +676,57 @@ SUMMARY_TOOL = Tool(
         "required": ["summary"],
     },
 )
+
+
+# ---- Ids in a file added later (docs/spec.md section 7) -----------------------------------
+
+KINDS_TOOL = Tool(
+    name="submit_columns",
+    description="Say which whole-number columns of the file name things and which count things.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "codes": CREATE_TOOL.input_schema["properties"]["codes"],
+            "amounts": CREATE_TOOL.input_schema["properties"]["amounts"],
+        },
+        "required": ["codes", "amounts"],
+    },
+)
+
+
+def kinds_step(profile: dict[str, Any]) -> AiStep[dict[str, Any]]:
+    """The model judges each whole-number column; code checks every one is judged, once, and
+    only number columns are codes. The answer is the profile with the marks."""
+
+    def check(arguments: dict[str, Any], text: str) -> tuple[dict[str, Any] | None, list[str]]:
+        codes, amounts = arguments.get("codes"), arguments.get("amounts")
+        problems = code_problems(profile, codes)
+        if not problems:
+            problems = judged_problems(profile, codes, amounts)
+        if problems:
+            return None, problems
+        return with_kinds(profile, codes, amounts), []
+
+    return AiStep(
+        name="column_kinds",
+        tool=KINDS_TOOL,
+        instructions=(
+            "You read the profile of a data file: its columns' names, types, ranges, how many "
+            "different values each has and its most common values (never its rows). For each "
+            "whole-number column, decide whether its values name something (ids, keys, codes, "
+            "phone or zip numbers: adding them up means nothing) or count or measure something "
+            "(amounts, quantities, scores). Judge every whole-number column, each once."
+        ),
+        check=check,
+    )
+
+
+def kinds_text(profile: dict[str, Any], file_name: str) -> str:
+    asked = set(unjudged(profile))
+    columns = [{k: c.get(k) for k in ("name", "type", "distinct", "nulls", "min", "max")}
+               for c in profile["columns"] if c["name"] in asked]  # fmt: skip
+    return json.dumps({"file": file_name, "row_count": profile["row_count"], "columns": columns},
+                      default=str)  # fmt: skip
 
 
 def summary_step(facts: list[str]) -> AiStep[str]:

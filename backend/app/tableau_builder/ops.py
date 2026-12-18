@@ -145,6 +145,8 @@ class SetFieldOptions(Op):
     hidden: bool | None = None
     agg: Agg | Literal["auto"] | None = None
     format: FieldFormat | Literal["auto"] | None = None
+    # "id": counted, never added up (charts adding it up switch to a distinct count).
+    kind: Literal["id", "amount", "auto"] | None = None
 
 
 class AddCalc(Op):
@@ -739,6 +741,8 @@ def _set_field_options(
         return [f"{where}: only number fields can switch between dimension and measure"]
     if op.format not in (None, "auto") and not numeric:
         return [f"{where}: only number fields have a number format"]
+    if op.kind not in (None, "auto") and (not numeric or col.get("formula")):
+        return [f"{where}: only number fields of the data can be ids or amounts"]
     if op.agg not in (None, "auto", "none") and not _agg_fits(col, op.agg):
         return [f"{where}: {op.field!r} is {col['type']}; its aggregation is count or countd"]
     if op.agg == "none":
@@ -757,9 +761,20 @@ def _set_field_options(
         data["agg"] = None if op.agg == "auto" else op.agg
     if op.format is not None:
         data["format"] = None if op.format == "auto" else op.format
+    if op.kind is not None:
+        data["kind"] = None if op.kind == "auto" else op.kind
+        if op.kind == "id":
+            # An id is never added up: its own role, aggregation and format go, and charts
+            # adding it up count its different values instead.
+            data.update(role=None, agg=None, format=None)
+            for chart in spec.charts:
+                if (chart.source == op.source and chart.y.field == op.field
+                        and chart.y.agg not in ("count", "countd")):  # fmt: skip
+                    chart.y = YEncoding(field=op.field, agg="countd")
     setting = FieldSetting.model_validate(data)
     others = [f for f in spec.fields if not (f.source == op.source and f.field == op.field)]
-    empty = not (setting.label or setting.role or setting.hidden or setting.agg or setting.format)
+    empty = not (setting.label or setting.role or setting.hidden or setting.agg or setting.format
+                 or setting.kind)  # fmt: skip
     spec.fields = others if empty else others + [setting]
     return []
 

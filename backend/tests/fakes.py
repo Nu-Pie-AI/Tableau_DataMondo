@@ -75,8 +75,16 @@ def no_change(request: MessagesRequest) -> MessagesResponse:
                       model=request.model)  # fmt: skip
 
 
+def all_amounts(request: MessagesRequest) -> MessagesResponse:
+    """A valid ``submit_columns`` answer: every whole-number column asked about is an amount."""
+    names = [c["name"] for c in asked(request)["columns"] if c["type"] == "integer"]
+    return tool_reply("submit_columns", {"codes": [], "amounts": names}, model=request.model)
+
+
 def default_answer(request: MessagesRequest) -> MessagesResponse:
     tool = request.tools[0].name
+    if tool == "submit_columns":
+        return all_amounts(request)
     return good_dashboard(request) if tool == "submit_dashboard" else no_change(request)
 
 

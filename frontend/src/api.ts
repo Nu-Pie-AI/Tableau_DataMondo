@@ -190,6 +190,9 @@ export function createApi(api: AgentApi, failures: Capture) {
     /** Another data file for the dashboard, as its own data source; adds a few charts of it. */
     addFile: (id: string, file: File, base: number, onProgress?: (done: number) => void) =>
       sendFile<One>(`${dash(id)}/files`, file, { base_version: String(base) }, onProgress).then((r) => r.dashboard),
+    /** The same, with the server's note when the AI couldn't check the file's id fields. */
+    addFileNoting: (id: string, file: File, base: number) =>
+      sendFile<One & { notice?: string }>(`${dash(id)}/files`, file, { base_version: String(base) }),
     removeFile: (id: string, key: string) =>
       call<One>("DELETE", `${dash(id)}/files/${encodeURIComponent(key)}`).then((r) => r.dashboard),
     dashboards: () => call<{ dashboards: DashboardSummary[] }>("GET", "/dashboards").then((r) => r.dashboards),
