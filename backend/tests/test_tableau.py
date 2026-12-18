@@ -353,11 +353,18 @@ def _tree(zone):
     return ("float:" if zone.get("floating") else "") + zone.get("name")
 
 
-def test_the_dashboard_fills_the_window_with_tiled_rows_and_columns(sample):
+def test_the_dashboard_fits_the_width_with_tiled_rows_and_columns(sample):
     _, profile = sample
     spec = no_trends(rules.build(profile, "ds-1", "orders.csv"))
     dash, names = _layout(spec, profile)
-    assert dict(dash.find("size").attrib) == {"sizing-mode": "automatic"}
+    # As tall as the preview draws it, as wide as the window ("Fit width").
+    rows = max(c.position.row + c.position.h for c in spec.charts)  # one page here
+    tall = str(rows * twb.row_px(spec) + (twb.CONTROLS_PX if spec.filters else 0))
+    assert dict(dash.find("size").attrib) == {
+        "maxheight": tall,
+        "minheight": tall,
+        "sizing-mode": "vscroll",
+    }
     zones = list(dash.find("zones").iter("zone"))
     assert not any(z.get("floating") for z in zones)
     assert sorted(z.get("name") for z in zones if z.get("name") and not z.get("type-v2")) == (
@@ -495,8 +502,11 @@ def test_a_tall_dashboard_is_cut_into_pages_between_rows_of_charts(sample):
         sorted(z.get("name") for z in d.find("zones").iter("zone") if z.get("name")) for d in dashes
     ]
     assert on == [["a", "b", "k"], ["c", "d"], ["tall"]]
-    # Each page fills the window and has its own tab.
-    assert all(d.find("size").get("sizing-mode") == "automatic" for d in dashes)
+    # Each page is as tall as its rows in the preview (a short page isn't stretched to the
+    # window, found end to end), fits the window's width and has its own tab.
+    heights = [int(d.find("size").get("minheight")) for d in dashes]
+    assert heights == [(end - start) * twb.row_px(spec) for start, end in twb.pages(spec)]
+    assert all(d.find("size").get("sizing-mode") == "vscroll" for d in dashes)
     tabs = [w.get("name") for w in root.iterfind("windows/window") if w.get("class") == "dashboard"]
     assert tabs == [d.get("name") for d in dashes]
     # Numbers group the US way whatever the computer's locale; titles are bold and small.

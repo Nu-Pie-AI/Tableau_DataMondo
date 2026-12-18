@@ -57,9 +57,9 @@ SOURCE_BUILD = "0.0.0 (0000.0.0.0)"
 # A grid row in the workbook is the spec's row height plus the preview's gap between cards, so
 # each chart gets the height it has on screen. A dashboard taller than one screen is cut into
 # pages, one Tableau dashboard tab each ("Title", "Title (2)", ...), between rows of charts: a
-# page is at most PAGE_PX high, or one band of charts that can't be cut. Each page fills the
-# window ("Automatic"). Squeezing every chart into one window crushed them: bars with no room
-# to draw, overlapping labels.
+# page is at most PAGE_PX high, or one band of charts that can't be cut. Each page is as tall as
+# the preview draws it and fits the window's width. Squeezing every chart into one window
+# crushed them; stretching a short page to the window blew its charts up.
 GRID_GAP_PX = 12  # frontend/src/styles.css .grid gap
 PAGE_PX = 760
 REFERENCE_WIDTH = 1200  # the width pies and fixed columns are sized for
@@ -1018,8 +1018,13 @@ def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
         rule = _sub(style, "style-rule", {"element": "table"})
         _sub(rule, "format", {"attr": "background-color",
                               "value": BACKGROUNDS[spec.theme.background][0]})  # fmt: skip
-    _sub(dash, "size", {"sizing-mode": "automatic"})
     cards = _controls(spec, names)
+    tiler = _Tiler(spec, names, legends, sparks)
+    # The page as tall as the preview draws it, as wide as the window ("Fit width", as
+    # Tableau's own samples size dashboards). Filling the window ("Automatic") stretched a short
+    # page: a page with one pie drew it at full window height.
+    height = tiler.rows * row_px(spec) + (CONTROLS_PX if cards else 0)
+    _sub(dash, "size", {"maxheight": height, "minheight": height, "sizing-mode": "vscroll"})
     if spec.parameters:
         _sub(_sub(dash, "datasources"), "datasource", {"name": PARAMETERS})
         deps = _sub(dash, "datasource-dependencies", {"datasource": PARAMETERS})
@@ -1028,7 +1033,6 @@ def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
     zones = _sub(dash, "zones")
     root = _sub(zones, "zone", {"h": ZONE_SCALE, "id": 1, "type-v2": "layout-basic",
                                 "w": ZONE_SCALE, "x": 0, "y": 0})  # fmt: skip
-    tiler = _Tiler(spec, names, legends, sparks)
     control_ids: list[int] = []
     area = root
     if cards:
@@ -1036,7 +1040,7 @@ def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
         stack = _sub(root, "zone", {"h": ZONE_SCALE, "id": 9000, "param": "vert",
                                     "type-v2": "layout-flow", "w": ZONE_SCALE, "x": 0,
                                     "y": 0})  # fmt: skip
-        strip_h = round(CONTROLS_PX * ZONE_SCALE / PAGE_PX)
+        strip_h = round(CONTROLS_PX * ZONE_SCALE / height)
         strip = _sub(stack, "zone", {"fixed-size": CONTROLS_PX, "h": strip_h, "id": 9001,
                                      "is-fixed": "true", "param": "horz",
                                      "type-v2": "layout-flow", "w": ZONE_SCALE, "x": 0,
