@@ -591,10 +591,11 @@ def chart_values(spec: Spec, data: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for chart in spec.charts:
         rows = (data.get(chart.id) or {}).get("rows") or []
-        lines = findings.chart_findings(chart, rows)
+        lines = findings.chart_findings(chart, rows, spec)
+        pct = findings.shows_percent(chart, spec)
         for row in rows[:ANSWER_ROWS]:
             if isinstance(row.get("y"), int | float):
-                lines.append(f"{point_label(chart, row)}: {findings.short(row['y'])}")
+                lines.append(f"{point_label(chart, row)}: {findings.value_text(row['y'], pct)}")
         if len(rows) > ANSWER_ROWS:
             lines.append(f"(and {len(rows) - ANSWER_ROWS} more)")
         if lines:
@@ -975,9 +976,10 @@ def point_label(chart: Chart, row: dict[str, Any]) -> str:
 def explain_facts(chart: Chart, rows: list[dict[str, Any]]) -> list[str]:
     """What the model may say: the chart's findings and each point's value."""
     lines = findings.chart_findings(chart, rows)
+    pct = findings.shows_percent(chart)
     for row in rows[:EXPLAIN_ROWS]:
         if isinstance(row.get("y"), int | float):
-            lines.append(f"{point_label(chart, row)}: {findings.short(row['y'])}")
+            lines.append(f"{point_label(chart, row)}: {findings.value_text(row['y'], pct)}")
     return lines
 
 

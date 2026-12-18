@@ -51,6 +51,25 @@ def test_a_heatmap_names_its_biggest_cell_and_kpis_say_nothing():
     assert findings.chart_findings(chart("line", "Sales", "month"), flat) == []
 
 
+def test_a_percent_chart_writes_its_values_as_percentages():
+    """Found end to end: a share-of-total pie's finding said "at 0.0312" for 3.1%."""
+    rows = [{"x": "Furniture", "y": 0.2994}, {"x": "Office", "y": 0.0312},
+            {"x": "Technology", "y": 0.6694}]  # fmt: skip
+    share = chart("pie", "Share of Sales").model_copy(update={"calc": "pct_total"})
+    assert findings.chart_findings(share, rows) == [
+        "Technology leads Share of Sales with 67% of the total.",
+        "The lowest in Share of Sales is Office at 3.1%.",
+    ]
+    # A measure the person formatted as a percent reads the same way.
+    rate = Chart(id="c1", title="Progress", type="bar", x={"field": "x"},
+                 y={"field": "Done", "agg": "avg"})  # fmt: skip
+    spec = Spec(title="T", dataset_id="d", charts=[rate],
+                fields=[{"field": "Done", "format": "percent"}])  # fmt: skip
+    rows = [{"x": "A", "y": 0.25}, {"x": "B", "y": 0.5}, {"x": "C", "y": 0.75}]
+    assert findings.chart_findings(rate, rows, spec)[1] == "The lowest in Progress is A at 25%."
+    assert findings.chart_findings(rate, rows)[1] == "The lowest in Progress is A at 0.25."
+
+
 def test_short_numbers_and_the_numbers_in_a_text():
     assert [findings.short(v) for v in (5412, 0.256, 1_250_000, 42, -3400)] == [
         "5.41k", "0.256", "1.25M", "42", "-3.4k",
