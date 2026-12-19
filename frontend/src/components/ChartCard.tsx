@@ -1,7 +1,7 @@
 // One chart on the dashboard grid: Vega-Lite for drawn charts, HTML for numbers and tables.
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { formatAs, formatValue, shownName, toVegaLite, valueFormat, yTitle } from "../preview/vegalite"
+import { formatAs, formatValue, shortNumber, shownName, toVegaLite, valueFormat, yTitle } from "../preview/vegalite"
 import { Icon } from "./Icon"
 import { paletteOf, type Chart, type Column, type Explanation, type LineValues, type Row, type Theme } from "../types"
 
@@ -72,7 +72,7 @@ export function KpiValue({ chart, rows, columns, series, theme }: { chart: Chart
   return (
     <div className={`kpi${series && series.length > 1 ? " with-trend" : ""}`}>
       <div className="kpi-main">
-        <strong className="kpi-value">{formatAs(rows[0]?.y ?? null, valueFormat(chart, columns))}</strong>
+        <strong className="kpi-value">{shortNumber(rows[0]?.y ?? null, valueFormat(chart, columns))}</strong>
         {change !== null ? (
           <span className={`kpi-change ${change >= 0 ? "up" : "down"}`}>
             {change >= 0 ? "▲" : "▼"} {Math.abs(change) < 10 ? Math.abs(change).toFixed(1) : Math.round(Math.abs(change))}%{" "}

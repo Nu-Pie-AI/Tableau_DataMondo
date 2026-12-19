@@ -70,7 +70,9 @@ def test_the_workbook_puts_the_trend_line_beside_the_number(tmp_path):
         assert {f.get("scope") for f in hidden} == {"rows", "cols"}
         # On the dashboard: the number and the line side by side in one row.
         pair = next(
-            z for z in main_zones(root) if [c.get("name") for c in z] == [name, f"{name} trend"]
+            z
+            for z in main_zones(root)
+            if [c.get("name") for c in z if c.tag == "zone"] == [name, f"{name} trend"]
         )
         assert pair.get("param") == "horz"
 

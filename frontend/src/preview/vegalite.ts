@@ -83,15 +83,15 @@ const TIME_UNIT: Record<string, string> = {
   year: "year", quarter: "yearquarter", month: "yearmonth", week: "yearmonthdate", day: "yearmonthdate",
 }
 
-/** Tableau-like look: its palette, light gridlines, quiet axes; follows light and dark. */
+/** The workbook's look (backend tableau/twb.py): Tableau's font, no grid, axis or tick lines,
+ * grey axis labels (MUTED); follows light and dark. */
 export function config(look: Look) {
-  const text = look.dark ? "#a1a1aa" : "#52525b"
-  const grid = look.dark ? "#2a2f36" : "#e9e9e4"
+  const text = look.dark ? "#9aa1ab" : "#6b7280"
   return {
     background: "transparent",
-    font: "Inter, ui-sans-serif, system-ui, sans-serif",
+    font: '"Tableau Book", "Segoe UI", Arial, sans-serif',
     range: { category: paletteOf(look.theme) },
-    axis: { labelColor: text, titleColor: text, gridColor: grid, domainColor: grid, tickColor: grid, labelFontSize: 11, titleFontSize: 11, titleFontWeight: 500 },
+    axis: { labelColor: text, titleColor: text, grid: false, domain: false, ticks: false, labelPadding: 4, labelFontSize: 11, titleFontSize: 11, titleFontWeight: 500 },
     legend: { labelColor: text, titleColor: text, labelFontSize: 11, titleFontSize: 11 },
     view: { stroke: null },
     mark: { color: paletteOf(look.theme)[0] },
@@ -172,7 +172,8 @@ const baseTooltip = (chart: Chart, cols: Map<string, Column>, extra: object[] = 
 function withExtras(spec: TopLevelSpec, chart: Chart, columns: Column[], look: Look): TopLevelSpec {
   const lines = (look.lines ?? []).filter((l) => l.values.length)
   const y2 = chart.y2 && ["bar", "line", "area"].includes(chart.type)
-  if (!lines.length && !y2) return spec
+  const labeled = labeledBars(chart) && !y2
+  if (!lines.length && !y2 && !labeled) return spec
   const { mark, encoding, data, ...rest } = spec as unknown as { mark: object; encoding: Record<string, unknown>; data: { values: Row[] } }
   const horizontal = chart.type === "bar_horizontal" || chart.type === "map"
   const axis = horizontal ? "x" : "y"
@@ -182,6 +183,15 @@ function withExtras(spec: TopLevelSpec, chart: Chart, columns: Column[], look: L
   // The chart and its lines share one value scale (the lines draw no axis of their own); the
   // second measure gets its own scale and right-hand axis.
   const layers: object[] = [{ mark, encoding }]
+  if (labeled && data.values.length <= MAX_LABELED_BARS) {
+    // Each bar's value at its end, as the workbook shows it (mark labels on).
+    layers.push({
+      mark: horizontal
+        ? { type: "text", align: "left", baseline: "middle", dx: 3, color: text, fontSize: 10 }
+        : { type: "text", align: "center", baseline: "bottom", dy: -3, color: text, fontSize: 10 },
+      encoding: { x: encoding.x, y: encoding.y, text: { field: "y", format: fmt ? D3_FORMAT[fmt].tip : ",.2~f" } },
+    })
+  }
   const second: object[] = []
   if (y2) {
     second.push({
@@ -215,6 +225,13 @@ function withExtras(spec: TopLevelSpec, chart: Chart, columns: Column[], look: L
   if (!y2) return { ...rest, data, layer: layers } as unknown as TopLevelSpec
   return { ...rest, data, layer: [{ layer: layers }, ...second], resolve: { scale: { y: "independent" } } } as unknown as TopLevelSpec
 }
+
+/** Charts whose bars show their values (the workbook's LABELED_BARS): one series of bars. */
+function labeledBars(chart: Chart): boolean {
+  return (chart.type === "bar" || chart.type === "bar_horizontal") && !chart.color.field
+}
+/** More bars than this leave no room for a label each (Tableau hides the ones that overlap). */
+const MAX_LABELED_BARS = 24
 
 /** The Vega-Lite spec for a chart, or null for chart types drawn in HTML (kpi, table). */
 /** When every value is the same (all 0, say), the axis has no range and Vega draws "NaN" ticks:
@@ -314,6 +331,17 @@ function drawn(chart: Chart, rows: Row[], columns: Column[], look: Look): TopLev
         encoding: { y: { field: "x", type: "nominal", title: nm(chart.x!.field), sort: "-x" }, x: y, ...fade, tooltip: tooltip(chart, cols) },
       } as TopLevelSpec
   }
+}
+
+/** A number card's number, shortened as the workbook shortens it (twb.py short_format):
+ * 204.1K, 2.5M, 3.0B from 10,000 up; a percent or a smaller number keeps its format. */
+export function shortNumber(value: number | null | undefined, format: FieldFormat | null): string {
+  if (value === null || value === undefined || Number.isNaN(value) || format === "percent") return formatAs(value, format)
+  const abs = Math.abs(value)
+  for (const [limit, per, unit] of [[1e9, 1e9, "B"], [1e6, 1e6, "M"], [1e4, 1e3, "K"]] as const) {
+    if (abs >= limit) return `${(value / per).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}${unit}`
+  }
+  return formatAs(value, format)
 }
 
 /** A number as a KPI card shows it: 604,309 or 21.0K style for big values. */

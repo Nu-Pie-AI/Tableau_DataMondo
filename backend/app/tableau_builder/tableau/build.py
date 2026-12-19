@@ -12,6 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import duckdb
+
+from app.tableau_builder import fields, query
 from app.tableau_builder.spec import FIRST_SOURCE, Spec
 from app.tableau_builder.tableau import hyper, package, twb, validate
 
@@ -71,6 +74,33 @@ class DataFile:
     file_name: str
 
 
+def card_numbers(spec: Spec, files: list[DataFile]) -> dict[str, float]:
+    """Each number card's value, as the preview shows it, so the workbook can shorten a big
+    one (204.1K). A card that can't be worked out keeps its full number."""
+    by_key = {f.key: f for f in files}
+    cards = [c for c in spec.charts if c.type == "kpi" and c.source in by_key]
+    if not cards:
+        return {}
+    shown = fields.effective(spec, {f.key: f.profile for f in files})
+    out: dict[str, float] = {}
+    con = duckdb.connect()
+    try:
+        for chart in cards:
+            f = by_key[chart.source]
+            try:
+                source = query.source_sql(f.parquet, shown[f.key])
+                sql, params = query.chart_sql(spec, chart, shown[f.key], source)
+                row = con.execute(f"SELECT y FROM ({sql}) LIMIT 1", params).fetchone()
+            except (duckdb.Error, KeyError, ValueError) as error:
+                log.warning("number card %s left unshortened: %s", chart.id, error)
+                continue
+            if row and isinstance(row[0], int | float):
+                out[chart.id] = float(row[0])
+    finally:
+        con.close()
+    return out
+
+
 def build_twbx(
     spec: Spec,
     profile: dict[str, Any] | list[DataFile],
@@ -102,7 +132,7 @@ def build_twbx(
         entry = f"Data/Extracts/{caption}.hyper"
         extracts[entry] = ensure_extract(f.parquet, f.profile)
         sources.append(twb.Source(f.key, f.profile, caption, entry))
-    xml, _, _ = twb.build_twb(spec, sources=sources)
+    xml, _, _ = twb.build_twb(spec, sources=sources, numbers=card_numbers(spec, files))
     found = validate.problems(xml)
     if found:
         log.error("export check failed: %s", "; ".join(found[:5]))

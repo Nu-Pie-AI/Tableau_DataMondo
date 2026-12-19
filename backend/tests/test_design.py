@@ -130,9 +130,16 @@ def test_the_workbook_carries_the_dashboards_layout_and_theme(profile):
         assert ws.find(".//style-rule[@element='table']/format").get("value") == back
         assert ws.find(".//style-rule[@element='worksheet']/format").get("value") == text
         run = ws.find("layout-options/title/formatted-text/run")
-        assert (run.get("fontsize"), run.get("fontcolor")) == (str(TITLE_SIZES["large"]), text)
+        card = (
+            ws.find("table/panes/pane/mark").get("class") == "Text"
+            and ws.find("table/panes/pane/encodings/text") is not None
+            and ws.find("table/rows").text is None
+        )  # a number card: its name in grey
+        want = twb.MUTED["dark"] if card else text
+        assert (run.get("fontsize"), run.get("fontcolor")) == (str(TITLE_SIZES["large"]), want)
     for dash in root.iter("dashboard"):
-        assert dash.find("style/style-rule/format").get("value") == back
+        # The page a shade darker than the cards on it.
+        assert dash.find("style/style-rule/format").get("value") == twb.CARD_COLORS["dark"][0]
 
     # Layout: each chart spans the same share of the width, from the same column; charts on
     # one grid row line up, and a chart higher on the grid sits higher in Tableau.

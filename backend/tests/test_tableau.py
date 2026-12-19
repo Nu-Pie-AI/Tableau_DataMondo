@@ -13,7 +13,7 @@ from lxml import etree
 from tableauhyperapi import Connection, HyperProcess, Telemetry
 
 from app.tableau_builder import ops, rules
-from app.tableau_builder.spec import Sort
+from app.tableau_builder.spec import FIRST_SOURCE, Sort
 from app.tableau_builder.tableau import build, twb, validate
 from tests.helpers import sample_parquet
 
@@ -342,15 +342,25 @@ def _layout(spec, profile):
     return dash, names
 
 
+def _area(dash):
+    """The tiled charts: under the title bar and the filter cards, in zone 8999."""
+    return next(z for z in dash.iter("zone") if z.get("id") == "8999").find("zone")
+
+
+def _zones(zone):
+    """A zone's own zones (not its zone-style)."""
+    return [z for z in zone if z.tag == "zone"]
+
+
 def _tree(zone):
     """A zone as nested tuples: ("vert"|"horz", [...]), a sheet name, or "empty"/"float:..."."""
     kind = zone.get("type-v2")
     if kind == "layout-flow":
-        return (zone.get("param"), [_tree(z) for z in zone])
+        return (zone.get("param"), [_tree(z) for z in _zones(zone)])
     if kind == "empty":
         return "empty"
     if kind == "layout-basic":
-        return ("basic", [_tree(z) for z in zone])
+        return ("basic", [_tree(z) for z in _zones(zone)])
     return ("float:" if zone.get("floating") else "") + zone.get("name")
 
 
@@ -360,7 +370,7 @@ def test_the_dashboard_fits_the_width_with_tiled_rows_and_columns(sample):
     dash, names = _layout(spec, profile)
     # At least as tall as the preview draws it, growing with the window up to a full screen.
     rows = max(c.position.row + c.position.h for c in spec.charts)  # one page here
-    tall = rows * twb.row_px(spec) + (twb.CONTROLS_PX if spec.filters else 0)
+    tall = rows * twb.row_px(spec) + twb.TITLE_BAR_PX + (twb.CONTROLS_PX if spec.filters else 0)
     assert dict(dash.find("size").attrib) == {
         "maxheight": str(max(tall, 1080)),
         "maxwidth": "3840",
@@ -375,21 +385,22 @@ def test_the_dashboard_fits_the_width_with_tiled_rows_and_columns(sample):
     )
     # A KPI row of fixed height (2 grid rows of 80 px plus their 12 px gaps) above the chart
     # rows, which share the rest evenly; charts side by side share their row evenly.
-    names_of = lambda zone: [_tree(z) for z in zone]  # noqa: E731
-    top = dash.find("zones/zone/zone")
+    names_of = lambda zone: [_tree(z) for z in _zones(zone)]  # noqa: E731
+    top = _area(dash)
     assert top.get("param") == "vert" and top.get("layout-strategy-id") is None
-    kpis, charts = list(top)
+    kpis, charts = _zones(top)
     assert (kpis.get("is-fixed"), kpis.get("fixed-size")) == ("true", "184")
     assert kpis.get("layout-strategy-id") == "distribute-evenly" and len(names_of(kpis)) == 3
     assert charts.get("layout-strategy-id") == "distribute-evenly"
-    assert all(row.get("layout-strategy-id") == "distribute-evenly" for row in charts)
+    assert all(r.get("layout-strategy-id") == "distribute-evenly" for r in _zones(charts))
     # Zone boxes match the grid: every chart's share of width and height.
     rows = max(c.position.row + c.position.h for c in spec.charts)
     by_name = {z.get("name"): z for z in zones if z.get("name") and not z.get("type-v2")}
     for chart in spec.charts:
         z, p = by_name[names[chart.id]], chart.position
         assert int(z.get("w")) == round(p.w * 100_000 / 12)
-        assert int(z.get("y")) == round(p.row * 100_000 / rows)
+        top = int(next(z for z in zones if z.get("id") == "8999").get("y"))  # under the title
+        assert int(z.get("y")) == top + round(p.row * (100_000 - top) / rows)
 
 
 def _placed(spec, *boxes):
@@ -407,10 +418,10 @@ def test_gaps_become_blank_zones(sample):
     spec = _placed(base, (0, 0, 4, 2), (8, 0, 4, 2), (0, 2, 12, 4))
     dash, names = _layout(spec, profile)
     a, b, c = (names[ch.id] for ch in spec.charts)
-    assert _tree(dash.find("zones/zone/zone")) == ("vert", [("horz", [a, "empty", b]), c])
+    assert _tree(_area(dash)) == ("vert", [("horz", [a, "empty", b]), c])
     # Unequal parts: the 2-row band keeps 184 px (2 x 92); the 4-column parts share the row evenly.
-    top = dash.find("zones/zone/zone")
-    band = top[0]
+    top = _area(dash)
+    band = _zones(top)[0]
     assert (band.get("is-fixed"), band.get("fixed-size")) == ("true", "184")
     assert band.get("layout-strategy-id") == "distribute-evenly"
 
@@ -421,13 +432,13 @@ def test_a_narrow_chart_keeps_its_width_beside_a_wide_one(sample):
     spec = _placed(base, (0, 0, 4, 4), (4, 0, 8, 4), (0, 4, 6, 4), (6, 4, 6, 4), (0, 8, 12, 4))
     dash, names = _layout(spec, profile)
     a, b, c, d, e = (names[ch.id] for ch in spec.charts)
-    top = dash.find("zones/zone/zone")
+    top = _area(dash)
     # Three 4-row bands: equal, so even.
     assert top.get("layout-strategy-id") == "distribute-evenly"
     assert _tree(top) == ("vert", [("horz", [a, b]), ("horz", [c, d]), e])
     narrow = next(z for z in dash.find("zones").iter("zone") if z.get("name") == a)
     assert (narrow.get("is-fixed"), narrow.get("fixed-size")) == ("true", "400")
-    assert top[0].get("layout-strategy-id") is None  # 4 + 8: not even
+    assert _zones(top)[0].get("layout-strategy-id") is None  # 4 + 8: not even
     assert top[1].get("layout-strategy-id") == "distribute-evenly"
 
 
@@ -437,7 +448,7 @@ def test_charts_that_cannot_be_cut_into_rows_and_columns_float(sample):
     # A pinwheel: no straight line crosses the whole area between charts.
     spec = _placed(base, (0, 0, 8, 2), (8, 0, 4, 4), (4, 4, 8, 2), (0, 2, 4, 4), (4, 2, 4, 2))
     dash, names = _layout(spec, profile)
-    tree = _tree(dash.find("zones/zone/zone"))
+    tree = _tree(_area(dash))
     assert tree[0] == "basic"
     assert sorted(tree[1]) == sorted("float:" + names[c.id] for c in spec.charts)
 
@@ -461,7 +472,10 @@ def test_color_legends_sit_where_the_preview_shows_them(sample, chart_type, lege
     assert zone.get("name") == names[chart.id] and zone.get("param").endswith(f".[{legend}]")
     assert (zone.get("is-fixed"), zone.get("fixed-size")) == ("true", str(twb.LEGEND_PX))
     pair = zone.getparent()
-    assert pair.get("param") == "horz" and [z.get("type-v2") for z in pair] == [None, "color"]
+    assert pair.get("param") == "horz" and [z.get("type-v2") for z in _zones(pair)] == [
+        None,
+        "color",
+    ]
 
 
 def test_the_heatmap_uses_the_previews_color_ramp(sample):
@@ -508,7 +522,9 @@ def test_a_tall_dashboard_is_cut_into_pages_between_rows_of_charts(sample):
     # Each page is at least as tall as its rows in the preview and grows to fill the window,
     # so a short page leaves no empty space below it (found end to end); each has its own tab.
     heights = [int(d.find("size").get("minheight")) for d in dashes]
-    assert heights == [(end - start) * twb.row_px(spec) for start, end in twb.pages(spec)]
+    assert heights == [
+        (end - start) * twb.row_px(spec) + twb.TITLE_BAR_PX for start, end in twb.pages(spec)
+    ]
     assert all(d.find("size").get("sizing-mode") == "range" for d in dashes)
     assert all(
         int(d.find("size").get("maxheight")) == max(h, 1080)
@@ -516,10 +532,16 @@ def test_a_tall_dashboard_is_cut_into_pages_between_rows_of_charts(sample):
     )
     tabs = [w.get("name") for w in root.iterfind("windows/window") if w.get("class") == "dashboard"]
     assert tabs == [d.get("name") for d in dashes]
-    # Numbers group the US way whatever the computer's locale; titles are bold and small.
+    # Numbers group the US way whatever the computer's locale; chart titles are bold and small,
+    # a number card's name small and grey above its number.
     assert root.get("locale") == "en_US"
-    run = root.find("worksheets/worksheet/layout-options/title/formatted-text/run")
-    assert (run.get("bold"), run.get("fontsize")) == ("true", "11")
+    title = "layout-options/title/formatted-text/run"
+    sheets = list(root.iterfind("worksheets/worksheet"))
+    is_card = lambda ws: ws.find("table/panes/pane/mark").get("class") == "Text"  # noqa: E731
+    run = next(ws.find(title) for ws in sheets if not is_card(ws))
+    assert (run.get("bold"), run.get("fontsize"), run.get("fontname")) == ("true", "11", twb.FONT)
+    card = next(ws.find(title) for ws in sheets if is_card(ws))
+    assert (card.get("bold"), card.get("fontcolor")) == (None, twb.MUTED["light"])
 
 
 def test_a_sorted_table_with_two_categories_sorts_on_one_field(sample):
@@ -565,3 +587,92 @@ async def test_a_fix_to_the_writer_reaches_a_version_already_downloaded(
     assert again.is_success
     stored = sorted(p.name for p in (tmp_path / "storage").rglob("*.twbx"))
     assert stored == ["v1-a-newer-one.twbx"]
+
+
+def test_short_numbers_read_at_a_glance():
+    # Tableau's own way of writing thousands, millions and billions (#,##0,,.0M).
+    assert twb.short_format(204_114, {}) == "n#,##0,.0K;-#,##0,.0K"
+    assert twb.short_format(-2_500_000, {}) == "n#,##0,,.0M;-#,##0,,.0M"
+    assert twb.short_format(3e9, {}) == "n#,##0,,,.0B;-#,##0,,,.0B"
+    # Small numbers and percents keep their own format.
+    assert twb.short_format(9_999, {}) is None
+    assert twb.short_format(250_000, {"format": "percent"}) is None
+    assert twb.short_format(None, {}) is None
+
+
+def test_the_designed_look(sample):
+    """Rounded cards on a grey page under a title bar, no chart lines, values on the bars."""
+    _, profile = sample
+    spec = rules.build(profile, "ds-1", "orders.csv")
+    xml, names, _ = twb.build_twb(spec, profile, caption="orders", hyper_path="x.hyper")
+    assert validate.problems(xml) == []
+    root = etree.fromstring(xml)
+    dash = root.find("dashboards/dashboard")
+    page = dash.find("style/style-rule[@element='table']/format")
+    assert page.get("value") == twb.CARD_COLORS["light"][0]
+    runs = dash.findall("layout-options/title/formatted-text/run")
+    assert [r.text for r in runs] == [spec.title, "   orders"]
+    bar = next(z for z in dash.iter("zone") if z.get("type-v2") == "title")
+    assert bar.get("fixed-size") == str(twb.TITLE_BAR_PX)
+    # Every chart sits on a card: its own zone, or the pair with its legend or trend.
+    zones = list(main_zones(root))  # every page's
+    looks = {
+        f.get("attr"): f.get("value")
+        for z in zones
+        if (st := z.find("zone-style")) is not None and z.get("type-v2") != "title"
+        for f in st
+    }
+    assert looks == {
+        "background-color": "#ffffff", "border-style": "none", "border-width": "0",
+        "corner-radius": "12", "margin": "6", "padding": "12",
+    }  # fmt: skip
+    carded = {
+        z.get("name") or next(c.get("name") for c in z.iter("zone") if c.get("name"))
+        for z in zones
+        if z.find("zone-style") is not None and z.get("type-v2") != "title"
+    }
+    assert carded == set(names.values())
+    for ws in root.iterfind("worksheets/worksheet"):
+        if ws.get("name") not in names.values():
+            continue  # a number card's trend line: no axes at all
+        rules_ = {r.get("element"): r for r in ws.iterfind("table/style/style-rule")}
+        for element in ("gridline", "zeroline", "table-div"):
+            offs = {(f.get("scope"), f.get("value")) for f in rules_[element]
+                    if f.get("attr") == "line-visibility"}  # fmt: skip
+            assert offs == {("rows", "off"), ("cols", "off")}, (ws.get("name"), element)
+        font = rules_["worksheet"].find("format[@attr='font-family']")
+        assert font.get("value") == twb.FONT
+    bars = [
+        ws for ws in root.iterfind("worksheets/worksheet")
+        if ws.find("table/panes/pane/mark").get("class") == "Bar"
+        and ws.find("table/panes/pane/encodings/color") is None
+    ]  # fmt: skip
+    for ws in bars:
+        shows = ws.find("table/panes/pane/style/style-rule/format[@attr='mark-labels-show']")
+        assert shows is not None and shows.get("value") == "true"
+
+
+def test_a_big_number_card_is_shortened(sample, tmp_path):
+    parquet, profile = sample
+    copy = tmp_path / "data.parquet"
+    copy.write_bytes(parquet.read_bytes())
+    spec = rules.build(profile, "ds-1", "orders.csv")
+    files = [build.DataFile(FIRST_SOURCE, profile, copy, "orders.csv")]
+    numbers = build.card_numbers(spec, files)
+    cards = [c for c in spec.charts if c.type == "kpi"]
+    assert cards and set(numbers) == {c.id for c in cards}
+    con = duckdb.connect()
+    for card in cards:
+        agg = {"sum": "sum", "avg": "avg", "count": "count", "min": "min", "max": "max"}
+        if card.y.agg not in agg:
+            continue
+        want = con.execute(
+            f'SELECT {agg[card.y.agg]}("{card.y.field}") FROM read_parquet(?)', [str(copy)]
+        ).fetchone()[0]
+        assert numbers[card.id] == pytest.approx(float(want))
+    xml, names, _ = twb.build_twb(spec, profile, caption="o", hyper_path="x.hyper",
+                                  numbers={cards[0].id: 204_114.0})  # fmt: skip
+    ws = etree.fromstring(xml).find(f"worksheets/worksheet[@name='{names[cards[0].id]}']")
+    fmt = ws.find("table/style/style-rule[@element='cell']/format[@attr='text-format']")
+    assert fmt.get("value") == "n#,##0,.0K;-#,##0,.0K"
+    assert validate.problems(xml) == []

@@ -15,7 +15,13 @@ import { Sketch, describeLayout } from "./components/Sketch"
 import { DataPanel, fileUses, describeData, describeValues, filledText, health, percentFilled } from "./components/DataPanel"
 import { TYPES_MESSAGE, fileProblem, filesProblem } from "./components/DropZone"
 import { changeType, describeFilter, describeSource, filterTo, moveToSource, sourceOf, suggestions, typesFor, xFields } from "./logic"
-import { flatScale, formatAs, formatNumber, shownName, toVegaLite, valueFormat, yTitle } from "./preview/vegalite"
+import { flatScale, formatAs, formatNumber, shortNumber, shownName, toVegaLite, valueFormat, yTitle } from "./preview/vegalite"
+
+/** A chart's own layer: bars with value labels are layered (bars, then their labels). */
+const main = (spec: unknown) => {
+  const s = spec as { layer?: object[] }
+  return (s.layer ? { ...s, ...s.layer[0] } : s) as never
+}
 import { LinkForm, StackForm, fieldHint, moveChartsOps, visibleFields } from "./components/DataPane"
 import { chartsThatFit } from "./logic"
 import { LAYOUTS, THEMES, paletteOf, type Chart, type Column, type Dashboard, type DashboardSummary, type LayoutBox, type Profile, type RelationshipCheck, type Source, type Spec } from "./types"
@@ -214,7 +220,7 @@ describe("chart menu rules", () => {
 
 describe("preview", () => {
   test("bars use the rows as they are, sorted as the spec says", () => {
-    const spec = toVegaLite(chart({ sort: { by: "y", dir: "desc" } }), [{ x: "West", y: 10 }, { x: null, y: 2 }], profile.columns, look) as never as {
+    const spec = main(toVegaLite(chart({ sort: { by: "y", dir: "desc" } }), [{ x: "West", y: 10 }, { x: null, y: 2 }], profile.columns, look)) as never as {
       mark: { type: string }; encoding: { x: { sort: string } }; data: { values: { x: unknown }[] }
     }
     expect(spec.mark.type).toBe("bar")
@@ -223,12 +229,12 @@ describe("preview", () => {
   })
 
   test("horizontal bars sort by value too; many bar names are slanted", () => {
-    const flat = toVegaLite(chart({ type: "bar_horizontal", sort: { by: "y", dir: "desc" } }), [], profile.columns, look) as never as {
+    const flat = main(toVegaLite(chart({ type: "bar_horizontal", sort: { by: "y", dir: "desc" } }), [], profile.columns, look)) as never as {
       encoding: { y: { sort: string } }
     }
     expect(flat.encoding.y.sort).toBe("-x")
     const rows = "abcdefgh".split("").map((x, i) => ({ x, y: i }))
-    const tall = toVegaLite(chart(), rows, profile.columns, look) as never as { encoding: { x: { axis: { labelAngle: number } } } }
+    const tall = main(toVegaLite(chart(), rows, profile.columns, look)) as never as { encoding: { x: { axis: { labelAngle: number } } } }
     expect(tall.encoding.x.axis.labelAngle).toBe(-40)
   })
 
@@ -257,8 +263,29 @@ describe("preview", () => {
     const html = renderToStaticMarkup(
       <ChartCard chart={chart({ type: "kpi", x: null, title: "Total Sales" })} rows={[{ y: 604309.21 }]} truncated={false} columns={profile.columns} dark={false} selected onSelect={() => {}} onMarkClick={() => {}} />,
     )
-    expect(html).toContain("604,309")
+    expect(html).toContain("604.3K") // shortened as the workbook shortens it
     expect(html).toContain("Sum of Sales")
+  })
+
+  test("a number card's number is shortened as the workbook shortens it", () => {
+    expect(shortNumber(204_114, null)).toBe("204.1K")
+    expect(shortNumber(-2_500_000, "integer")).toBe("-2.5M")
+    expect(shortNumber(3e9, null)).toBe("3.0B")
+    expect(shortNumber(9_999, "integer")).toBe("9,999")
+    expect(shortNumber(250_000, "percent")).toBe("25,000,000.0%")
+    expect(shortNumber(null, null)).toBe("Null")
+  })
+
+  test("bars show their values and charts draw no grid or axis lines, as in the workbook", () => {
+    const rows = [{ x: "West", y: 1200 }, { x: "East", y: 800 }]
+    type Layer = { mark: { type: string }; encoding: { text?: { field: string } } }
+    const bars = toVegaLite(chart(), rows, profile.columns, look) as never as { layer: Layer[]; config: { axis: Record<string, unknown> } }
+    expect(bars.layer.map((l) => l.mark.type)).toEqual(["bar", "text"])
+    expect(bars.layer[1].encoding.text?.field).toBe("y")
+    expect(bars.config.axis).toMatchObject({ grid: false, domain: false, ticks: false })
+    // Bars split by a color have no labels (the workbook shows none either).
+    const split = toVegaLite(chart({ color: { field: "Region", value: null } }), rows, profile.columns, look) as never as { layer?: unknown }
+    expect(split.layer).toBeUndefined()
   })
 })
 
@@ -567,17 +594,17 @@ describe("field labels and explanations in the preview", () => {
     expect(shownName(labelled, "Sales")).toBe("Revenue")
     expect(shownName(labelled, "Region")).toBe("Region")
     expect(yTitle(chart(), labelled)).toBe("Sum of Revenue")
-    const spec = toVegaLite(chart(), [{ x: "West", y: 1 }], labelled, look) as never as { encoding: { y: { title: string } } }
+    const spec = main(toVegaLite(chart(), [{ x: "West", y: 1 }], labelled, look)) as never as { encoding: { y: { title: string } } }
     expect(spec.encoding.y.title).toBe("Sum of Revenue")
   })
 
   test("points an explanation names stay bright, the others fade", () => {
-    const spec = toVegaLite(chart(), [{ x: "West", y: 1 }, { x: "East", y: 2 }], profile.columns, { ...look, highlight: ["West"] }) as never as {
+    const spec = main(toVegaLite(chart(), [{ x: "West", y: 1 }, { x: "East", y: 2 }], profile.columns, { ...look, highlight: ["West"] })) as never as {
       encoding: { opacity: { condition: { test: string }; value: number } }
     }
     expect(spec.encoding.opacity.condition.test).toContain('"West"')
     expect(spec.encoding.opacity.value).toBe(0.3)
-    const plain = toVegaLite(chart(), [{ x: "West", y: 1 }], profile.columns, look) as never as { encoding: Record<string, unknown> }
+    const plain = main(toVegaLite(chart(), [{ x: "West", y: 1 }], profile.columns, look)) as never as { encoding: Record<string, unknown> }
     expect(plain.encoding.opacity).toBeUndefined()
   })
 
@@ -614,7 +641,7 @@ describe("number formats and moving charts between files", () => {
     expect(formatAs(1234.5, "decimal")).toBe("1,234.50")
     expect(formatAs(1234.5, "integer")).toBe("1,235")
     expect(formatAs(12345, null)).toBe("12,345")
-    const spec = toVegaLite(chart(), [{ x: "West", y: 0.5 }], cols, look) as never as { encoding: { y: { axis: { format: string } } } }
+    const spec = main(toVegaLite(chart(), [{ x: "West", y: 0.5 }], cols, look)) as never as { encoding: { y: { axis: { format: string } } } }
     expect(spec.encoding.y.axis.format).toBe(".0%")
     const kpi = renderToStaticMarkup(
       <ChartCard chart={chart({ type: "kpi", x: null })} rows={[{ y: 0.25 }]} truncated={false} columns={cols} dark={false} selected={false} onSelect={() => {}} onMarkClick={() => {}} />,
@@ -954,12 +981,12 @@ describe("analytics, parameters and story (spec 5.8)", () => {
     expect(spec.resolve.scale.y).toBe("independent")
     expect(shared.layer[1].data?.values).toEqual([{ v: 7, label: "Average" }, { v: 9, label: "Goal" }])
     const lineOnly = toVegaLite(chart(), rows, profile.columns, { ...look, lines }) as never as { layer: Layer[]; resolve?: unknown }
-    expect(lineOnly.layer.map((l) => l.mark.type)).toEqual(["bar", "rule", "text"])
+    expect(lineOnly.layer.map((l) => l.mark.type)).toEqual(["bar", "text", "rule", "text"]) // bars, their values, lines
     expect(lineOnly.resolve).toBeUndefined()
     const tips = shared.layer[0].encoding.tooltip!.map((t) => t.title)
     expect(tips).toContain("Sum of Profit")
     expect(tips).toContain("Profit")
-    const plain = toVegaLite(chart(), rows, profile.columns, look) as never as { layer?: unknown; encoding: object }
+    const plain = toVegaLite(chart({ type: "line" }), rows, profile.columns, look) as never as { layer?: unknown; encoding: object }
     expect(plain.layer).toBeUndefined()
     expect(plain.encoding).toBeDefined()
   })

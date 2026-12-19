@@ -67,6 +67,20 @@ SCREEN_PX = (3840, 1080)  # the most a page grows to: a 4K-wide, full-HD-tall wi
 MIN_WIDTH_PX = 800  # narrower windows scroll sideways
 # Chart titles as the preview shows them (14 px semibold), not Tableau's large light default.
 TITLE_RUN = {"bold": "true", "fontsize": "11"}
+# The designed look, as the screen draws it (frontend/src/styles.css .card): each chart on a
+# rounded card without a border, on a grey page under a title bar, in Tableau's own font
+# (installed with every copy of Tableau), with no grid, axis or table lines, values on the
+# bars and big numbers shortened (204.1K). Colors per theme background: page, card.
+FONT = "Tableau Book"
+CARD_COLORS = {"light": ("#f4f5f7", "#ffffff"), "dark": ("#16191d", "#1f2329")}
+CARD_RADIUS_PX = 12
+CARD_MARGIN_PX = 6  # around a card: half the gap between two cards
+CARD_PADDING_PX = 12  # inside a card, around its chart
+TITLE_BAR_PX = 56
+INK = {"light": "#1f2937", "dark": "#f3f4f6"}  # a number card's number
+MUTED = {"light": "#6b7280", "dark": "#9aa1ab"}  # labels: a number card's name, axis labels
+AXIS_CHARTS = ("bar", "bar_horizontal", "bar_stacked", "line", "area", "scatter")
+LABELED_BARS = ("bar", "bar_horizontal")  # one series: each bar shows its value
 ZONE_SCALE = 100_000  # zone x, y, w, h are in 1/100000 of the dashboard
 HYPER_TABLE = "[Extract].[Extract]"
 
@@ -459,10 +473,30 @@ def pie_size(spec: Spec, chart: Chart) -> str:
 
 def title_run(spec: Spec) -> dict[str, str]:
     """A chart title as the preview draws it: bold, the theme's size (and color on dark)."""
-    run = {**TITLE_RUN, "fontsize": str(TITLE_SIZES[spec.theme.font_size])}
+    run = {**TITLE_RUN, "fontname": FONT, "fontsize": str(TITLE_SIZES[spec.theme.font_size])}
     if spec.theme.background != "light":
         run["fontcolor"] = BACKGROUNDS[spec.theme.background][1]
     return run
+
+
+def short_format(value: float | None, col: dict[str, Any] | None) -> str | None:
+    """A number card's format in thousands, millions or billions (204,114 reads 204.1K), so
+    the number reads at a glance; none for a small number or a percent."""
+    if value is None or (col or {}).get("format") == "percent":
+        return None
+    for limit, commas, unit in ((1e9, ",,,", "B"), (1e6, ",,", "M"), (1e4, ",", "K")):
+        if abs(value) >= limit:
+            body = f"#,##0{commas}.0{unit}"  # Tableau's own way: #,##0,,.0M
+            return f"n{body};-{body}"
+    return None
+
+
+def _rule(style: etree._Element, element: str) -> etree._Element:
+    """The style's rule for ``element``, made on first use (one rule per element)."""
+    for rule in style.iterfind("style-rule"):
+        if rule.get("element") == element:
+            return rule
+    return _sub(style, "style-rule", {"element": element})
 
 
 def _color_values(chart: Chart, cols: dict[str, dict[str, Any]]) -> list[str]:
@@ -480,15 +514,21 @@ def _color_values(chart: Chart, cols: dict[str, dict[str, Any]]) -> list[str]:
 
 def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: str,
                caption: str, cols: dict[str, dict[str, Any]],
-               spark: bool = False) -> str | None:  # fmt: skip
+               spark: bool = False, number_format: str | None = None) -> str | None:  # fmt: skip
     """Writes the sheet; answers the column its color legend shows, if the preview has one.
 
-    ``spark``: a number card's trend line (docs/spec.md 5.7), with its axes hidden."""
+    ``spark``: a number card's trend line (docs/spec.md 5.7), with its axes hidden.
+    ``number_format``: a number card's shortened format (see short_format)."""
     sheet = Sheet(ds, cols)
     ws = _sub(parent, "worksheet", {"name": name})
     layout = _sub(ws, "layout-options")
     title = _sub(_sub(layout, "title"), "formatted-text")
-    _sub(title, "run", title_run(spec), text=chart.title)
+    run = title_run(spec)
+    if chart.type == "kpi":
+        # A number card's name: small and grey above its big number.
+        run = {"fontcolor": MUTED[spec.theme.background], "fontname": FONT,
+               "fontsize": run["fontsize"]}  # fmt: skip
+    _sub(title, "run", run, text=chart.title)
     table = _sub(ws, "table")
     view = _sub(table, "view")
     _sub(_sub(view, "datasources"), "datasource", {"caption": caption, "name": ds})
@@ -551,27 +591,44 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
         view.insert(list(view).index(deps) + 1, param_deps)
 
     style = _sub(table, "style")
+    background = spec.theme.background
     if spark:
-        rule = _sub(style, "style-rule", {"element": "axis"})
+        rule = _rule(style, "axis")
         for scope, ref in (("rows", rows), ("cols", columns)):
             _sub(rule, "format", {"attr": "display", "class": "0", "field": ref,
                                   "scope": scope, "value": "false"})  # fmt: skip
     if sheet.y2_ref:
         # The second measure's axis folds onto the first's: a dual axis, each with its scale.
-        rule = _sub(style, "style-rule", {"element": "axis"})
+        rule = _rule(style, "axis")
         _sub(rule, "encoding", {"attr": "space", "class": "0", "field": sheet.y2_ref,
                                 "field-type": "quantitative", "fold": "true", "scope": "rows",
                                 "type": "space"})  # fmt: skip
-    if spec.theme.background != "light":
+    if not spark:
+        # No grid, zero, axis or table lines, so the marks stand out; axis labels in grey.
+        if chart.type in AXIS_CHARTS:
+            rule = _rule(style, "axis")
+            _sub(rule, "format", {"attr": "color", "value": MUTED[background]})
+            _sub(rule, "format", {"attr": "stroke-size", "value": "0"})
+            _sub(rule, "format", {"attr": "line-visibility", "value": "off"})
+            _sub(rule, "format", {"attr": "tick-color", "value": "#00000000"})
+        for element in ("gridline", "zeroline", "table-div"):
+            rule = _rule(style, element)
+            for scope in ("rows", "cols"):
+                _sub(rule, "format", {"attr": "stroke-size", "scope": scope, "value": "0"})
+                _sub(rule, "format", {"attr": "line-visibility", "scope": scope,
+                                      "value": "off"})  # fmt: skip
+    if background != "light":
         # The theme's background and text, as the preview draws them.
-        back, text = BACKGROUNDS[spec.theme.background]
-        rule = _sub(style, "style-rule", {"element": "table"})
-        _sub(rule, "format", {"attr": "background-color", "value": back})
-        rule = _sub(style, "style-rule", {"element": "worksheet"})
-        _sub(rule, "format", {"attr": "color", "value": text})
+        back, text = BACKGROUNDS[background]
+        _sub(_rule(style, "table"), "format", {"attr": "background-color", "value": back})
+        _sub(_rule(style, "worksheet"), "format", {"attr": "color", "value": text})
+    _sub(_rule(style, "worksheet"), "format", {"attr": "font-family", "value": FONT})
     if chart.type == "kpi":
-        rule = _sub(style, "style-rule", {"element": "cell"})
+        rule = _rule(style, "cell")
         _sub(rule, "format", {"attr": "text-align", "value": "center"})
+        if number_format:
+            _sub(rule, "format", {"attr": "text-format", "field": enc["text"][0],
+                                  "value": number_format})  # fmt: skip
     if chart.type in ("heatmap", "map"):
         # A measure on color: the theme's ramp, low to high.
         rule = _sub(style, "style-rule", {"element": "mark"})
@@ -614,9 +671,16 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
         value = chart.color.value or palette_of(spec.theme)[0]
         _sub(rule, "format", {"attr": "mark-color", "value": value})
+        if chart.type in LABELED_BARS and not sheet.y2_ref and not spark:
+            # Each bar shows its value (labels that would overlap are left out).
+            _sub(rule, "format", {"attr": "mark-labels-show", "value": "true"})
+            _sub(rule, "format", {"attr": "mark-labels-cull", "value": "true"})
     if chart.type == "kpi":
+        # The number: big, bold and dark, under its grey name.
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
         _sub(rule, "format", {"attr": "font-size", "value": "28"})
+        _sub(rule, "format", {"attr": "font-weight", "value": "bold"})
+        _sub(rule, "format", {"attr": "mark-color", "value": INK[background]})
     if chart.type == "pie":
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
         _sub(rule, "format", {"attr": "size", "value": pie_size(spec, chart)})
@@ -823,6 +887,7 @@ class _Tiler:
         self.next_id = 2
         self.top = 0  # where the charts start, under the filter and parameter cards
         self.zone_ids: dict[str, list[int]] = {}  # chart id -> its sheet zones (phone layout)
+        self.cards: list[etree._Element] = []  # each chart's zone, with its legend or trend
 
     def _attrs(self, box: Box) -> dict[str, Any]:
         col, row, w, h = box
@@ -872,8 +937,10 @@ class _Tiler:
         # Not cuttable: the charts float in this area.
         area = _sub(parent, "zone", {**self._attrs(box), **extra, "type-v2": "layout-basic"})
         for chart_id, p in inside.items():
-            _sub(area, "zone", {**self._attrs((p.col, p.row, p.w, p.h)), "floating": "true",
-                                "name": self.names[chart_id], "show-title": "true"})  # fmt: skip
+            self.cards.append(_sub(area, "zone", {
+                **self._attrs((p.col, p.row, p.w, p.h)), "floating": "true",
+                "name": self.names[chart_id], "show-title": "true",
+            }))  # fmt: skip
 
     def _sheet(self, parent: etree._Element, box: Box, extra: dict[str, Any], chart_id: str):
         """A chart's zone; with its color legend at the right (LEGEND_PX wide) if it has one."""
@@ -885,6 +952,7 @@ class _Tiler:
             pair = _sub(parent, "zone", {**self._attrs(box), **extra, "param": "horz",
                                          "type-v2": "layout-flow",
                                          "layout-strategy-id": "distribute-evenly"})  # fmt: skip
+            self.cards.append(pair)
             outer = self._attrs(box)
             half = outer["w"] // 2
             _sub(pair, "zone", {**outer, "name": name, "show-title": "true", "w": half})
@@ -895,11 +963,13 @@ class _Tiler:
             return
         if legend is None:
             attrs = self._attrs(box)
-            _sub(parent, "zone", {**attrs, **extra, "name": name, "show-title": "true"})
+            zone = _sub(parent, "zone", {**attrs, **extra, "name": name, "show-title": "true"})
+            self.cards.append(zone)
             self.zone_ids[chart_id] = [attrs["id"]]
             return
         pair = _sub(parent, "zone", {**self._attrs(box), **extra, "param": "horz",
                                      "type-v2": "layout-flow"})  # fmt: skip
+        self.cards.append(pair)
         outer = self._attrs(box)
         self.zone_ids[chart_id] = [outer["id"]]
         legend_w = min(round(LEGEND_PX * ZONE_SCALE / REFERENCE_WIDTH), outer["w"] // 2)
@@ -1016,24 +1086,37 @@ def _phone_layout(dash: etree._Element, spec: Spec, tiler: _Tiler, control_ids: 
         top += h
 
 
+def _zone_style(zone: etree._Element, formats: dict[str, Any]) -> None:
+    """A zone's look; the schema puts it after the zone's own zones."""
+    style = _sub(zone, "zone-style")
+    for attr, value in formats.items():
+        _sub(style, "format", {"attr": attr, "value": value})
+
+
 def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
                legends: dict[str, str | None], title: str,
-               sparks: dict[str, str] | None = None) -> str:  # fmt: skip
-    """One page: a dashboard that fills the window, laid out like the grid (see _Tiler), with
-    its filter and parameter cards in a strip on top and a phone layout."""
+               sparks: dict[str, str] | None = None, subtitle: str = "") -> str:  # fmt: skip
+    """One page: a dashboard that fills the window, laid out like the grid (see _Tiler), under
+    a title bar and its filter and parameter cards, each chart on a card, and a phone layout."""
     dash = _sub(parent, "dashboard", {"name": title})
+    page_bg, card_bg = CARD_COLORS[spec.theme.background]
+    # The title bar: the dashboard's name, then its data files in grey.
+    text = _sub(_sub(_sub(dash, "layout-options"), "title"), "formatted-text")
+    _sub(text, "run", {"bold": "true", "fontcolor": INK[spec.theme.background],
+                       "fontname": FONT, "fontsize": "18"}, text=spec.title)  # fmt: skip
+    if subtitle:
+        _sub(text, "run", {"fontcolor": MUTED[spec.theme.background], "fontname": FONT,
+                           "fontsize": "10"}, text=f"   {subtitle}")  # fmt: skip
     style = _sub(dash, "style")
-    if spec.theme.background != "light":
-        rule = _sub(style, "style-rule", {"element": "table"})
-        _sub(rule, "format", {"attr": "background-color",
-                              "value": BACKGROUNDS[spec.theme.background][0]})  # fmt: skip
+    rule = _sub(style, "style-rule", {"element": "table"})
+    _sub(rule, "format", {"attr": "background-color", "value": page_bg})
     cards = _controls(spec, names)
     tiler = _Tiler(spec, names, legends, sparks)
     # The page fills the window ("Range"): at least as tall as the preview draws it, growing
     # with the window up to a full screen, so a short page (a row of KPI cards) leaves no empty
     # grey space below it, found end to end. Rows of equal size share the extra height; a
     # smaller band (a KPI row above charts) keeps its height and the charts take the rest.
-    height = tiler.rows * row_px(spec) + (CONTROLS_PX if cards else 0)
+    height = tiler.rows * row_px(spec) + TITLE_BAR_PX + (CONTROLS_PX if cards else 0)
     _sub(dash, "size", page_size(height))
     if spec.parameters:
         _sub(_sub(dash, "datasources"), "datasource", {"name": PARAMETERS})
@@ -1044,27 +1127,38 @@ def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
     root = _sub(zones, "zone", {"h": ZONE_SCALE, "id": 1, "type-v2": "layout-basic",
                                 "w": ZONE_SCALE, "x": 0, "y": 0})  # fmt: skip
     control_ids: list[int] = []
-    area = root
+    # The title bar, the filter and parameter cards, then the charts (zone ids after the
+    # tiler's, so they stay unique).
+    stack = _sub(root, "zone", {"h": ZONE_SCALE, "id": 9000, "param": "vert",
+                                "type-v2": "layout-flow", "w": ZONE_SCALE, "x": 0,
+                                "y": 0})  # fmt: skip
+    title_h = round(TITLE_BAR_PX * ZONE_SCALE / height)
+    bar = _sub(stack, "zone", {"fixed-size": TITLE_BAR_PX, "h": title_h, "id": 8998,
+                               "is-fixed": "true", "type-v2": "title", "w": ZONE_SCALE, "x": 0,
+                               "y": 0})  # fmt: skip
+    _zone_style(bar, {"padding": 14})
+    top = title_h
     if cards:
-        # Cards on top, the charts below (zone ids after the tiler's, so they stay unique).
-        stack = _sub(root, "zone", {"h": ZONE_SCALE, "id": 9000, "param": "vert",
-                                    "type-v2": "layout-flow", "w": ZONE_SCALE, "x": 0,
-                                    "y": 0})  # fmt: skip
         strip_h = round(CONTROLS_PX * ZONE_SCALE / height)
         strip = _sub(stack, "zone", {"fixed-size": CONTROLS_PX, "h": strip_h, "id": 9001,
                                      "is-fixed": "true", "param": "horz",
                                      "type-v2": "layout-flow", "w": ZONE_SCALE, "x": 0,
-                                     "y": 0})  # fmt: skip
+                                     "y": top})  # fmt: skip
         width = ZONE_SCALE // len(cards)
         for n, card in enumerate(cards):
             control_ids.append(9002 + n)
             _sub(strip, "zone", {**card, "h": strip_h, "id": 9002 + n, "w": width,
-                                 "x": n * width, "y": 0})  # fmt: skip
-        area = _sub(stack, "zone", {"h": ZONE_SCALE - strip_h, "id": 8999,
-                                    "type-v2": "layout-basic", "w": ZONE_SCALE, "x": 0,
-                                    "y": strip_h})  # fmt: skip
-        tiler.top = strip_h
+                                 "x": n * width, "y": top})  # fmt: skip
+        top += strip_h
+    area = _sub(stack, "zone", {"h": ZONE_SCALE - top, "id": 8999, "type-v2": "layout-basic",
+                                "w": ZONE_SCALE, "x": 0, "y": top})  # fmt: skip
+    tiler.top = top
     tiler.place(area, (0, 0, spec.grid.columns, tiler.rows), list(tiler.charts))
+    for zone in tiler.cards:
+        # A rounded card on the grey page, set apart from its neighbours.
+        _zone_style(zone, {"background-color": card_bg, "border-style": "none",
+                           "border-width": 0, "corner-radius": CARD_RADIUS_PX,
+                           "margin": CARD_MARGIN_PX, "padding": CARD_PADDING_PX})  # fmt: skip
     _phone_layout(dash, spec, tiler, control_ids, title)
     _sub(dash, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "dashboard", title)})
     return title
@@ -1118,11 +1212,13 @@ def build_twb(
     caption: str = "",
     hyper_path: str = "",
     sources: list[Source] | None = None,
+    numbers: dict[str, float] | None = None,
 ) -> tuple[bytes, dict[str, str], str]:
     """The workbook XML, the sheet name per chart id, and the dashboard's name.
 
     ``sources`` lists the dashboard's data files; a one-file dashboard can pass ``profile``,
-    ``caption`` and ``hyper_path`` instead."""
+    ``caption`` and ``hyper_path`` instead. ``numbers``: each number card's value, which sets
+    how it's shortened (see short_format)."""
     if sources is None:
         assert profile is not None
         sources = [Source(FIRST_SOURCE, profile, caption, hyper_path)]
@@ -1156,10 +1252,13 @@ def build_twb(
     for chart in spec.charts:
         names[chart.id] = sheet_name(chart.title, set(names.values()))
     worksheets = _sub(root, "worksheets")
+    numbers = numbers or {}
     legends = {
         chart.id: _worksheet(
             worksheets, spec, chart, names[chart.id], ds_names[chart.source],
             by_key[chart.source].caption, by_key[chart.source].cols,
+            number_format=short_format(numbers.get(chart.id),
+                                       by_key[chart.source].cols.get(chart.y.field)),
         )
         for chart in spec.charts
     }  # fmt: skip
@@ -1181,6 +1280,7 @@ def build_twb(
     # page has nothing to show and is left out.
     page_specs: list[Spec] = []
     titles: list[str] = []
+    subtitle = " · ".join(s.caption for s in sources if s.caption)
     captured: dict[str, str] = {}  # page id -> its first dashboard (a story point shows it)
     for page in spec.page_list():
         on_page = spec.model_copy(update={"charts": spec.charts_on(page.id)})
@@ -1192,7 +1292,7 @@ def build_twb(
             title = sheet_name(wanted, taken | set(titles))
             part = _page_spec(on_page, start, end)
             page_specs.append(part)
-            titles.append(_dashboard(dashboards, part, names, legends, title, sparks))
+            titles.append(_dashboard(dashboards, part, names, legends, title, sparks, subtitle))
             captured.setdefault(page.id, title)
     dashboard = titles[0]
     story_title = None
