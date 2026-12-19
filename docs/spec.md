@@ -153,12 +153,17 @@ Version 1, checked by `app/tableau_builder/spec.py` (pydantic, `extra` fields re
 | `table` | dimension (rows) | agg not `none` | optional second dimension (rows) |
 | `heatmap` | dimension (columns) | agg not `none` (shown as color) | required dimension (rows) |
 | `map` | a `geo` field | agg not `none` | none |
+| `donut` | dimension | agg not `none` | ignored (the slices are x) |
+| `treemap`, `bubble` (packed bubbles) | dimension | agg not `none` (each mark's area) | none |
+| `histogram` | number field (binned) | the same kind of count: agg `count` | none |
+
+The last four, in Tableau: a donut is two pies on a dual axis over a hidden zero field (`Donut zero`), the second a smaller circle in the card color showing the total. A treemap is Square marks and packed bubbles Circle marks with color and size on the measure and no axes; Tableau lays them out, and the preview lays them out the same way with d3-hierarchy (squarified rectangles and packed circles, the largest first). A histogram bins x into a hidden calculated field `<x> (bin)`, `FLOOR([x] / w) * w`, with the same width `w` as the preview (`query.bin_size`: a round width giving about 10 bins).
 
 - `agg` on a text, date or boolean field: only `count` or `countd`.
 - `color.field` must have at most 20 distinct values (heatmap and table rows: at most 200). `color.value` must be one of the theme's colors (section 5.6).
 - Pie and line/area/stacked bars allow `color.field`; a pie's `color.field` is ignored (the slices are x).
 - Positions: 12 columns, `w` 1 to 12, `h` 1 to 8, `col + w` at most 12, no overlap. Titles 1 to 80 characters. Chart ids `c<N>`, filter ids `f<N>`.
-- Filters: `in` / `not_in` with 1 to 50 `values`; `between` with `min` and/or `max` (numbers or ISO dates); `last_n` with `n` 1 to 1000 and `unit` (`day`, `week`, `month`, `quarter`, `year`) on a date field, counted back from the latest date in the data (so a file from last year still shows data; Tableau gets the same range as a fixed date range).
+- Filters: `in` / `not_in` with 1 to 50 `values`; `between` with `min` and/or `max` (numbers or ISO dates); `last_n` with `n` 1 to 1000 and `unit` (`day`, `week`, `month`, `quarter`, `year`) on a date field, counted back from the latest date in the data (so a file from last year still shows data; Tableau gets the same range as a fixed date range); `top` / `bottom` with `n` 1 to 1000, `by` (a column) and `agg` on a category field: the `n` values with the largest (smallest) `agg` of `by`, written as Tableau's Top filter. "Top 10 products by sales" is a top filter, not just a sort: a sorted chart still shows every value.
 - Weeks start on Monday in both DuckDB and Tableau.
 - Data sources: each chart and each dashboard filter has `source` (`s1` to `s8`, default `s1`, so older specs read as using the first file). Its fields must be columns of that file. A dashboard filter only filters the charts of its source, like Tableau's "All using this data source". A chart's own filters use the chart's source. Operation `set_source {chart_id, source}` points a chart at another file (its filters follow; its fields must be in that file after the whole list).
 - Relationships: `relationships: [{"id", "main", "other", "on": [[main field, other field], ...]}]`, at most 10, ids `r<N>`. `main` and `other` are two different sources of the dashboard, `on` 1 to 3 pairs of their fields (not calculated fields), and no two relationships join the same pair of files on the same fields.

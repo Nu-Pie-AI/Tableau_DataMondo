@@ -37,6 +37,7 @@ export type Profile = { row_count: number; columns: Column[] }
 
 export const CHART_TYPES = [
   "bar", "bar_horizontal", "bar_stacked", "line", "area", "scatter", "pie", "kpi", "table", "heatmap", "map",
+  "donut", "treemap", "bubble", "histogram",
 ] as const
 export type ChartType = (typeof CHART_TYPES)[number]
 export const AGGS = ["sum", "avg", "count", "countd", "min", "max", "none"] as const
@@ -51,12 +52,15 @@ export type Filter = {
   id: string
   source?: SourceKey
   field: string
-  op: "in" | "not_in" | "between" | "last_n"
+  op: "in" | "not_in" | "between" | "last_n" | "top" | "bottom"
   values?: (string | number | boolean)[] | null
   min?: number | string | null
   max?: number | string | null
   n?: number | null
   unit?: "day" | "week" | "month" | "quarter" | "year" | null
+  /** top / bottom: the n values of field with the largest (smallest) agg of by. */
+  by?: string | null
+  agg?: Agg | null
   /** How a dashboard filter shows on the Tableau dashboard (docs/spec.md section 5.8). */
   control?: FilterControl | null
 }

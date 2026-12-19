@@ -32,6 +32,7 @@ from app.tableau_builder import fields, query
 from app.tableau_builder.spec import (
     BACKGROUNDS,
     FIRST_SOURCE,
+    PARTS_TYPES,
     RAMPS,
     TITLE_SIZES,
     Chart,
@@ -86,10 +87,13 @@ TITLE_BAR_PX = 56
 # A number card's number: at most NUMBER_PX, smaller in a narrow card so it fits. A digit in
 # Tableau Book is about NUMBER_EM of the size wide; Tableau keeps NUMBER_INSET_PX round it.
 NUMBER_PX, NUMBER_MIN_PX, NUMBER_EM, NUMBER_INSET_PX = 28, 14, 0.72, 20
+# A top / bottom filter's ranking, as Tableau writes the aggregate in a formula.
+TOP_FUNC = {"sum": "SUM", "avg": "AVG", "count": "COUNT", "countd": "COUNTD", "min": "MIN",
+            "max": "MAX"}  # fmt: skip
 TREND_PX = 44  # a number card's trend line, under its number
 INK = {"light": "#1f2937", "dark": "#f3f4f6"}  # a number card's number
 MUTED = {"light": "#6b7280", "dark": "#9aa1ab"}  # labels: a number card's name, axis labels
-AXIS_CHARTS = ("bar", "bar_horizontal", "bar_stacked", "line", "area", "scatter")
+AXIS_CHARTS = ("bar", "bar_horizontal", "bar_stacked", "line", "area", "scatter", "histogram")
 LABELED_BARS = ("bar", "bar_horizontal")  # one series: each bar shows its value
 ZONE_SCALE = 100_000  # zone x, y, w, h are in 1/100000 of the dashboard
 HYPER_TABLE = "[Extract].[Extract]"
@@ -118,7 +122,18 @@ MARK = {
     "bar": "Bar", "bar_horizontal": "Bar", "bar_stacked": "Bar", "line": "Line",
     "area": "Area", "scatter": "Circle", "pie": "Pie", "kpi": "Text", "table": "Text",
     "heatmap": "Square", "map": "Automatic",  # a geocoded field + Automatic = filled map
+    "donut": "Pie", "treemap": "Square", "bubble": "Circle", "histogram": "Bar",
 }  # fmt: skip
+# Fields the workbook adds for some charts (docs/spec.md 5.3), hidden from the Data pane: a
+# histogram's bins, and the zero a donut's two pies sit on (Tableau's dual-axis donut).
+DONUT_ZERO = "Donut zero"
+DONUT_HOLE = 0.55  # the hole's share of the pie's width, as the preview draws it
+
+
+def bin_column(field: str) -> str:
+    return f"{field} (bin)"
+
+
 GEO_ROLE = {"country": "[Country].[Name]", "state": "[State].[Name]"}
 # How a sheet fits its dashboard zone. "entire-view" squeezes a table's rows into the zone until
 # the labels overlap; a table keeps its row height and scrolls instead.
@@ -130,6 +145,7 @@ ZOOM = {"table": "fit-width"}
 # wider window leaves room to spare.
 PIE_DIAMETERS = ((0.79, 65), (1.7, 230), (2.0, 270), (2.4, 325))  # (size, px)
 PIE_FILL = 0.85
+BUBBLE_FILL = 0.4  # the largest packed bubble's width, as a share of its zone's
 # The heatmap's color ramp, low to high: Tableau's Blue-Teal ends. Written into the sheet so
 # Tableau doesn't pick its own default; the preview uses the same two colors
 # (frontend/src/preview/vegalite.ts HEAT_RAMP).
@@ -215,6 +231,7 @@ class Sheet:
         self.instances: dict[str, Instance] = {}
         self.y_ref = ""
         self.y2_ref: str | None = None
+        self.donut: tuple[str, str] | None = None  # a donut's two zero measures
 
     def ref(self, inst: Instance) -> str:
         self.instances[inst.name] = inst
@@ -346,6 +363,25 @@ def _filter(view: etree._Element, sheet: Sheet, f: Filter, group: int | None = N
     the dashboard changes them all (Tableau's filter-group)."""
     col = sheet.cols[f.field]
     linked = {"filter-group": group} if group is not None else {}
+    if f.op in ("top", "bottom"):
+        # Tableau's Top filter, as it saves it: the field's members ordered by the
+        # aggregate, and the first (top) or last (bottom) n of them kept.
+        column = sheet.ref(Instance(f.field, "None", "none", "nominal"))
+        level = column.split("].", 1)[1]
+        el = _sub(view, "filter", {"class": "categorical", "column": column, **linked})
+        end = _sub(el, "groupfilter", {
+            "count": f.n, "end": f.op, "function": "end", "units": "records",
+            f"{{{USER_NS}}}ui-marker": "end", f"{{{USER_NS}}}ui-top-by-field": "true",
+        })  # fmt: skip
+        order = _sub(end, "groupfilter", {
+            "direction": "DESC", "expression": f"{TOP_FUNC[f.agg or 'sum']}({bracket(f.by or '')})",
+            "function": "order", f"{{{USER_NS}}}ui-marker": "order",
+        })  # fmt: skip
+        _sub(order, "groupfilter", {
+            "function": "level-members", "level": level,
+            f"{{{USER_NS}}}ui-enumeration": "all", f"{{{USER_NS}}}ui-marker": "enumerate",
+        })  # fmt: skip
+        return column
     if f.op in ("in", "not_in"):
         column = sheet.ref(Instance(f.field, "None", "none", "nominal"))
         level = column.split("].", 1)[1]
@@ -442,6 +478,22 @@ def _shelves(chart: Chart, sheet: Sheet) -> tuple[str, str, dict[str, list[str]]
         enc["wedge-size"] = [y]
         enc["text"] = [y]  # Tableau's Label shelf
         return "", "", enc, None
+    if t == "donut":
+        # Tableau's donut: two pies on a dual axis over a zero, the second a smaller circle in
+        # the card's color that makes the hole (its panes are written with the sheet's style).
+        enc["color"] = [sheet.dim(x_field, part)]
+        enc["wedge-size"] = [y]
+        enc["text"] = [y]
+        sheet.donut = (sheet.measure(DONUT_ZERO, "avg"), sheet.measure(DONUT_ZERO, "min"))
+        return f"({sheet.donut[0]} + {sheet.donut[1]})", "", enc, None
+    if t in ("treemap", "bubble"):
+        # Marks sized by the measure and colored by the category; Tableau lays them out.
+        enc["color"] = [sheet.dim(x_field, part)]
+        enc["size"] = [y]
+        enc["text"] = [sheet.dim(x_field, part), y]
+        return "", "", enc, None
+    if t == "histogram":
+        return y, sheet.dim(bin_column(x_field)), enc, None
     if t == "table":
         rows = sheet.dim(x_field, part)
         if color:
@@ -470,13 +522,14 @@ def _size_for_diameter(px: float) -> float:
     raise AssertionError  # pragma: no cover
 
 
-def pie_size(spec: Spec, chart: Chart) -> str:
-    """The mark size that makes a pie fill its dashboard zone (see PIE_DIAMETERS)."""
+def pie_size(spec: Spec, chart: Chart, fill: float = PIE_FILL) -> str:
+    """The mark size that makes a pie fill its dashboard zone (see PIE_DIAMETERS); with
+    ``fill`` BUBBLE_FILL, the largest of packed bubbles, so all of them fit."""
     p = chart.position
     assert p is not None
     width = p.w * REFERENCE_WIDTH / spec.grid.columns - LEGEND_PX  # a pie has a legend
     height = p.h * row_px(spec) - PIE_TITLE_PX
-    size = _size_for_diameter(PIE_FILL * min(width, height))
+    size = _size_for_diameter(fill * min(width, height))
     low, high = PIE_SIZES
     return f"{min(max(size, low), high):.2f}"
 
@@ -575,11 +628,40 @@ def _colors_on_datasources(root: etree._Element) -> None:
             layout.addprevious(instance)
 
 
+def _with_chart_columns(spec: Spec, src: Source) -> Source:
+    """The source with the fields its charts need besides the data's: a histogram's bins
+    (the same width as the preview's, query.bin_size) and a donut's zero."""
+    cols = {c["name"]: c for c in src.profile["columns"]}
+    extra: dict[str, dict[str, Any]] = {}
+    for chart in spec.charts:
+        if chart.source != src.key or chart.x is None:
+            continue
+        if chart.type == "histogram" and chart.x.field in cols:
+            size = query.bin_size(cols[chart.x.field])
+            name = bin_column(chart.x.field)
+            extra[name] = {
+                "name": name,
+                "type": "number",
+                "role": "dimension",
+                "hidden": True,
+                "formula": f"FLOOR({bracket(chart.x.field)} / {size!r}) * {size!r}",
+            }
+        if chart.type == "donut":
+            extra[DONUT_ZERO] = {"name": DONUT_ZERO, "type": "number", "role": "measure",
+                                 "hidden": True, "formula": "0"}  # fmt: skip
+    extra = {k: v for k, v in extra.items() if k not in cols}
+    if not extra:
+        return src
+    profile = {**src.profile, "columns": [*src.profile["columns"], *extra.values()]}
+    return Source(src.key, profile, src.caption, src.hyper_path)
+
+
 def _color_values(chart: Chart, cols: dict[str, dict[str, Any]]) -> list[str]:
     """A category's values in the preview's color order, written as Tableau buckets; none
     when the profile doesn't list them all (Tableau then follows the palette alone)."""
-    field = chart.x.field if chart.type == "pie" and chart.x else chart.color.field
-    if chart.type == "pie" and chart.x and chart.x.date_part:
+    by_x = chart.type in PARTS_TYPES
+    field = chart.x.field if by_x and chart.x else chart.color.field
+    if by_x and chart.x and chart.x.date_part:
         return []
     col = cols.get(field or "")
     top = (col or {}).get("top_values") or []
@@ -675,6 +757,15 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
         for scope, ref in (("rows", rows), ("cols", columns)):
             _sub(rule, "format", {"attr": "display", "class": "0", "field": ref,
                                   "scope": scope, "value": "false"})  # fmt: skip
+    if sheet.donut:
+        # The two zeros share one place (a dual axis) and their axes don't show.
+        rule = _rule(style, "axis")
+        _sub(rule, "encoding", {"attr": "space", "class": "0", "field": sheet.donut[1],
+                                "field-type": "quantitative", "fold": "true", "scope": "rows",
+                                "type": "space"})  # fmt: skip
+        for ref in sheet.donut:
+            _sub(rule, "format", {"attr": "display", "class": "0", "field": ref,
+                                  "scope": "rows", "value": "false"})  # fmt: skip
     if sheet.y2_ref:
         # The second measure's axis folds onto the first's: a dual axis, each with its scale.
         rule = _rule(style, "axis")
@@ -765,6 +856,15 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     if chart.type == "pie":
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
         _sub(rule, "format", {"attr": "size", "value": pie_size(spec, chart)})
+    if chart.type in ("treemap", "bubble"):
+        # Each mark names its category and value, where it fits.
+        rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
+        _sub(rule, "format", {"attr": "mark-labels-show", "value": "true"})
+        _sub(rule, "format", {"attr": "mark-labels-cull", "value": "true"})
+        if chart.type == "bubble":
+            _sub(rule, "format", {"attr": "size", "value": pie_size(spec, chart, BUBBLE_FILL)})
+    if sheet.donut:
+        _donut_panes(panes, spec, chart, enc, sheet.donut)
     if sheet.y2_ref:
         # One pane per measure: the chart's own mark, then the second measure as a line in
         # the theme's second color (the preview's).
@@ -784,6 +884,38 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     _sub(table, "cols", text=columns or None)
     _sub(ws, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "sheet", name)})
     return enc["color"][0] if "color" in enc and chart.type not in NO_LEGEND else None
+
+
+def _donut_panes(panes: etree._Element, spec: Spec, chart: Chart, enc: dict[str, list[str]],
+                 zeros: tuple[str, str]) -> None:  # fmt: skip
+    """A donut's two panes: the pie on the first zero, and on the second a circle in the
+    card's color, smaller, that cuts the hole and shows the total."""
+    size = float(pie_size(spec, chart))
+    _, card = page_and_card(spec.theme)
+    for pane_id, axis in enumerate(zeros, start=1):
+        extra = _sub(
+            panes,
+            "pane",
+            {
+                "id": pane_id,
+                "y-axis-name": axis,
+                "selection-relaxation-option": "selection-relaxation-allow",
+            },
+        )
+        _sub(_sub(extra, "view"), "breakdown", {"value": "auto"})
+        _sub(extra, "mark", {"class": "Pie" if pane_id == 1 else "Circle"})
+        encodings = _sub(extra, "encodings")
+        channels = ("color", "wedge-size") if pane_id == 1 else ("text",)
+        for channel in channels:
+            for column in enc.get(channel, []):
+                _sub(encodings, channel, {"column": column})
+        rule = _sub(_sub(extra, "style"), "style-rule", {"element": "mark"})
+        if pane_id == 1:
+            _sub(rule, "format", {"attr": "size", "value": f"{size:.2f}"})
+        else:
+            _sub(rule, "format", {"attr": "mark-color", "value": card})
+            _sub(rule, "format", {"attr": "size", "value": f"{size * DONUT_HOLE**2:.2f}"})
+            _sub(rule, "format", {"attr": "mark-labels-show", "value": "true"})
 
 
 def _table_calc(column_instance: etree._Element, inst: Instance) -> None:
@@ -1314,6 +1446,7 @@ def build_twb(
     # captions, formats and roles.
     shown = fields.effective(spec, {s.key: s.profile for s in sources})
     sources = [Source(s.key, shown[s.key], s.caption, s.hyper_path) for s in sources]
+    sources = [_with_chart_columns(spec, s) for s in sources]
     by_key = {s.key: s for s in sources}
     root = etree.Element(
         "workbook",

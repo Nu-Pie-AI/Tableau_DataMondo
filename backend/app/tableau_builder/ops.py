@@ -23,6 +23,7 @@ from app.tableau_builder.spec import (
     MAX_PARAMETERS,
     MAX_RELATIONSHIPS,
     MAX_TITLE,
+    PARTS_TYPES,
     Agg,
     CalcField,
     Chart,
@@ -373,6 +374,9 @@ def check_chart(chart: Chart, cols: dict[str, dict[str, Any]], where: str) -> li
         elif t == "map":
             if not x.get("geo"):
                 problems.append(f"{where}: a map needs a country or state field on x")
+        elif t == "histogram":
+            if x["type"] not in NUMERIC:
+                problems.append(f"{where}: a histogram needs a number field on x (it bins it)")
         elif x["role"] == "measure" and x["type"] not in DATES:
             problems.append(
                 f"{where}: x field {x['name']!r} is a measure; use a dimension (a category or "
@@ -385,7 +389,10 @@ def check_chart(chart: Chart, cols: dict[str, dict[str, Any]], where: str) -> li
 
     # y
     if y is not None:
-        if t == "scatter":
+        if t == "histogram":
+            if chart.y.agg != "count":
+                problems.append(f"{where}: a histogram counts rows: y agg 'count'")
+        elif t == "scatter":
             if chart.y.agg != "none":
                 problems.append(f"{where}: a scatter chart uses agg 'none' on y")
             if y["type"] not in NUMERIC:
@@ -399,7 +406,7 @@ def check_chart(chart: Chart, cols: dict[str, dict[str, Any]], where: str) -> li
 
     # color
     needs_color = t in ("bar_stacked", "heatmap")
-    no_color_field = t in ("kpi", "map")
+    no_color_field = t in ("kpi", "map", "histogram", *PARTS_TYPES[1:])
     if chart.color.field is not None and chart.color.value is not None:
         problems.append(f"{where}: color is either a field or a fixed value, not both")
     if needs_color and chart.color.field is None:
@@ -556,6 +563,16 @@ def check_filter(f: Filter, cols: dict[str, dict[str, Any]], where: str) -> list
             problems.append(f"{where}: last_n works on a date field")
         if f.n is None or f.unit is None:
             problems.append(f"{where}: last_n needs n and unit")
+    elif f.op in ("top", "bottom"):
+        if col["type"] in DATES or col.get("role") == "measure":
+            problems.append(f"{where}: {f.op} keeps values of a category, not of {f.field!r}")
+        if f.n is None:
+            problems.append(f"{where}: {f.op} needs n, how many values to keep")
+        by = cols.get(f.by or "")
+        if by is None:
+            problems.append(f"{where}: {f.op} needs by, a column of the data to rank them by")
+        elif by["type"] not in NUMERIC and (f.agg or "sum") not in ("count", "countd"):
+            problems.append(f"{where}: {f.by!r} isn't a number; rank by its count or countd")
     return problems
 
 

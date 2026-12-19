@@ -3,6 +3,7 @@
 // aggregated by the backend (DuckDB), so Vega-Lite only draws: it never sums anything itself.
 
 import type { TopLevelSpec } from "vega-lite"
+import { packedCircles, treemapRects } from "./shapes"
 import { paletteOf, rampOf, type Chart, type Column, type FieldFormat, type LineValues, type Row, type Theme } from "../types"
 
 export type Look = {
@@ -232,6 +233,10 @@ function labeledBars(chart: Chart): boolean {
 }
 /** More bars than this leave no room for a label each (Tableau hides the ones that overlap). */
 const MAX_LABELED_BARS = 24
+/** A legend's width at the right of its chart (the workbook's LEGEND_PX), and a donut's hole
+ * as a share of its width (the workbook's DONUT_HOLE). */
+const LEGEND_PX = 140
+const DONUT_HOLE = 0.55
 
 /** The Vega-Lite spec for a chart, or null for chart types drawn in HTML (kpi, table). */
 /** When every value is the same (all 0, say), the axis has no range and Vega draws "NaN" ticks:
@@ -310,6 +315,72 @@ function drawn(chart: Chart, rows: Row[], columns: Column[], look: Look): TopLev
         ...base,
         mark: { type: "arc", innerRadius: 0 },
         encoding: { theta: { field: "y", type: "quantitative", stack: true }, color: { field: "x", type: "nominal", title: nm(chart.x!.field) }, ...fade, tooltip: tooltip(chart, cols) },
+      } as TopLevelSpec
+    case "donut": {
+      // A pie with a hole showing the total, as the workbook's two pies draw it.
+      const radius = (Math.min(look.width - LEGEND_PX, look.height) / 2) * 0.85
+      const total = rows.reduce((sum, r) => sum + (Number(r.y) || 0), 0)
+      return {
+        ...base,
+        layer: [
+          {
+            mark: { type: "arc", innerRadius: radius * DONUT_HOLE, outerRadius: radius },
+            encoding: { theta: { field: "y", type: "quantitative", stack: true }, color: { field: "x", type: "nominal", title: nm(chart.x!.field) }, ...fade, tooltip: tooltip(chart, cols) },
+          },
+          {
+            data: { values: [{ total }] },
+            mark: { type: "text", fontSize: 14, fontWeight: "bold", color: look.dark ? "#e4e4e7" : "#27272a" },
+            encoding: { text: { field: "total", format: fmt ? D3_FORMAT[fmt].tip : ",.0f" }, x: { value: { expr: "width / 2" } }, y: { value: { expr: "height / 2" } } },
+          },
+        ],
+      } as unknown as TopLevelSpec
+    }
+    case "treemap":
+    case "bubble": {
+      // Laid out here (Vega-Lite has neither layout), in a plot as big as the chart's box
+      // less its legend; each mark names its category and value where it fits.
+      const w = Math.max(40, look.width - LEGEND_PX)
+      const h = Math.max(40, look.height - 8)
+      const label = (name: unknown, fits: boolean) => (fits ? String(name ?? "Null") : "")
+      const values =
+        chart.type === "treemap"
+          ? treemapRects(rows, w, h).map((r) => ({ ...r, x: r.x ?? "Null", label: label(r.x, r.x1 - r.x0 > 54 && r.y1 - r.y0 > 30), tx: r.x0 + 5, ty: r.y0 + 5 }))
+          : packedCircles(rows, w, h).map((c) => ({ ...c, x: c.x ?? "Null", label: label(c.x, c.r > 24), size: 4 * c.r * c.r /* Vega sizes a circle by its bounding square */, tx: c.cx, ty: c.cy }))
+      // Data units are pixels: each scale maps 0..size onto 0..size exactly (no padding).
+      const pos = (field: string, size: number) => ({ field, type: "quantitative", axis: null, scale: { domain: [0, size], range: [0, size], nice: false, zero: true, padding: 0 } })
+      const color = { field: "x", type: "nominal", title: nm(chart.x!.field) }
+      const shape =
+        chart.type === "treemap"
+          ? { mark: { type: "rect" }, encoding: { x: pos("x0", w), x2: { field: "x1" }, y: { ...pos("y0", h), scale: { domain: [0, h], range: [0, h], nice: false, padding: 0 } }, y2: { field: "y1" }, color, ...fade, tooltip: tooltip(chart, cols) } }
+          : { mark: { type: "circle", opacity: 0.9 }, encoding: { x: pos("cx", w), y: { ...pos("cy", h), scale: { domain: [0, h], range: [0, h], nice: false, padding: 0 } }, size: { field: "size", type: "quantitative", scale: null, legend: null }, color, ...fade, tooltip: tooltip(chart, cols) } }
+      const treemap = chart.type === "treemap"
+      const at = { x: pos("tx", w), y: { ...pos("ty", h), scale: { domain: [0, h], range: [0, h], nice: false, padding: 0 } } }
+      const text = (dy: number, field: string, format?: string) => ({
+        mark: { type: "text", align: treemap ? "left" : "center", baseline: treemap ? "top" : "middle", dy, fontSize: 11, color: "#ffffff", fontWeight: field === "label" ? 600 : 400 },
+        transform: [{ filter: "datum.label != ''" }],
+        encoding: { ...at, text: format ? { field, format } : { field } },
+      })
+      // The plot is exactly w x h (the legend goes beside it), so marks sit where laid out.
+      return {
+        ...base,
+        width: w,
+        height: h,
+        autosize: { type: "pad" },
+        data: { values },
+        layer: [shape, text(treemap ? 0 : -7, "label"), text(treemap ? 14 : 7, "y", fmt ? D3_FORMAT[fmt].tip : ",.0f")],
+      } as unknown as TopLevelSpec
+    }
+    case "histogram":
+      // One bar per bin, named by where it starts, as Tableau's bins are.
+      return {
+        ...base,
+        mark: { type: "bar", ...fixedColor(chart) },
+        encoding: {
+          x: { field: "x", type: "ordinal", title: `${nm(chart.x!.field)} (bin)`, axis: { format: "~s", labelAngle: -40 } },
+          y: { ...y, title: `Count of ${nm(chart.x!.field)}` },
+          ...fade,
+          tooltip: [{ field: "x", title: `${nm(chart.x!.field)} from` }, { field: "y", title: "Rows" }],
+        },
       } as TopLevelSpec
     case "heatmap":
       return {

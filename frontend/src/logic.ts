@@ -6,7 +6,10 @@ import { CHART_TYPES, type Agg, type Chart, type ChartType, type Column, type Da
 export const TYPE_LABEL: Record<ChartType, string> = {
   bar: "Bars", bar_horizontal: "Horizontal bars", bar_stacked: "Stacked bars", line: "Line", area: "Area",
   scatter: "Scatter", pie: "Pie", kpi: "Number", table: "Table", heatmap: "Heat map", map: "Map",
+  donut: "Donut", treemap: "Treemap", bubble: "Packed bubbles", histogram: "Histogram",
 }
+/** Charts that show each category's share or size by marks alone (spec.py PARTS_TYPES). */
+export const PARTS_TYPES: ChartType[] = ["pie", "donut", "treemap", "bubble"]
 export const AGG_LABEL: Record<Agg, string> = {
   sum: "Sum", avg: "Average", count: "Count", countd: "Count distinct", min: "Minimum", max: "Maximum", none: "Each row",
 }
@@ -22,7 +25,7 @@ export function typesFor(profile: Profile): ChartType[] {
 /** Fields the menu offers for a chart's x, given its type. */
 export function xFields(profile: Profile, type: ChartType): Column[] {
   if (type === "kpi") return []
-  if (type === "scatter") return profile.columns.filter(isNumber)
+  if (type === "scatter" || type === "histogram") return profile.columns.filter(isNumber)
   if (type === "map") return profile.columns.filter((c) => c.geo)
   return profile.columns.filter((c) => c.role === "dimension" || isDate(c))
 }
@@ -33,12 +36,13 @@ export function yFields(profile: Profile, type: ChartType): Column[] {
 
 export function aggsFor(column: Column | undefined, type: ChartType): Agg[] {
   if (type === "scatter") return ["none"]
+  if (type === "histogram") return ["count"]
   if (column && isNumber(column)) return ["sum", "avg", "count", "countd", "min", "max"]
   return ["count", "countd"]
 }
 
 export function colorFields(profile: Profile, chart: Chart): Column[] {
-  if (chart.type === "kpi" || chart.type === "map" || chart.type === "pie") return []
+  if (chart.type === "kpi" || chart.type === "map" || chart.type === "histogram" || PARTS_TYPES.includes(chart.type)) return []
   const limit = chart.type === "heatmap" || chart.type === "table" ? 200 : 20
   return profile.columns.filter(
     (c) => c.role === "dimension" && !isDate(c) && c.distinct <= limit && c.name !== chart.x?.field,
@@ -91,6 +95,14 @@ export function changeType(chart: Chart, type: ChartType, profile: Profile): Op[
       ops.push({ op: "set_field", chart_id: chart.id, axis: "y", field: ys[0].name, agg: "none" })
     }
   }
+  if (type === "histogram") {
+    // A histogram counts the rows in each bin of its number field.
+    const x = xs.find((c) => c.name === chart.x?.field) ?? xs[0]
+    if (x) ops.push({ op: "set_field", chart_id: chart.id, axis: "y", field: x.name, agg: "count" })
+  }
+  if ((type === "histogram" || PARTS_TYPES.includes(type)) && chart.color.field) {
+    ops.push({ op: "set_color", chart_id: chart.id, field: null, value: null })
+  }
   if (needsColorField(type) && !chart.color.field) {
     const x = xs.find((c) => c.name === chart.x?.field) ?? xs[0]
     const second = colorFields(profile, { ...chart, type, x: x ? { field: x.name, date_part: null } : null })[0]
@@ -106,7 +118,8 @@ export function filterTo(chart: Chart, value: unknown): Op | null {
   return { op: "add_filter", scope: chart.id, filter: { field: chart.x.field, op: "in", values: [value as string] } }
 }
 
-export function describeFilter(f: { field: string; op: string; values?: unknown[] | null; min?: unknown; max?: unknown; n?: number | null; unit?: string | null }): string {
+export function describeFilter(f: { field: string; op: string; values?: unknown[] | null; min?: unknown; max?: unknown; n?: number | null; unit?: string | null; by?: string | null }): string {
+  if (f.op === "top" || f.op === "bottom") return `${f.field}: ${f.op} ${f.n} by ${f.by}`
   if (f.op === "in") return `${f.field}: ${(f.values ?? []).join(", ")}`
   if (f.op === "not_in") return `${f.field}: not ${(f.values ?? []).join(", ")}`
   if (f.op === "last_n") return `${f.field}: last ${f.n} ${f.unit}${f.n === 1 ? "" : "s"}`

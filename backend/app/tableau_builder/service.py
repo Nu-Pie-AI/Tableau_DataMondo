@@ -969,7 +969,16 @@ async def chat(
             .limit(ai.RECENT_CHAT)
         )
     ).all()
-    recent = [{"from": m.role, "text": m.text[: ai.RECENT_TEXT]} for m in reversed(earlier)]
+    # A reply that says the change failed is marked, so "retry" redoes that request.
+    recent = [
+        {"from": m.role, "text": m.text[: ai.RECENT_TEXT]}
+        | (
+            {"failed": True}
+            if m.role == "agent" and m.text in (CHAT_FAILED, CHAT_UNAVAILABLE)
+            else {}
+        )
+        for m in reversed(earlier)
+    ]
     session.add(ChatMessage(org_id=viewer.org_id, dashboard_id=dashboard.id,
                             user_id=viewer.user_id, role="person", text=message))  # fmt: skip
     can_ask = await ai.can_ask(platform, viewer)

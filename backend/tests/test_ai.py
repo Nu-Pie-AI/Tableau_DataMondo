@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from sqlalchemy import select
 
@@ -286,6 +288,39 @@ async def test_an_answer_written_as_plain_text_is_kept_and_invented_numbers_go_b
     assert got.json()["changed"] is False
     feedback = platform.requests[1].messages[-1].content
     assert "these numbers are not in chart_values: 98765432" in feedback
+
+
+async def test_a_retry_after_a_failed_change_sees_which_one_failed(client, as_, platform):
+    dash = await upload(client, as_("ana"))
+    platform.answer = lambda request: tool_reply("submit_edit", None, text="")  # no answer
+    await chat(client, as_("ana"), dash, "Show the top products")
+    platform.requests.clear()
+    await chat(client, as_("ana"), dash, "retry")
+    earlier = asked(platform.requests[0])["earlier_messages"]
+    assert earlier[-2] == {"from": "person", "text": "Show the top products"}
+    assert earlier[-1]["failed"] is True
+
+
+async def test_changes_written_out_as_json_are_made_not_shown(client, as_, platform):
+    # Some models write the tool's arguments as text; shown as the reply, the person saw code
+    # and nothing changed (found testing live). A broken one goes back to the model.
+    dash = await upload(client, as_("ana"))
+    edit = {
+        "reply": "Renamed the dashboard.",
+        "ops": [{"op": "set_title", "chart_id": None, "title": "Sales at a glance"}],
+    }
+    answers = iter([
+        tool_reply("submit_edit", None, text='{"reply": "Renamed", "ops": [{"op": "set_ti'),
+        tool_reply("submit_edit", None, text="```json\n" + json.dumps(edit) + "\n```"),
+    ])  # fmt: skip
+    platform.answer = lambda request: next(answers)
+    platform.requests.clear()
+    got = await chat(client, as_("ana"), dash, "Call it Sales at a glance")
+    assert got.status_code == 200, got.text
+    assert got.json()["changed"] is True
+    assert got.json()["reply"] == "Renamed the dashboard."
+    assert got.json()["dashboard"]["spec"]["title"] == "Sales at a glance"
+    assert "not by writing them" in platform.requests[1].messages[-1].content
 
 
 async def test_a_whole_new_layout_from_one_description_is_not_too_many_changes(

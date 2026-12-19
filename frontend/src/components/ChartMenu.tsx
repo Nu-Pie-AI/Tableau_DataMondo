@@ -4,7 +4,7 @@ import { Select } from "./Select"
 import type { ReactNode } from "react"
 import { FieldMark, roleOf } from "./FieldMark"
 import { Icon } from "./Icon"
-import { AGG_LABEL, aggsFor, colorFields, describeFilter, moveToSource, needsColorField, TYPE_LABEL, typesFor, xFields, yFields, changeType } from "../logic"
+import { AGG_LABEL, aggsFor, colorFields, describeFilter, moveToSource, needsColorField, PARTS_TYPES, TYPE_LABEL, typesFor, xFields, yFields, changeType } from "../logic"
 import { DATE_PARTS, paletteOf, type Chart, type Column, type Op, type Page, type Parameter, type Profile, type RefKind, type RefLine, type Source, type TableCalc, type Theme } from "../types"
 
 /** docs/spec.md section 5.8, in Tableau's words. */
@@ -265,7 +265,7 @@ export function ChartMenu({ chart, profile, sources = [], pages, clicked, busy, 
             </Pill>
           </Field>
         )}
-        {!chart.color.field && chart.type !== "heatmap" && chart.type !== "pie" && chart.type !== "table" && chart.type !== "kpi" && (
+        {!chart.color.field && chart.type !== "heatmap" && !PARTS_TYPES.includes(chart.type) && chart.type !== "histogram" && chart.type !== "table" && chart.type !== "kpi" && (
           <div className="menu-field">
             <span>Color</span>
             <span className="swatches">

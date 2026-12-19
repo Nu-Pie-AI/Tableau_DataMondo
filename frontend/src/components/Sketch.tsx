@@ -30,10 +30,18 @@ function Glyph({ type }: { type: ChartType }) {
       return <path d="M4 9h.1M8 5h.1M11 8h.1M15 3h.1M16 7h.1" strokeWidth="2.4" />
     case "map":
       return <path d="M4 4l4-1 4 2 4-1v6l-4 1-4-2-4 1z" strokeWidth="1" fill="none" />
+    case "donut":
+      return <circle cx="10" cy="6" r="3.6" strokeWidth="2" fill="none" />
+    case "treemap":
+      return <path d="M3 2h8v8H3zM12 2h5v4h-5zM12 7h5v3h-5z" strokeWidth="0" fill="currentColor" />
+    case "bubble":
+      return <path d="M7 7m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M14 5m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0" strokeWidth="0" fill="currentColor" />
+    case "histogram":
+      return <path d="M3 11V7h3v4M6 11V3h3v8M9 11V5h3v6M12 11V8h3v3" strokeWidth="1" fill="none" />
   }
 }
 
-const NAMES: Partial<Record<ChartType, string>> = { kpi: "number", bar_horizontal: "bar", bar_stacked: "bar", heatmap: "heat map" }
+const NAMES: Partial<Record<ChartType, string>> = { kpi: "number", bar_horizontal: "bar", bar_stacked: "bar", heatmap: "heat map", bubble: "bubble chart" }
 
 /** "3 charts: 2 numbers, a line and a pie" for people who can't see the sketch. */
 export function describeLayout(layout: LayoutBox[]): string {

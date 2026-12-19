@@ -13,8 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ChartType = Literal[
     "bar", "bar_horizontal", "bar_stacked", "line", "area", "scatter", "pie", "kpi", "table",
-    "heatmap", "map",
+    "heatmap", "map", "donut", "treemap", "bubble", "histogram",
 ]  # fmt: skip
+# Charts that show a category's share or size by marks alone, no axes (docs/spec.md 5.3).
+PARTS_TYPES = ("pie", "donut", "treemap", "bubble")
 Agg = Literal["sum", "avg", "count", "countd", "min", "max", "none"]
 DatePart = Literal["year", "quarter", "month", "week", "day"]
 DateUnit = Literal["day", "week", "month", "quarter", "year"]
@@ -130,12 +132,16 @@ class Filter(Strict):
     # A dashboard filter applies to the charts of this source; a chart's filter to its chart.
     source: str = Field(default=FIRST_SOURCE, pattern=SOURCE_KEY)
     field: str = Field(min_length=1, max_length=200)
-    op: Literal["in", "not_in", "between", "last_n"]
+    op: Literal["in", "not_in", "between", "last_n", "top", "bottom"]
     values: list[str | int | float | bool] | None = Field(default=None, max_length=50)
     min: float | str | None = None
     max: float | str | None = None
     n: int | None = Field(default=None, ge=1, le=1000)
     unit: DateUnit | None = None
+    # top / bottom: the n values of ``field`` with the largest (smallest) ``agg`` of ``by``,
+    # like Tableau's Top filter: "the top 10 products by sales".
+    by: str | None = Field(default=None, max_length=200)
+    agg: Agg | None = None
     control: FilterControl | None = None
 
 

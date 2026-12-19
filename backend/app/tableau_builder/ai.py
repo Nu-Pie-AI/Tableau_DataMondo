@@ -86,12 +86,18 @@ _FILTER = {
             "description": 'The data file (data source) it uses, like "s2". Left out: "s1".',
         },
         "field": {"type": "string"},
-        "op": {"type": "string", "enum": ["in", "not_in", "between", "last_n"]},
+        "op": {"type": "string", "enum": ["in", "not_in", "between", "last_n", "top", "bottom"]},
         "values": {"type": "array", "items": {"type": ["string", "number", "boolean"]}},
         "min": {"type": ["number", "string"]},
         "max": {"type": ["number", "string"]},
         "n": {"type": "integer", "minimum": 1},
         "unit": {"type": "string", "enum": ["day", "week", "month", "quarter", "year"]},
+        "by": {"type": "string", "description": "top / bottom: the column to rank by."},
+        "agg": {
+            "type": "string",
+            "enum": list(AGGS),
+            "description": "top / bottom: how by is added up (sum unless said).",
+        },
     },
     "required": ["field", "op"],
 }
@@ -200,6 +206,11 @@ CHART_RULES = """Chart rules:
 - table: x is the row category; y aggregated; color.field optionally a second row category.
 - heatmap: x is a category (columns), color.field a second category (rows), y aggregated.
 - map: x is a column marked as a place (country or state); y aggregated.
+- donut: like pie, with a hole showing the total.
+- treemap, bubble (packed bubbles): x is a category, y aggregated; each category's rectangle
+  or circle is sized by y. No color.field (each category has its own color).
+- histogram: x is a number field (it's split into equal bins); y is the same field with agg
+  "count" (how many rows fall in each bin). No color.field.
 - A text, date or boolean field on y only takes count or countd.
 - color.field must have at most 20 distinct values; color.value is one of the theme's palette
   colors (Tableau 10 unless the dashboard's theme says otherwise).
@@ -345,6 +356,10 @@ EDIT_OPS_GUIDE = """Operations (each an object with "op"):
 - set_color {chart_id, field} or {chart_id, value}; set {field: null, value: null} to clear
 - set_sort {chart_id, sort: {by: "x"|"y", dir: "asc"|"desc"} or null}
 - add_filter {scope: "dashboard" or a chart id, filter}; remove_filter {scope, filter_id}
+- Filters: in / not_in {values}; between {min?, max?}; last_n {n, unit} on a date; top /
+  bottom {n, by, agg}: only the n values of field with the largest (smallest) agg of by. "Top
+  10 products by sales" is a top filter on the chart (scope its id), sorted by y descending;
+  a chart only sorted still shows every value, so never call a sorted chart "top N".
 - set_title {chart_id, title}; chart_id null renames the dashboard
 - move_chart / resize_chart {chart_id, position: {col, row, w, h}}
 - set_source {chart_id, source}: the chart uses another data file (its fields must be there)
@@ -676,14 +691,40 @@ def edit_step(
             "if no chart shows the answer, say so and offer to add a chart that would. Never "
             "invent numbers. earlier_messages is the conversation so far: when the message "
             "refers to it (retry, try again, that too, undo that), act on what it refers to; "
-            "a request that failed before is to be done now.\n\n"
+            "a request that failed before (the agent's message after it has failed: true) is "
+            "to be done now, without asking what to retry.\n\n"
             + EDIT_OPS_GUIDE
             + "\n\n"
             + CHART_RULES
         ),
         check=check,
-        text_answer=lambda written, text: check({"reply": written, "ops": []}, text),
+        text_answer=lambda written, text: written_edit(written, text, check),
     )
+
+
+def written_edit(
+    written: str,
+    text: str,
+    check: Any,
+) -> tuple[EditAnswer | None, list[str]]:
+    """A written answer: a plain reply, or the tool's arguments written out as JSON (bare or
+    in a code fence), which some models send instead of calling the tool. Shown as a reply,
+    that JSON reached the person as code and the change was lost (found testing live)."""
+    body = written.strip()
+    if body.startswith("```"):
+        body = body.split("\n", 1)[1] if "\n" in body else ""
+        body = body.rsplit("```", 1)[0].strip()
+    if not body.startswith(("{", "[")):
+        return check({"reply": written, "ops": []}, text)
+    try:
+        arguments = json.loads(body)
+    except ValueError:
+        arguments = None
+    if not isinstance(arguments, dict):
+        return None, [
+            f"Answer by calling {EDIT_TOOL.name} with reply and ops, not by writing them."
+        ]
+    return check({"reply": arguments.get("reply"), "ops": arguments.get("ops", [])}, text)
 
 
 async def can_ask(platform: Any, viewer: Any) -> bool:

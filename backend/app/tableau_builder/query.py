@@ -11,6 +11,7 @@ dates truncated to the year, quarter, month, week (starting Monday) or day; null
 from __future__ import annotations
 
 import datetime as dt
+import math
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from dateutil.relativedelta import relativedelta
 from app.tableau_builder import fields
 from app.tableau_builder.ingest import quote
 from app.tableau_builder.profile import plain
-from app.tableau_builder.spec import FIRST_SOURCE, Chart, Filter, Spec, as_profiles
+from app.tableau_builder.spec import FIRST_SOURCE, PARTS_TYPES, Chart, Filter, Spec, as_profiles
 
 MAX_ROWS = 5000
 MAX_TREND = 24
@@ -63,9 +64,21 @@ def last_n_range(f: Filter, col: dict[str, Any]) -> tuple[dt.date, dt.date] | No
     return start, end
 
 
-def filter_sql(f: Filter, cols: dict[str, dict[str, Any]], params: list[Any]) -> str | None:
+def filter_sql(
+    f: Filter, cols: dict[str, dict[str, Any]], params: list[Any], source: str = ""
+) -> str | None:
+    """``source``: the rows a top / bottom filter ranks (all of them, before other filters,
+    as Tableau ranks them unless a filter is in context)."""
     col = cols[f.field]
     q = quote(f.field)
+    if f.op in ("top", "bottom") and f.by and f.n and source:
+        rank = AGG_SQL[f.agg or "sum"].format(quote(f.by))
+        way = "DESC" if f.op == "top" else "ASC"
+        keep = (
+            f"SELECT CAST({q} AS VARCHAR) FROM {source} GROUP BY 1 "
+            f"ORDER BY {rank} {way} NULLS LAST, 1 LIMIT {int(f.n)}"
+        )
+        return f"CAST({q} AS VARCHAR) IN ({keep})"
     if f.op in ("in", "not_in"):
         values = list(f.values or [])
         if col["type"] in ("integer", "number"):
@@ -99,9 +112,33 @@ def filter_sql(f: Filter, cols: dict[str, dict[str, Any]], params: list[Any]) ->
     return None  # pragma: no cover
 
 
+HISTOGRAM_BINS = 10  # about how many bars a histogram has
+
+
+def bin_size(col: dict[str, Any]) -> float:
+    """A histogram's bin width: a round number (1, 2, 2.5 or 5 times a power of ten) giving
+    about HISTOGRAM_BINS bins over the column's range. The workbook bins by the same width."""
+    low, high = col.get("min"), col.get("max")
+    try:
+        span = float(high) - float(low)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 1.0
+    if not span > 0:
+        return 1.0
+    raw = span / HISTOGRAM_BINS
+    power = 10.0 ** math.floor(math.log10(raw))
+    step = next(m * power for m in (1, 2, 2.5, 5, 10) if m * power >= raw)
+    if col.get("type") == "integer":
+        step = max(1.0, round(step))
+    return float(f"{step:.6g}")
+
+
 def x_sql(chart: Chart, cols: dict[str, dict[str, Any]]) -> str:
     assert chart.x is not None
     q = quote(chart.x.field)
+    if chart.type == "histogram":
+        size = bin_size(cols[chart.x.field])
+        return f"floor({q} / {size!r}) * {size!r}"
     if chart.x.date_part and cols[chart.x.field]["type"] in ("date", "datetime"):
         return f"CAST(date_trunc('{chart.x.date_part}', {q}) AS DATE)"
     return q
@@ -120,10 +157,12 @@ def chart_sql(spec: Spec, chart: Chart, profile: dict[str, Any], source: str) ->
     params: list[Any] = []
     # Dashboard filters apply to the charts of their data source, as in Tableau.
     applies = [f for f in spec.filters if f.source == chart.source] + chart.filters
-    where = [s for f in applies if (s := filter_sql(f, cols, params))]
+    where = [s for f in applies if (s := filter_sql(f, cols, params, source))]
     where_sql = f" WHERE {' AND '.join(where)}" if where else ""
     yq = quote(chart.y.field)
-    color = chart.color.field if chart.type not in ("kpi", "map", "pie") else None
+    color = (
+        chart.color.field if chart.type not in ("kpi", "map", "histogram", *PARTS_TYPES) else None
+    )
 
     if chart.type == "kpi":
         return f"SELECT {AGG_SQL[chart.y.agg].format(yq)} AS y FROM {source}{where_sql}", params
@@ -242,7 +281,12 @@ def chart_rows(
     sql, params = chart_sql(spec, chart, profile, source_sql(path, profile))
     if chart.calc is not None and chart.type not in ("kpi", "scatter"):
         sql = table_calc_sql(chart, sql)
-    has_color = chart.color.field is not None and chart.type not in ("kpi", "map", "pie")
+    has_color = chart.color.field is not None and chart.type not in (
+        "kpi",
+        "map",
+        "histogram",
+        *PARTS_TYPES,
+    )
     count = con.execute(f"SELECT count(*) FROM ({sql})", params).fetchone()[0]
     truncated = count > MAX_ROWS
     if truncated:
