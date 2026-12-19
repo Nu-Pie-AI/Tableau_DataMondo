@@ -52,7 +52,7 @@ def test_a_trend_must_be_a_date(tmp_path):
     assert any("trend" in p for p in problems)
 
 
-def test_the_workbook_puts_the_trend_line_beside_the_number(tmp_path):
+def test_the_workbook_puts_the_trend_line_under_the_number(tmp_path):
     _, profile = _sample(tmp_path)
     spec = rules.build(profile, "ds-1", "orders.csv")
     xml, names, _ = twb.build_twb(spec, profile, caption="orders",
@@ -68,13 +68,18 @@ def test_the_workbook_puts_the_trend_line_beside_the_number(tmp_path):
         assert spark.find(".//pane/mark").get("class") == "Line"
         hidden = spark.findall(".//style-rule[@element='axis']/format[@attr='display']")
         assert {f.get("scope") for f in hidden} == {"rows", "cols"}
-        # On the dashboard: the number and the line side by side in one row.
+        # On the dashboard: the number on top with the card's width (so it fits), the line
+        # under it in a thin strip of fixed height.
         pair = next(
             z
             for z in main_zones(root)
             if [c.get("name") for c in z if c.tag == "zone"] == [name, f"{name} trend"]
         )
-        assert pair.get("param") == "horz"
+        assert pair.get("param") == "vert"
+        number, line = [c for c in pair if c.tag == "zone"]
+        assert number.get("w") == line.get("w") == pair.get("w")
+        assert line.get("is-fixed") == "true" and line.get("fixed-size") == str(twb.TREND_PX)
+        assert int(line.get("h")) < int(number.get("h"))
 
 
 def test_a_card_trend_is_set_and_cleared_by_set_field(tmp_path):

@@ -90,14 +90,42 @@ def fill(charts: list[Chart], boxes: list[Box]) -> dict[str, Position]:
     out: dict[str, Position] = {}
     spare: list[Chart] = []
     free = {kind: [b for b in boxes if b.kind == kind] for kind in ("kpi", "chart")}
+    used: list[tuple[str, Box]] = []
     for chart in charts:
         kind = "kpi" if chart.type == "kpi" else "chart"
         if free[kind]:
             b = free[kind].pop(0)
             out[chart.id] = Position(col=b.col, row=b.row, w=b.w, h=b.h)
+            used.append((chart.id, b))
         else:
             spare.append(chart)
+    out |= _share_rows(used, free["kpi"] + free["chart"])
     out |= _pairs(spare, _bottom(out))
+    return out
+
+
+def _share_rows(used: list[tuple[str, Box]], empty: list[Box]) -> dict[str, Position]:
+    """Charts in a row of places that isn't full share the whole row, so no blank place is
+    left (three numbers in a design for six spread across it). Only a run of places side by
+    side, of one kind and height: a row with a tall place between short ones stays as it is."""
+    out: dict[str, Position] = {}
+    runs: dict[tuple[str, int, int], list[tuple[str | None, Box]]] = {}
+    for chart_id, b in [*used, *((None, b) for b in empty)]:
+        runs.setdefault((b.kind, b.row, b.h), []).append((chart_id, b))
+    for run in runs.values():
+        run.sort(key=lambda item: item[1].col)
+        filled = [chart_id for chart_id, _ in run if chart_id is not None]
+        side_by_side = all(
+            a.col + a.w == b.col for (_, a), (_, b) in zip(run, run[1:], strict=False)
+        )
+        if not filled or len(filled) == len(run) or not side_by_side:
+            continue
+        start, end = run[0][1].col, run[-1][1].col + run[-1][1].w
+        width, row, h = (end - start) // len(filled), run[0][1].row, run[0][1].h
+        for i, chart_id in enumerate(filled):
+            last = i == len(filled) - 1
+            col = start + i * width
+            out[chart_id] = Position(col=col, row=row, w=end - col if last else width, h=h)
     return out
 
 

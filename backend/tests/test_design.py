@@ -216,13 +216,15 @@ async def test_designs_are_saved_for_the_organization_and_used_on_upload(client,
     assert {b["kind"] for b in template["boxes"]} == {"kpi", "chart"}
 
     # Everyone in the organization sees it and can use it; another organization doesn't.
-    listed = (await client.get("/templates", headers=as_("bea"))).json()["templates"]
+    async def saved_by_org(headers):  # the organization's own, after the ready-made ones
+        listed = (await client.get("/templates", headers=headers)).json()["templates"]
+        return [t for t in listed if not t.get("built_in")]
+
+    listed = await saved_by_org(as_("bea"))
     assert [(t["name"], t["mine"], t["can_delete"]) for t in listed] == [
         ("Board pack", False, False)
     ]  # fmt: skip
-    assert (await client.get("/templates", headers=as_("cat", org=ORG_B))).json() == {
-        "templates": []
-    }
+    assert await saved_by_org(as_("cat", org=ORG_B)) == []
     used = await upload(client, as_("bea"), {"boxes": template["boxes"],
                                              "theme": template["theme"]})  # fmt: skip
     assert used["spec"]["theme"]["palette"] == "greyscale"
@@ -232,7 +234,7 @@ async def test_designs_are_saved_for_the_organization_and_used_on_upload(client,
     assert (await client.delete(path, headers=as_("bea"))).status_code == 403
     assert (await client.delete(path, headers=as_("cat", org=ORG_B))).status_code == 404
     assert (await client.delete(path, headers=as_("ana"))).status_code == 204
-    assert (await client.get("/templates", headers=as_("ana"))).json() == {"templates": []}
+    assert await saved_by_org(as_("ana")) == []
 
     # A design that can't be read is refused before the file is read.
     files = {"file": ("orders.csv", SAMPLE_CSV.read_bytes(), "text/csv")}

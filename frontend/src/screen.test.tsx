@@ -24,7 +24,7 @@ const main = (spec: unknown) => {
 }
 import { LinkForm, StackForm, fieldHint, moveChartsOps, visibleFields } from "./components/DataPane"
 import { chartsThatFit } from "./logic"
-import { LAYOUTS, THEMES, paletteOf, type Chart, type Column, type Dashboard, type DashboardSummary, type LayoutBox, type Profile, type RelationshipCheck, type Source, type Spec } from "./types"
+import { LAYOUTS, THEMES, cardLook, paletteOf, type Chart, type Column, type Dashboard, type DashboardSummary, type LayoutBox, type Profile, type RelationshipCheck, type Source, type Spec } from "./types"
 
 const col = (name: string, over: Partial<Column> = {}): Column => ({
   name, type: "text", role: "dimension", nulls: 0, distinct: 4, min: null, max: null, top_values: null, geo: null, ...over,
@@ -779,6 +779,34 @@ describe("layouts and themes", () => {
     expect(layoutValue({ boxes: saved.boxes }, [saved])).toBe("saved:t1")
     expect(layoutValue({ layout: "report" })).toBe("report")
     expect(layoutValue({})).toBe("")
+  })
+})
+
+describe("ready-made designs", () => {
+  test("a design's page and cards drive the grid, as in the workbook", () => {
+    // The standard look, light and dark (backend spec.py CARD_COLORS).
+    expect(cardLook({ palette: "tableau10", font_size: "normal" })).toEqual({
+      "--page": "#f4f5f7", "--card": "#ffffff", "--card-radius": "12px", "--card-border": "transparent",
+    })
+    expect(cardLook({ palette: "tableau10", font_size: "normal", background: "dark" })["--page"]).toBe("#16191d")
+    // A design's own: square outlined cards.
+    expect(cardLook({ palette: "custom", colors: ["#32548a", "#75b2c2"], font_size: "normal", page: "#f7f8fa", radius: 0, border: "#b4b4b4" })).toEqual({
+      "--page": "#f7f8fa", "--card": "#ffffff", "--card-radius": "0px", "--card-border": "#b4b4b4",
+    })
+  })
+
+  test("the start page shows a ready-made design once picked", () => {
+    const ready = {
+      id: "builtin:finance-grid", name: "Finance grid", built_in: true, description: "Square outlined cards.",
+      boxes: [{ kind: "kpi" as const, col: 0, row: 0, w: 3, h: 2 }],
+      theme: { palette: "custom" as const, colors: ["#32548a", "#75b2c2"], font_size: "normal" as const, radius: 0, border: "#b4b4b4" },
+      mine: false, can_delete: false,
+    }
+    const html = renderToStaticMarkup(
+      <Composer busy={false} onBuild={() => {}} attached={[]} onAttached={() => {}} onProblem={() => {}} input={{ current: null }} box={{ current: null }} design={{ boxes: ready.boxes, theme: ready.theme }} onDesign={() => {}} templates={[ready]} />,
+    )
+    expect(html).toContain('<span class="dd-value">Finance grid</span>')
+    expect(layoutValue({ boxes: ready.boxes }, [ready])).toBe("saved:builtin:finance-grid")
   })
 })
 

@@ -58,7 +58,7 @@ export function DesignPanel({ api, dashboard, busy, onOps, onClose }: Props) {
   }, [api])
 
   const setTheme = (change: Partial<Theme>) => {
-    const next: Theme = { palette: theme.palette, colors: theme.colors ?? [], background: theme.background ?? "light", font_size: theme.font_size, ...change }
+    const next: Theme = { ...theme, colors: theme.colors ?? [], background: theme.background ?? "light", ...change } // keeps the page and card look
     if (next.palette !== "custom") next.colors = []
     onOps([{ op: "set_theme", theme: next }])
   }
@@ -162,12 +162,37 @@ export function DesignPanel({ api, dashboard, busy, onOps, onClose }: Props) {
         </div>
       </section>
 
+      <section aria-labelledby="design-ready">
+        <h3 id="design-ready">Ready-made designs</h3>
+        <ul className="saved-designs">
+          {templates?.filter((t) => t.built_in).map((t) => (
+            <li key={t.id}>
+              <LayoutGlyph boxes={t.boxes} />
+              <span className="saved-name">
+                {t.name}
+                <span className="swatches" aria-hidden="true">
+                  {paletteOf(t.theme).slice(0, 5).map((c, i) => (
+                    <span key={`${c}-${i}`} style={{ background: c }} />
+                  ))}
+                </span>
+                {t.description && <span className="muted small saved-about">{t.description}</span>}
+              </span>
+              {editable && (
+                <button type="button" className="btn btn-quiet small" disabled={busy} onClick={() => onOps([{ op: "set_layout", boxes: t.boxes }, { op: "set_theme", theme: t.theme }])}>
+                  Use
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+
       <section aria-labelledby="design-saved">
         <h3 id="design-saved">Your organization's designs</h3>
         {!templates && <p className="muted small">Loading…</p>}
-        {templates?.length === 0 && <p className="muted small">None yet. Save this dashboard's design to reuse it.</p>}
+        {templates?.filter((t) => !t.built_in).length === 0 && <p className="muted small">None yet. Save this dashboard's design to reuse it.</p>}
         <ul className="saved-designs">
-          {templates?.map((t) => (
+          {templates?.filter((t) => !t.built_in).map((t) => (
             <li key={t.id}>
               <LayoutGlyph boxes={t.boxes} />
               <span className="saved-name">

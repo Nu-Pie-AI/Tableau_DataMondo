@@ -37,9 +37,11 @@ from app.tableau_builder.spec import (
     Filter,
     Parameter,
     Spec,
+    page_and_card,
     palette_of,
     ramp_of,
 )
+from app.tableau_builder.spec import CARD_COLORS as SPEC_CARD_COLORS
 
 USER_NS = "http://www.tableausoftware.com/xml/user"
 # Written the way Tableau writes its own workbooks (checked against the Superstore sample that
@@ -73,13 +75,17 @@ TITLE_RUN = {"bold": "true", "fontsize": "11"}
 # The designed look, as the screen draws it (frontend/src/styles.css .card): each chart on a
 # rounded card without a border, on a grey page under a title bar, in Tableau's own font
 # (installed with every copy of Tableau), with no grid, axis or table lines, values on the
-# bars and big numbers shortened (204.1K). Colors per theme background: page, card.
+# bars and big numbers shortened (204.1K). The page, card colors, corners and outline are the
+# theme's (spec.page_and_card).
 FONT = "Tableau Book"
-CARD_COLORS = {"light": ("#f4f5f7", "#ffffff"), "dark": ("#16191d", "#1f2329")}
-CARD_RADIUS_PX = 12
+CARD_COLORS = SPEC_CARD_COLORS
 CARD_MARGIN_PX = 6  # around a card: half the gap between two cards
 CARD_PADDING_PX = 12  # inside a card, around its chart
 TITLE_BAR_PX = 56
+# A number card's number: at most NUMBER_PX, smaller in a narrow card so it fits. A digit in
+# Tableau Book is about NUMBER_EM of the size wide; Tableau keeps NUMBER_INSET_PX round it.
+NUMBER_PX, NUMBER_MIN_PX, NUMBER_EM, NUMBER_INSET_PX = 28, 14, 0.72, 20
+TREND_PX = 44  # a number card's trend line, under its number
 INK = {"light": "#1f2937", "dark": "#f3f4f6"}  # a number card's number
 MUTED = {"light": "#6b7280", "dark": "#9aa1ab"}  # labels: a number card's name, axis labels
 AXIS_CHARTS = ("bar", "bar_horizontal", "bar_stacked", "line", "area", "scatter")
@@ -494,6 +500,31 @@ def short_format(value: float | None, col: dict[str, Any] | None) -> str | None:
     return None
 
 
+def number_text(value: float | None, col: dict[str, Any] | None) -> str:
+    """A number card's number as it will read (204.1K, 4,612, 25.0%); a typical one when the
+    value isn't known."""
+    if value is None:
+        return "000.0K"
+    fmt = (col or {}).get("format")
+    if fmt == "percent":
+        return f"{value * 100:,.1f}%"
+    for limit, per, unit in ((1e9, 1e9, "B"), (1e6, 1e6, "M"), (1e4, 1e3, "K")):
+        if abs(value) >= limit:
+            return f"{value / per:,.1f}{unit}"
+    return f"{value:,.2f}" if fmt == "decimal" else f"{value:,.0f}"
+
+
+def number_size(spec: Spec, chart: Chart, text: str) -> int:
+    """The size that fits a number card's number in its card: Tableau prints ### for a number
+    wider than its place. NUMBER_PX at most, NUMBER_MIN_PX at least."""
+    p = chart.position
+    if p is None:
+        return NUMBER_PX
+    room = p.w * REFERENCE_WIDTH / spec.grid.columns - 2 * (CARD_MARGIN_PX + CARD_PADDING_PX)
+    room -= NUMBER_INSET_PX
+    return int(max(NUMBER_MIN_PX, min(NUMBER_PX, room / (len(text) * NUMBER_EM))))
+
+
 def _rule(style: etree._Element, element: str) -> etree._Element:
     """The style's rule for ``element``, made on first use (one rule per element)."""
     for rule in style.iterfind("style-rule"):
@@ -517,11 +548,13 @@ def _color_values(chart: Chart, cols: dict[str, dict[str, Any]]) -> list[str]:
 
 def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: str,
                caption: str, cols: dict[str, dict[str, Any]],
-               spark: bool = False, number_format: str | None = None) -> str | None:  # fmt: skip
+               spark: bool = False, number_format: str | None = None,
+               number_px: int = NUMBER_PX) -> str | None:  # fmt: skip
     """Writes the sheet; answers the column its color legend shows, if the preview has one.
 
     ``spark``: a number card's trend line (docs/spec.md 5.7), with its axes hidden.
-    ``number_format``: a number card's shortened format (see short_format)."""
+    ``number_format``: a number card's shortened format (see short_format); ``number_px``
+    its size (see number_size)."""
     sheet = Sheet(ds, cols)
     ws = _sub(parent, "worksheet", {"name": name})
     layout = _sub(ws, "layout-options")
@@ -625,6 +658,10 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
         back, text = BACKGROUNDS[background]
         _sub(_rule(style, "table"), "format", {"attr": "background-color", "value": back})
         _sub(_rule(style, "worksheet"), "format", {"attr": "color", "value": text})
+    elif spec.theme.card:
+        # A card of the theme's own color: the sheet on it the same color.
+        _sub(_rule(style, "table"), "format", {"attr": "background-color",
+                                               "value": spec.theme.card.lower()})  # fmt: skip
     _sub(_rule(style, "worksheet"), "format", {"attr": "font-family", "value": FONT})
     if chart.type == "kpi":
         rule = _rule(style, "cell")
@@ -681,7 +718,7 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     if chart.type == "kpi":
         # The number: big and dark, under its grey name.
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
-        _sub(rule, "format", {"attr": "font-size", "value": "28"})
+        _sub(rule, "format", {"attr": "font-size", "value": str(number_px)})
         _sub(rule, "format", {"attr": "mark-color", "value": INK[background]})
     if chart.type == "pie":
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
@@ -950,17 +987,20 @@ class _Tiler:
         legend = self.legends.get(chart_id)
         spark = self.sparks.get(chart_id)
         if spark is not None:
-            # A number card with its trend: the number on the left, the line on the right.
-            pair = _sub(parent, "zone", {**self._attrs(box), **extra, "param": "horz",
-                                         "type-v2": "layout-flow",
-                                         "layout-strategy-id": "distribute-evenly"})  # fmt: skip
+            # A number card with its trend: the number on top, the line under it in a thin
+            # strip (TREND_PX), as the screen draws it; the number keeps the card's width and
+            # the rest of its height, so it fits.
+            pair = _sub(parent, "zone", {**self._attrs(box), **extra, "param": "vert",
+                                         "type-v2": "layout-flow"})  # fmt: skip
             self.cards.append(pair)
             outer = self._attrs(box)
-            half = outer["w"] // 2
-            _sub(pair, "zone", {**outer, "name": name, "show-title": "true", "w": half})
+            line_h = min(outer["h"] // 2, round(outer["h"] * TREND_PX / (box[3] * self.row_px)))
+            _sub(pair, "zone", {**outer, "name": name, "show-title": "true",
+                                "h": outer["h"] - line_h})  # fmt: skip
             trend = self._attrs(box)
-            _sub(pair, "zone", {**trend, "name": spark, "show-title": "false",
-                                "w": outer["w"] - half, "x": outer["x"] + half})  # fmt: skip
+            _sub(pair, "zone", {**trend, "fixed-size": TREND_PX, "h": line_h, "is-fixed": "true",
+                                "name": spark, "show-title": "false",
+                                "y": outer["y"] + outer["h"] - line_h})  # fmt: skip
             self.zone_ids[chart_id] = [outer["id"], trend["id"]]
             return
         if legend is None:
@@ -1101,7 +1141,7 @@ def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
     """One page: a dashboard that fills the window, laid out like the grid (see _Tiler), under
     a title bar and its filter and parameter cards, each chart on a card, and a phone layout."""
     dash = _sub(parent, "dashboard", {"name": title})
-    page_bg, card_bg = CARD_COLORS[spec.theme.background]
+    page_bg, card_bg = page_and_card(spec.theme)
     # The title bar: the dashboard's name, then its data files in grey.
     text = _sub(_sub(_sub(dash, "layout-options"), "title"), "formatted-text")
     _sub(text, "run", {"bold": "true", "fontcolor": INK[spec.theme.background],
@@ -1157,10 +1197,14 @@ def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
     tiler.top = top
     tiler.place(area, (0, 0, spec.grid.columns, tiler.rows), list(tiler.charts))
     for zone in tiler.cards:
-        # A rounded card on the grey page, set apart from its neighbours.
-        _zone_style(zone, {"background-color": card_bg, "border-style": "none",
-                           "border-width": 0, "corner-radius": CARD_RADIUS_PX,
-                           "margin": CARD_MARGIN_PX, "padding": CARD_PADDING_PX})  # fmt: skip
+        # A card on the page, set apart from its neighbours: rounded, outlined if the theme
+        # says so.
+        border = spec.theme.border
+        outline = ({"border-color": border.lower(), "border-style": "solid", "border-width": 1}
+                   if border else {"border-style": "none", "border-width": 0})  # fmt: skip
+        _zone_style(zone, {"background-color": card_bg, **outline,
+                           "corner-radius": spec.theme.radius, "margin": CARD_MARGIN_PX,
+                           "padding": CARD_PADDING_PX})  # fmt: skip
     _phone_layout(dash, spec, tiler, control_ids, title)
     _sub(dash, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "dashboard", title)})
     return title
@@ -1261,6 +1305,8 @@ def build_twb(
             by_key[chart.source].caption, by_key[chart.source].cols,
             number_format=short_format(numbers.get(chart.id),
                                        by_key[chart.source].cols.get(chart.y.field)),
+            number_px=number_size(spec, chart, number_text(
+                numbers.get(chart.id), by_key[chart.source].cols.get(chart.y.field))),
         )
         for chart in spec.charts
     }  # fmt: skip

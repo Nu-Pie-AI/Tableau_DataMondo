@@ -180,9 +180,18 @@ export function Composer({ busy, progress, error, onBuild, attached, onAttached,
                       {LAYOUTS[k]}
                     </option>
                   ))}
-                  {templates.length > 0 && (
+                  {templates.some((t) => t.built_in) && (
+                    <optgroup label="Ready-made designs">
+                      {templates.filter((t) => t.built_in).map((t) => (
+                        <option key={t.id} value={`saved:${t.id}`}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {templates.some((t) => !t.built_in) && (
                     <optgroup label="Your organization's designs">
-                      {templates.map((t) => (
+                      {templates.filter((t) => !t.built_in).map((t) => (
                         <option key={t.id} value={`saved:${t.id}`}>
                           {t.name}
                         </option>

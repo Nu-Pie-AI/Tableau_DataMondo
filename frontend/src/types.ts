@@ -237,6 +237,26 @@ export type Theme = {
   colors?: string[]
   background?: "light" | "dark"
   font_size: "small" | "normal" | "large"
+  /** The page and its cards (docs/spec.md 5.6); unset keeps the standard look. */
+  page?: string | null
+  card?: string | null
+  radius?: number
+  border?: string | null
+}
+
+/** The standard page and card colors per background (backend spec.py CARD_COLORS). */
+export const CARD_COLORS = { light: ["#f4f5f7", "#ffffff"], dark: ["#16191d", "#1f2329"] } as const
+
+/** The page and cards as the workbook draws them (backend spec.py page_and_card), as CSS
+ * variables for the grid. */
+export function cardLook(theme: Theme): Record<string, string> {
+  const [page, card] = CARD_COLORS[theme.background ?? "light"]
+  return {
+    "--page": theme.page ?? page,
+    "--card": theme.card ?? card,
+    "--card-radius": `${theme.radius ?? 12}px`,
+    "--card-border": theme.border ?? "transparent",
+  }
 }
 
 // The themes (docs/spec.md section 5.6): the same colors, in the same order, as the workbook's
@@ -269,7 +289,11 @@ export const rampOf = (theme?: Theme): [string, string] =>
 export type LayoutName = "kpi_grid" | "hero" | "kpi_side" | "report" | "executive"
 export const LAYOUTS: Record<LayoutName, string> = { kpi_grid: "KPIs + charts", hero: "Hero chart", kpi_side: "KPIs on the side", report: "Report (stacked)", executive: "Executive grid" }
 export type Box = { kind: "kpi" | "chart"; col: number; row: number; w: number; h: number }
-export type DesignTemplate = { id: string; name: string; boxes: Box[]; theme: Theme; mine: boolean; can_delete: boolean }
+export type DesignTemplate = {
+  id: string; name: string; boxes: Box[]; theme: Theme; mine: boolean; can_delete: boolean
+  /** A ready-made design (backend designs.py), with a line about it. */
+  built_in?: boolean; description?: string
+}
 /** A design picked on the start page: a layout or a saved one's boxes, and a theme. */
 export type Design = { layout?: LayoutName; boxes?: Box[]; theme?: Theme }
 

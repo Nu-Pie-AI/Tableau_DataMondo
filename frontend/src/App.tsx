@@ -24,7 +24,7 @@ import { SharePanel } from "./components/SharePanel"
 import { GRID_GAP_PX, chartsOn, pageList, pageOf, pageStarts, preflight, sourceOf, suggestions } from "./logic"
 import { PageBar } from "./components/PageBar"
 import { SelectedBar } from "./components/SelectedBar"
-import { TITLE_SIZES, type Design, type ChartData, type ChatMessage, type Dashboard, type DashboardSummary, type Explanation, type Op } from "./types"
+import { TITLE_SIZES, cardLook, type Design, type ChartData, type ChatMessage, type Dashboard, type DashboardSummary, type Explanation, type Op } from "./types"
 
 type Load<T> = { data?: T; error?: Error; loading: boolean; reload: () => void }
 
@@ -677,7 +677,7 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
           )}
           <div
             className={`grid${spec.theme.background === "dark" ? " theme-dark" : ""}`}
-            style={{ gridTemplateRows: `repeat(${rows}, ${spec.grid.row_height}px)`, ["--chart-title" as string]: `${TITLE_SIZES[spec.theme.font_size] + 2}px` }}
+            style={{ gridTemplateRows: `repeat(${rows}, ${spec.grid.row_height}px)`, ["--chart-title" as string]: `${TITLE_SIZES[spec.theme.font_size] + 2}px`, ...cardLook(spec.theme) }}
           >
             {onPage.length === 0 && (
               <p className="empty-page muted">

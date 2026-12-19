@@ -208,12 +208,30 @@ class Theme(Strict):
     colors: list[Annotated[str, Field(pattern=HEX)]] = Field(default_factory=list, max_length=10)
     background: Literal["light", "dark"] = "light"
     font_size: Literal["small", "normal", "large"] = "normal"
+    # The page and the cards on it (docs/spec.md 5.6); unset keeps the standard look
+    # (CARD_COLORS). A border draws a thin outline round each card.
+    page: Annotated[str, Field(pattern=HEX)] | None = None
+    card: Annotated[str, Field(pattern=HEX)] | None = None
+    radius: int = Field(default=12, ge=0, le=24)
+    border: Annotated[str, Field(pattern=HEX)] | None = None
 
     @model_validator(mode="after")
     def _custom_has_colors(self) -> Theme:
         if self.palette == "custom" and len(self.colors) < 2:
             raise ValueError("a custom theme needs 2 to 10 colors")
         return self
+
+
+# The standard page and card colors per background: the screen's (frontend/src/styles.css
+# .grid, .chart-card) and the workbook's.
+CARD_COLORS: dict[str, tuple[str, str]] = {"light": ("#f4f5f7", "#ffffff"),
+                                           "dark": ("#16191d", "#1f2329")}  # fmt: skip
+
+
+def page_and_card(theme: Theme) -> tuple[str, str]:
+    """The page's color and its cards', the theme's own or the standard ones."""
+    page, card = CARD_COLORS[theme.background]
+    return (theme.page or page).lower(), (theme.card or card).lower()
 
 
 def palette_of(theme: Theme) -> list[str]:

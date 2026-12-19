@@ -25,6 +25,7 @@ from app.core.models import AiUsage
 from app.tableau_builder import (
     ai,
     combine,
+    designs,
     fields,
     findings,
     formula,
@@ -1630,7 +1631,8 @@ async def list_templates(session: AsyncSession, viewer: Viewer) -> list[dict[str
         .order_by(DesignTemplate.created_at.desc())
         .limit(MAX_TEMPLATES)
     )
-    return [template_view(t, viewer) for t in rows]
+    # The ready-made designs first, then the organization's own.
+    return designs.views() + [template_view(t, viewer) for t in rows]
 
 
 async def save_template(
