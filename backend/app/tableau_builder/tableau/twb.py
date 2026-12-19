@@ -49,6 +49,9 @@ USER_NS = "http://www.tableausoftware.com/xml/user"
 # (error D2E8DA72). Checked by opening the result in Tableau Desktop 2026.3, 14 Dec 2026.
 WORKBOOK_VERSION = "18.1"
 FORMAT_FEATURES = (
+    # Rounded corners on dashboard zones (zone-style corner-radius), as Tableau 2026 writes it:
+    # without it Tableau refuses the workbook ("value 'corner-radius' not in enumeration").
+    "_.fcp.DashboardRoundedCorners.true...DashboardRoundedCorners",
     "SheetIdentifierTracking",  # <simple-id> on sheets
     "SortTagCleanup",  # <computed-sort>
     "WindowsPersistSimpleIdentifiers",
@@ -603,20 +606,20 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
         _sub(rule, "encoding", {"attr": "space", "class": "0", "field": sheet.y2_ref,
                                 "field-type": "quantitative", "fold": "true", "scope": "rows",
                                 "type": "space"})  # fmt: skip
-    if not spark:
-        # No grid, zero, axis or table lines, so the marks stand out; axis labels in grey.
-        if chart.type in AXIS_CHARTS:
-            rule = _rule(style, "axis")
-            _sub(rule, "format", {"attr": "color", "value": MUTED[background]})
-            _sub(rule, "format", {"attr": "stroke-size", "value": "0"})
-            _sub(rule, "format", {"attr": "line-visibility", "value": "off"})
-            _sub(rule, "format", {"attr": "tick-color", "value": "#00000000"})
-        for element in ("gridline", "zeroline", "table-div"):
-            rule = _rule(style, element)
-            for scope in ("rows", "cols"):
-                _sub(rule, "format", {"attr": "stroke-size", "scope": scope, "value": "0"})
-                _sub(rule, "format", {"attr": "line-visibility", "scope": scope,
-                                      "value": "off"})  # fmt: skip
+    # No grid, zero, axis or table lines on any sheet (a number card's trend too), so the
+    # marks stand out; axis labels in grey.
+    if chart.type in AXIS_CHARTS and not spark:
+        rule = _rule(style, "axis")
+        _sub(rule, "format", {"attr": "color", "value": MUTED[background]})
+        _sub(rule, "format", {"attr": "stroke-size", "value": "0"})
+        _sub(rule, "format", {"attr": "line-visibility", "value": "off"})
+        _sub(rule, "format", {"attr": "tick-color", "value": "#00000000"})
+    for element in ("gridline", "zeroline", "table-div"):
+        rule = _rule(style, element)
+        for scope in ("rows", "cols"):
+            _sub(rule, "format", {"attr": "stroke-size", "scope": scope, "value": "0"})
+            _sub(rule, "format", {"attr": "line-visibility", "scope": scope,
+                                  "value": "off"})  # fmt: skip
     if background != "light":
         # The theme's background and text, as the preview draws them.
         back, text = BACKGROUNDS[background]
@@ -676,10 +679,9 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
             _sub(rule, "format", {"attr": "mark-labels-show", "value": "true"})
             _sub(rule, "format", {"attr": "mark-labels-cull", "value": "true"})
     if chart.type == "kpi":
-        # The number: big, bold and dark, under its grey name.
+        # The number: big and dark, under its grey name.
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})
         _sub(rule, "format", {"attr": "font-size", "value": "28"})
-        _sub(rule, "format", {"attr": "font-weight", "value": "bold"})
         _sub(rule, "format", {"attr": "mark-color", "value": INK[background]})
     if chart.type == "pie":
         rule = _sub(_sub(pane, "style"), "style-rule", {"element": "mark"})

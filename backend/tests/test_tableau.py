@@ -607,6 +607,10 @@ def test_the_designed_look(sample):
     xml, names, _ = twb.build_twb(spec, profile, caption="orders", hyper_path="x.hyper")
     assert validate.problems(xml) == []
     root = etree.fromstring(xml)
+    # Rounded corners need Tableau's feature flag: without it Tableau 2026.3 refused the file
+    # ("value 'corner-radius' not in enumeration"), found opening it.
+    features = [f.tag for f in root.find("document-format-change-manifest")]
+    assert "_.fcp.DashboardRoundedCorners.true...DashboardRoundedCorners" in features
     dash = root.find("dashboards/dashboard")
     page = dash.find("style/style-rule[@element='table']/format")
     assert page.get("value") == twb.CARD_COLORS["light"][0]
@@ -633,8 +637,6 @@ def test_the_designed_look(sample):
     }
     assert carded == set(names.values())
     for ws in root.iterfind("worksheets/worksheet"):
-        if ws.get("name") not in names.values():
-            continue  # a number card's trend line: no axes at all
         rules_ = {r.get("element"): r for r in ws.iterfind("table/style/style-rule")}
         for element in ("gridline", "zeroline", "table-div"):
             offs = {(f.get("scope"), f.get("value")) for f in rules_[element]
