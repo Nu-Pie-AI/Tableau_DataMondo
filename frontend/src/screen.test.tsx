@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { AgentApiError, type AgentApi } from "@datamondo/agent-kit"
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -807,6 +808,18 @@ describe("ready-made designs", () => {
     )
     expect(html).toContain('<span class="dd-value">Finance grid</span>')
     expect(layoutValue({ boxes: ready.boxes }, [ready])).toBe("saved:builtin:finance-grid")
+    // Its colors are named after it, not "brand colors", with their swatches.
+    expect(html).toMatch(/<span class="dd-value">(?:(?!<\/button>).)*Finance grid colors<\/span>/)
+    expect(html).toContain("background:#32548a")
+  })
+
+  test("a number card's number keeps the card's width", () => {
+    // The number's column measures its own width (container-type), so it must be told to
+    // fill the card: without it the column shrank to nothing and the number to 14 px.
+    const css = readFileSync(new URL("./styles.css", import.meta.url), "utf-8")
+    const rule = css.match(/\.kpi-main \{[^}]*\}/)?.[0] ?? ""
+    expect(rule).toContain("container-type: inline-size")
+    expect(rule).toContain("width: 100%")
   })
 })
 

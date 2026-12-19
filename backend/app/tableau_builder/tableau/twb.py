@@ -20,6 +20,7 @@ map follow the Superstore sample that ships with Tableau (see WORKBOOK_VERSION).
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import uuid
 from dataclasses import dataclass
@@ -531,6 +532,47 @@ def _rule(style: etree._Element, element: str) -> etree._Element:
         if rule.get("element") == element:
             return rule
     return _sub(style, "style-rule", {"element": element})
+
+
+def _colors_on_datasources(root: etree._Element) -> None:
+    """Moves each sheet's category colors onto its data source, where Tableau reads them: a
+    color map on a worksheet is ignored, and Tableau draws its own default colors. Tableau's
+    own workbooks keep them in the data source's style, the field named without the data
+    source, and declare that field's instance on the data source too (else Tableau can't tie
+    the colors to it). Charts coloring one field give it the same colors (the theme's, values
+    sorted)."""
+    by_source: dict[str, dict[str, etree._Element]] = {}
+    instances: dict[str, dict[str, etree._Element]] = {}
+    for enc in root.iterfind("worksheets/worksheet/table/style/style-rule/encoding"):
+        field = enc.get("field") or ""
+        if enc.get("attr") != "color" or enc.get("type") != "palette" or "].[" not in field:
+            continue
+        ds, local = field[1:].split("].", 1)
+        rule = enc.getparent()
+        sheet = rule.getparent().getparent().getparent()  # style-rule / style / table / sheet
+        rule.remove(enc)
+        if len(rule) == 0:
+            rule.getparent().remove(rule)
+        enc.set("field", local)
+        by_source.setdefault(ds, {}).setdefault(local, enc)
+        deps = sheet.find(f"table/view/datasource-dependencies[@datasource='{ds}']")
+        found = deps.find(f"column-instance[@name='{local}']") if deps is not None else None
+        if found is not None:
+            instances.setdefault(ds, {}).setdefault(local, copy.deepcopy(found))
+    for ds, encodings in by_source.items():
+        source = root.find(f"datasources/datasource[@name='{ds}']")
+        if source is None:
+            continue
+        style = etree.Element("style")
+        rule = _sub(style, "style-rule", {"element": "mark"})
+        for enc in encodings.values():
+            rule.append(enc)
+        # After the layout and before semantic-values, as the schema orders them; the
+        # instances after the columns.
+        layout = source.find("layout")
+        layout.addnext(style)
+        for instance in instances.get(ds, {}).values():
+            layout.addprevious(instance)
 
 
 def _color_values(chart: Chart, cols: dict[str, dict[str, Any]]) -> list[str]:
@@ -1374,5 +1416,6 @@ def build_twb(
             _sub(strip, "card", {"type": card})
         _sub(w, "simple-id", {"uuid": stable_uuid(spec.dataset_id, "window", sheet)})
 
+    _colors_on_datasources(root)
     xml = etree.tostring(root, xml_declaration=True, encoding="utf-8", pretty_print=True)
     return xml, names, dashboard

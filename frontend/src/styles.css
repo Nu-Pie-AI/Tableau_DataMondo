@@ -549,7 +549,7 @@ button.finding:hover { background: var(--hover); }
 .kpi { display: grid; align-content: center; justify-items: start; gap: 2px; padding-bottom: 4px; }
 .kpi-value { font-size: 30px; line-height: 1.15; font-weight: 400; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .kpi.with-trend { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; gap: 4px; width: 100%; min-height: 0; padding-bottom: 0; }
-.kpi-main { display: grid; gap: 2px; min-width: 0; container-type: inline-size; }
+.kpi-main { display: grid; gap: 2px; min-width: 0; width: 100%; container-type: inline-size; }
 /* The number shrinks in a narrow card so it fits, as the workbook's does (twb.py number_size). */
 .kpi-main .kpi-value { font-size: clamp(14px, 24cqi, 30px); white-space: nowrap; }
 .kpi-change { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

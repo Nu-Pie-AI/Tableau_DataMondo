@@ -63,6 +63,8 @@ export function layoutValue(design: Design | undefined, templates: DesignTemplat
 export function Composer({ busy, progress, error, onBuild, attached, onAttached, onProblem, input, box, design = {}, onDesign, templates = [], onSample }: Props) {
   const [text, setText] = useState("")
   const [over, setOver] = useState(false)
+  // The design whose colors these are, to name them in the palette list.
+  const designName = templates.find((t) => t.theme.colors === design.theme?.colors)?.name
 
   function add(list: FileList | File[] | null | undefined) {
     const next = [...attached, ...Array.from(list ?? [])]
@@ -207,8 +209,11 @@ export function Composer({ busy, progress, error, onBuild, attached, onAttached,
                   disabled={busy}
                   value={design.theme && design.theme.palette !== "custom" ? design.theme.palette : design.theme ? "custom" : ""}
                   onChange={(e) => {
-                    const v = e.target.value as ThemeName | ""
-                    onDesign({ ...design, theme: v ? { palette: v, font_size: "normal" } : undefined })
+                    const v = e.target.value as ThemeName | "custom" | ""
+                    // A new palette keeps a design's page and cards; only the colors change.
+                    const { page, card, radius, border } = design.theme ?? {}
+                    const look = Object.fromEntries(Object.entries({ page, card, radius, border }).filter(([, x]) => x != null))
+                    onDesign({ ...design, theme: v === "custom" ? design.theme : v ? { ...look, palette: v, font_size: "normal" } : undefined })
                   }}
                 >
                   <option value="">Auto</option>
@@ -222,7 +227,16 @@ export function Composer({ busy, progress, error, onBuild, attached, onAttached,
                       {THEMES[k].label}
                     </option>
                   ))}
-                  {design.theme?.palette === "custom" && <option value="custom">Saved brand colors</option>}
+                  {design.theme?.palette === "custom" && (
+                    <option value="custom">
+                      <span className="dd-swatches" aria-hidden="true">
+                        {(design.theme.colors ?? []).slice(0, 5).map((c, i) => (
+                          <span key={i} style={{ background: c }} />
+                        ))}
+                      </span>
+                      {designName ? `${designName} colors` : "Saved colors"}
+                    </option>
+                  )}
                 </Select>
               </label>
             </>

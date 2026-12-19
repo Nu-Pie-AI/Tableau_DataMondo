@@ -106,8 +106,18 @@ def test_the_workbook_carries_the_dashboards_layout_and_theme(profile):
 
     # Colors: a category on color takes the theme's palette in order, a measure its ramp, one
     # color the theme's first; the preview draws the same (frontend paletteOf, rampOf).
-    stacked = sheet[by_type["bar_stacked"].id].find(".//style-rule[@element='mark']/encoding")
+    # A category's colors sit on its data source, the field declared there too: Tableau
+    # ignores them on a worksheet and draws its default colors (found opening it in Tableau).
+    pane_color = sheet[by_type["bar_stacked"].id].find(".//pane/encodings/color").get("column")
+    ds_name, local = pane_color[1:].split("].", 1)
+    source = root.find(f"datasources/datasource[@name='{ds_name}']")
+    stacked = source.find(f"style/style-rule[@element='mark']/encoding[@field='{local}']")
     assert stacked.get("type") == "palette"
+    assert source.find(f"column-instance[@name='{local}']") is not None
+    assert (
+        sheet[by_type["bar_stacked"].id].find(".//table/style/style-rule/encoding[@type='palette']")
+        is None
+    )
     # Each value is pinned to its color in the preview's order (values sorted), as Tableau's
     # own workbooks write it; found end to end, where Tableau's sort order swapped two colors.
     color_field = by_type["bar_stacked"].color.field
