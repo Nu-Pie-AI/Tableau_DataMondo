@@ -13,6 +13,7 @@ from lxml import etree
 from tableauhyperapi import Connection, HyperProcess, Telemetry
 
 from app.tableau_builder import ops, rules
+from app.tableau_builder.spec import Sort
 from app.tableau_builder.tableau import build, twb, validate
 from tests.helpers import sample_parquet
 
@@ -513,3 +514,28 @@ def test_a_tall_dashboard_is_cut_into_pages_between_rows_of_charts(sample):
     assert root.get("locale") == "en_US"
     run = root.find("worksheets/worksheet/layout-options/title/formatted-text/run")
     assert (run.get("bold"), run.get("fontsize")) == ("true", "11")
+
+
+def test_a_sorted_table_with_two_categories_sorts_on_one_field(sample):
+    # Found in Tableau Desktop: the sort named "(Region / Country)", the table's nested rows,
+    # and Tableau refused the workbook with "Qualified Name Parse Error".
+    _, profile = sample
+    spec = spec_with(profile, "table")
+    table = next(c for c in spec.charts if c.type == "table")
+    sorted_table = table.model_copy(update={"sort": Sort(by="y", dir="desc")})
+    spec = spec.model_copy(update={
+        "charts": [sorted_table if c.id == table.id else c for c in spec.charts]})  # fmt: skip
+    xml, _, _ = twb.build_twb(spec, profile, caption="o", hyper_path="Data/Extracts/o.hyper")
+    assert validate.problems(xml) == []
+    sorts = [e.get("column") for e in etree.fromstring(xml).iter("computed-sort")]
+    assert len(sorts) == 1 and " / " not in sorts[0] and "Region" in sorts[0]
+
+
+def test_the_format_check_refuses_a_sort_on_two_fields(sample):
+    _, profile = sample
+    xml, _, _ = twb.build_twb(spec_with(profile, "bar"), profile, caption="o",
+                              hyper_path="Data/Extracts/o.hyper")  # fmt: skip
+    root = etree.fromstring(xml)
+    sort = next(root.iter("computed-sort"))
+    sort.set("column", f"({sort.get('column')} / {sort.get('column')})")
+    assert any("is not one field" in p for p in validate.reference_problems(etree.tostring(root)))

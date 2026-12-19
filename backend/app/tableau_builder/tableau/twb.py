@@ -502,9 +502,9 @@ def _worksheet(parent: etree._Element, spec: Spec, chart: Chart, name: str, ds: 
     slices = [_filter(view, sheet, f, groups.get(id(f))) for f in applies]
     # Sort: by the measure (computed) or by the category itself (alphabetic).
     if chart.sort is not None and chart.x is not None and chart.type not in ("kpi", "scatter"):
-        x_ref = next(
-            (r for r in (rows, columns, *enc.get("color", [])) if chart.x.field in r), None
-        )
+        # One field each: a table's nested rows "(A / B)" are two fields, and a sort names one.
+        refs = [r for shelf in (rows, columns) for r in shelf.strip("()").split(" / ") if r]
+        x_ref = next((r for r in (*refs, *enc.get("color", [])) if chart.x.field in r), None)
         if x_ref and ":qk]" not in x_ref:
             direction = chart.sort.dir.upper()
             if chart.sort.by == "y":

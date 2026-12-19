@@ -131,6 +131,13 @@ def reference_problems(xml: bytes) -> list[str]:
             e.get("column") for e in ws.iter() if e.get("column") and e.tag != "column-instance"
         ]
         texts += [e.get("using") for e in ws.iter() if e.get("using")]
+        # A sort, encoding or slice names one field: Tableau refuses "(A / B)" there with
+        # "Qualified Name Parse Error".
+        for e in ws.iter():
+            for attr in ("column", "using"):
+                value = e.get(attr)
+                if value and e.tag != "column-instance" and not REFERENCE.fullmatch(value):
+                    problems.append(f"{name}: <{e.tag} {attr}> is not one field: {value}")
         texts += [c.text for c in ws.iterfind("table/view/slices/column")]
         for text in texts:
             for d, inst in _refs(text):
