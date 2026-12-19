@@ -57,12 +57,14 @@ SOURCE_BUILD = "0.0.0 (0000.0.0.0)"
 # A grid row in the workbook is the spec's row height plus the preview's gap between cards, so
 # each chart gets the height it has on screen. A dashboard taller than one screen is cut into
 # pages, one Tableau dashboard tab each ("Title", "Title (2)", ...), between rows of charts: a
-# page is at most PAGE_PX high, or one band of charts that can't be cut. Each page is as tall as
-# the preview draws it and fits the window's width. Squeezing every chart into one window
-# crushed them; stretching a short page to the window blew its charts up.
+# page is at most PAGE_PX high, or one band of charts that can't be cut. Each page is at least
+# as tall as the preview draws it and grows to fill the window (see page_size). Squeezing every
+# chart into one window crushed them; a page fixed at its own height left the window half empty.
 GRID_GAP_PX = 12  # frontend/src/styles.css .grid gap
 PAGE_PX = 760
 REFERENCE_WIDTH = 1200  # the width pies and fixed columns are sized for
+SCREEN_PX = (3840, 1080)  # the most a page grows to: a 4K-wide, full-HD-tall window
+MIN_WIDTH_PX = 800  # narrower windows scroll sideways
 # Chart titles as the preview shows them (14 px semibold), not Tableau's large light default.
 TITLE_RUN = {"bold": "true", "fontsize": "11"}
 ZONE_SCALE = 100_000  # zone x, y, w, h are in 1/100000 of the dashboard
@@ -730,6 +732,13 @@ def _parameters_datasource(datasources: etree._Element, spec: Spec) -> None:
 # ---- Dashboard -------------------------------------------------------------------------------
 
 
+def page_size(height: int) -> dict[str, int | str]:
+    """A page's <size>: the window's size, kept between the page's own height and a full
+    screen, and between a narrow window and a wide one."""
+    return {"maxheight": max(height, SCREEN_PX[1]), "maxwidth": SCREEN_PX[0],
+            "minheight": height, "minwidth": MIN_WIDTH_PX, "sizing-mode": "range"}  # fmt: skip
+
+
 def row_px(spec: Spec) -> int:
     """One grid row in the workbook, in pixels: the row and the gap under it."""
     return spec.grid.row_height + GRID_GAP_PX
@@ -1020,11 +1029,12 @@ def _dashboard(parent: etree._Element, spec: Spec, names: dict[str, str],
                               "value": BACKGROUNDS[spec.theme.background][0]})  # fmt: skip
     cards = _controls(spec, names)
     tiler = _Tiler(spec, names, legends, sparks)
-    # The page as tall as the preview draws it, as wide as the window ("Fit width", as
-    # Tableau's own samples size dashboards). Filling the window ("Automatic") stretched a short
-    # page: a page with one pie drew it at full window height.
+    # The page fills the window ("Range"): at least as tall as the preview draws it, growing
+    # with the window up to a full screen, so a short page (a row of KPI cards) leaves no empty
+    # grey space below it, found end to end. Rows of equal size share the extra height; a
+    # smaller band (a KPI row above charts) keeps its height and the charts take the rest.
     height = tiler.rows * row_px(spec) + (CONTROLS_PX if cards else 0)
-    _sub(dash, "size", {"maxheight": height, "minheight": height, "sizing-mode": "vscroll"})
+    _sub(dash, "size", page_size(height))
     if spec.parameters:
         _sub(_sub(dash, "datasources"), "datasource", {"name": PARAMETERS})
         deps = _sub(dash, "datasource-dependencies", {"datasource": PARAMETERS})

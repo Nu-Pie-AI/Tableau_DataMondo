@@ -358,13 +358,15 @@ def test_the_dashboard_fits_the_width_with_tiled_rows_and_columns(sample):
     _, profile = sample
     spec = no_trends(rules.build(profile, "ds-1", "orders.csv"))
     dash, names = _layout(spec, profile)
-    # As tall as the preview draws it, as wide as the window ("Fit width").
+    # At least as tall as the preview draws it, growing with the window up to a full screen.
     rows = max(c.position.row + c.position.h for c in spec.charts)  # one page here
-    tall = str(rows * twb.row_px(spec) + (twb.CONTROLS_PX if spec.filters else 0))
+    tall = rows * twb.row_px(spec) + (twb.CONTROLS_PX if spec.filters else 0)
     assert dict(dash.find("size").attrib) == {
-        "maxheight": tall,
-        "minheight": tall,
-        "sizing-mode": "vscroll",
+        "maxheight": str(max(tall, 1080)),
+        "maxwidth": "3840",
+        "minheight": str(tall),
+        "minwidth": "800",
+        "sizing-mode": "range",
     }
     zones = list(dash.find("zones").iter("zone"))
     assert not any(z.get("floating") for z in zones)
@@ -503,11 +505,15 @@ def test_a_tall_dashboard_is_cut_into_pages_between_rows_of_charts(sample):
         sorted(z.get("name") for z in d.find("zones").iter("zone") if z.get("name")) for d in dashes
     ]
     assert on == [["a", "b", "k"], ["c", "d"], ["tall"]]
-    # Each page is as tall as its rows in the preview (a short page isn't stretched to the
-    # window, found end to end), fits the window's width and has its own tab.
+    # Each page is at least as tall as its rows in the preview and grows to fill the window,
+    # so a short page leaves no empty space below it (found end to end); each has its own tab.
     heights = [int(d.find("size").get("minheight")) for d in dashes]
     assert heights == [(end - start) * twb.row_px(spec) for start, end in twb.pages(spec)]
-    assert all(d.find("size").get("sizing-mode") == "vscroll" for d in dashes)
+    assert all(d.find("size").get("sizing-mode") == "range" for d in dashes)
+    assert all(
+        int(d.find("size").get("maxheight")) == max(h, 1080)
+        for d, h in zip(dashes, heights, strict=True)
+    )
     tabs = [w.get("name") for w in root.iterfind("windows/window") if w.get("class") == "dashboard"]
     assert tabs == [d.get("name") for d in dashes]
     # Numbers group the US way whatever the computer's locale; titles are bold and small.
