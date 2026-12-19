@@ -22,7 +22,6 @@ import { DesignPanel } from "./components/DesignPanel"
 import { HistoryPanel } from "./components/HistoryPanel"
 import { SharePanel } from "./components/SharePanel"
 import { GRID_GAP_PX, chartsOn, pageList, pageOf, pageStarts, preflight, sourceOf, suggestions } from "./logic"
-import { Select } from "./components/Select"
 import { PageBar } from "./components/PageBar"
 import { SelectedBar } from "./components/SelectedBar"
 import { TITLE_SIZES, type Design, type ChartData, type ChatMessage, type Dashboard, type DashboardSummary, type Explanation, type Op } from "./types"
@@ -284,7 +283,6 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
   const [dataError, setDataError] = useState<string>()
   const [selected, setSelected] = useState<string | null>(null)
   const [pageId, setPageId] = useState<string>("p1")
-  const [device, setDevice] = useState<"desktop" | "tablet" | "phone">("desktop")
   const [checksOpen, setChecksOpen] = useState(false)
   const [clicked, setClicked] = useState<unknown>(undefined)
   const [busy, setBusy] = useState(false)
@@ -677,19 +675,8 @@ function Editor({ api, initial, problem, onLeave, onOpen, models, model, onModel
               {dataError}
             </p>
           )}
-          <div className="device-bar">
-            <label className="pick device-pick">
-              <span className="muted">Device:</span>
-              <Select value={device} aria-label="Preview device" onChange={(e) => setDevice(e.target.value as typeof device)}>
-                <option value="desktop">Desktop</option>
-                <option value="tablet">Tablet</option>
-                <option value="phone">Phone</option>
-              </Select>
-            </label>
-            {device === "phone" && <span className="muted small">Tableau stacks the charts like this on a phone.</span>}
-          </div>
           <div
-            className={`grid device-${device}${spec.theme.background === "dark" ? " theme-dark" : ""}`}
+            className={`grid${spec.theme.background === "dark" ? " theme-dark" : ""}`}
             style={{ gridTemplateRows: `repeat(${rows}, ${spec.grid.row_height}px)`, ["--chart-title" as string]: `${TITLE_SIZES[spec.theme.font_size] + 2}px` }}
           >
             {onPage.length === 0 && (

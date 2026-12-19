@@ -979,13 +979,6 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 
 /* Device preview (docs/spec.md 5.7): tablet narrows the canvas; phone stacks the charts in one
    column, as Tableau's automatic phone layout does. */
-.device-bar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-bottom: -4px; }
-.device-pick { height: 30px; }
-.grid.device-tablet { max-width: 768px; width: 100%; justify-self: center; }
-.grid.device-phone { max-width: 390px; width: 100%; justify-self: center; grid-template-columns: 1fr; grid-template-rows: none !important; grid-auto-rows: auto; }
-.grid.device-phone .chart-card { grid-column: 1 / -1 !important; grid-row: auto !important; min-height: 240px; }
-.grid.device-phone .chart-card.type-kpi { min-height: 130px; }
-.grid.device-phone .page-break { display: none; }
 
 /* The check before download. */
 .checks-wrap { position: relative; }
