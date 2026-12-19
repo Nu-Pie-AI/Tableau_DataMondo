@@ -1056,8 +1056,14 @@ async def export(
     """The ``.twbx`` of the current version (built once per version) and its download name."""
     dashboard, dataset = await load(session, viewer, dashboard_id)
     spec = await spec_of(session, dashboard)
-    target = storage.export_dir(viewer.org_id, dashboard.id) / f"v{dashboard.current_version}.twbx"
+    folder = storage.export_dir(viewer.org_id, dashboard.id)
+    # One workbook per version and per writer: after a fix to the writer, a new download is
+    # built with it, and the workbooks the old writer made are removed.
+    target = folder / f"v{dashboard.current_version}-{build.WRITER_ID}.twbx"
     if not target.exists():
+        for old in folder.glob("*.twbx") if folder.exists() else []:
+            if not old.name.endswith(f"-{build.WRITER_ID}.twbx"):
+                old.unlink(missing_ok=True)
         partial = target.with_name(f"{uuid.uuid4().hex}.partial")
         sources = await sources_of(session, dashboard, dataset)
         files = [

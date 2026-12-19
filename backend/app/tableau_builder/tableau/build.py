@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import shutil
@@ -13,6 +14,20 @@ from typing import Any
 
 from app.tableau_builder.spec import FIRST_SOURCE, Spec
 from app.tableau_builder.tableau import hyper, package, twb, validate
+
+
+def _writer_id() -> str:
+    """A short hash of the code that writes workbooks: the feature's Python files. A stored
+    workbook is kept only while this matches, so a fix to the writer reaches old versions."""
+    root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*.py")):
+        digest.update(path.relative_to(root).as_posix().encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+WRITER_ID = _writer_id()
 
 log = logging.getLogger(__name__)
 

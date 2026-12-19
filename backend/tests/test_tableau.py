@@ -539,3 +539,23 @@ def test_the_format_check_refuses_a_sort_on_two_fields(sample):
     sort = next(root.iter("computed-sort"))
     sort.set("column", f"({sort.get('column')} / {sort.get('column')})")
     assert any("is not one field" in p for p in validate.reference_problems(etree.tostring(root)))
+
+
+async def test_a_fix_to_the_writer_reaches_a_version_already_downloaded(
+    client, as_, tmp_path, monkeypatch
+):
+    # Workbooks are stored per version. Found live: after a writer fix was deployed, an old
+    # version still downloaded the broken workbook stored before the fix.
+    from tests.helpers import SAMPLE_CSV
+
+    files = {"file": ("orders.csv", SAMPLE_CSV.read_bytes(), "text/csv")}
+    dash = (await client.post("/datasets", files=files, headers=as_("ana"))).json()["dashboard"]
+    assert (await client.post(f"/dashboards/{dash['id']}/export", headers=as_("ana"))).is_success
+    stored = sorted(p.name for p in (tmp_path / "storage").rglob("*.twbx"))
+    assert stored == [f"v1-{build.WRITER_ID}.twbx"]
+
+    monkeypatch.setattr(build, "WRITER_ID", "a-newer-one")
+    again = await client.post(f"/dashboards/{dash['id']}/export", headers=as_("ana"))
+    assert again.is_success
+    stored = sorted(p.name for p in (tmp_path / "storage").rglob("*.twbx"))
+    assert stored == ["v1-a-newer-one.twbx"]
