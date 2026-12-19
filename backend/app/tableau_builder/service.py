@@ -883,26 +883,39 @@ async def with_calc_columns(
     """Works out each new calculated field's values from its data file (``AddCalc.column``);
     whatever the request sent there is replaced. A formula that doesn't fit is left for
     ``ops.apply`` to explain."""
-    by_key = {s.key: s for s in sources}
-    params = fields.parameter_values(spec)
-    params.update({op.parameter.name: (op.parameter.type, op.parameter.value)
-                   for op in parsed if isinstance(op, ops.AddParameter)})  # fmt: skip
+    work_out = calc_columns(storage, spec, sources)
     for op in parsed:
-        if not isinstance(op, ops.AddCalc):
-            continue
-        op.column = None
-        source = by_key.get(op.source)
-        if source is None:
-            continue
-        cols = {c["name"]: c for c in source.dataset.profile["columns"]}
-        try:
-            compiled = formula.compile_formula(op.formula, cols, params)
-        except formula.FormulaError:
-            continue
-        name = " ".join(op.name.split())
-        op.column = await asyncio.to_thread(
-            profile_calc, parquet_path(storage, source.dataset), name, compiled.sql
-        )
+        if isinstance(op, ops.AddCalc):
+            op.column = None
+    await asyncio.to_thread(work_out, parsed)
+
+
+def calc_columns(storage: Storage, spec: Spec, sources: list[DataSource]):
+    """A function filling each ``AddCalc.column`` in a list of operations from its data file
+    (a formula that doesn't fit is left for ``ops.apply`` to explain). Chat's AI step uses it
+    to check a calculated field it adds, as the "new field" box does."""
+    by_key = {s.key: s for s in sources}
+
+    def work_out(parsed: list[Any]) -> None:
+        params = fields.parameter_values(spec)
+        params.update({op.parameter.name: (op.parameter.type, op.parameter.value)
+                       for op in parsed if isinstance(op, ops.AddParameter)})  # fmt: skip
+        for op in parsed:
+            if not isinstance(op, ops.AddCalc):
+                continue
+            op.column = None
+            source = by_key.get(op.source)
+            if source is None:
+                continue
+            cols = {c["name"]: c for c in source.dataset.profile["columns"]}
+            try:
+                compiled = formula.compile_formula(op.formula, cols, params)
+            except formula.FormulaError:
+                continue
+            name = " ".join(op.name.split())
+            op.column = profile_calc(parquet_path(storage, source.dataset), name, compiled.sql)
+
+    return work_out
 
 
 async def apply_ops(
@@ -998,7 +1011,8 @@ async def chat(
                 log.warning("chat: chart values unavailable", exc_info=True)
         answer = await run_ai_step(
             session, viewer, platform,
-            ai.edit_step(current, profiles_of(sources), ai.answer_numbers(values)),
+            ai.edit_step(current, profiles_of(sources), ai.answer_numbers(values),
+                         calc_columns(storage, current, sources) if storage else None),
             ai.edit_text(current, fields.effective(current, profiles_of(sources)), message,
                          chart_id, files, values, recent),
             model=model, settings=settings,

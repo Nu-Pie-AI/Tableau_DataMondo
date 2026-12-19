@@ -450,3 +450,26 @@ async def test_chat_adds_a_parameter_a_line_at_it_and_a_share_of_total(client, a
     shares = [r["y"] for r in data["charts"][chart["id"]]["rows"]]
     assert sum(shares) == pytest.approx(1.0)
     assert data["charts"][chart["id"]]["lines"][0]["values"] == [1000.0]
+
+
+async def test_chat_adds_a_calculated_field_and_charts_it(client, as_, platform):
+    # "Add profit ratio = profit / sales and chart it by region": refused before, as chat's
+    # operations had no add_calc. Its values come from the data, never from the model.
+    dash = await upload(client, as_("ana"))
+    platform.answer = edit_answer("Added Profit ratio and charted it by region.", [
+        {"op": "add_calc", "name": "Profit ratio", "formula": "[Profit] / [Sales]",
+         "column": {"name": "Profit ratio", "type": "string", "distinct": 1}},
+        {"op": "add_chart", "chart": {"type": "bar", "title": "Profit ratio by region",
+                                      "x": {"field": "Region"},
+                                      "y": {"field": "Profit ratio", "agg": "avg"}}},
+    ])  # fmt: skip
+    response = await chat(client, as_("ana"), dash, "add profit ratio and chart it by region")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["changed"] is True
+    calc = body["dashboard"]["spec"]["calcs"][0]
+    assert calc["name"] == "Profit ratio" and calc["column"]["type"] == "number"
+    chart = body["dashboard"]["spec"]["charts"][-1]
+    data = (await client.get(f"/dashboards/{dash['id']}/data", headers=as_("ana"))).json()
+    ratios = [r["y"] for r in data["charts"][chart["id"]]["rows"]]
+    assert ratios and all(-1 < r < 1 for r in ratios)

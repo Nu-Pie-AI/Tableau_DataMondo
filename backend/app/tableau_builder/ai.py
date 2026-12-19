@@ -10,6 +10,7 @@ types, roles, ranges, common values) goes to the model, never the uploaded rows.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -309,6 +310,8 @@ EDIT_TOOL = Tool(
                                 "set_parameter",
                                 "remove_parameter",
                                 "set_story",
+                                "add_calc",
+                                "remove_calc",
                             ],
                         },  # fmt: skip
                         "chart_id": {"type": ["string", "null"]},
@@ -328,6 +331,11 @@ EDIT_TOOL = Tool(
                         "source": {"type": "string"},
                         "page_id": {"type": "string"},
                         "name": {"type": "string"},
+                        "formula": {
+                            "type": "string",
+                            "description": "add_calc: a row-level Tableau formula, fields in "
+                            "brackets: [Profit] / [Sales].",
+                        },
                         "lines": {"type": "array", "maxItems": 3, "items": _LINE},
                         "calc": {
                             "type": "string",
@@ -379,6 +387,12 @@ EDIT_OPS_GUIDE = """Operations (each an object with "op"):
   while a calculated field or a line uses it).
 - set_story {story: {title, points: [{page, caption}]}} or {story: null}: the workbook's
   story, one point per page with its caption.
+- add_calc {source?, name, formula}: a calculated field (a new name, or an existing calculated
+  field's to change it); remove_calc {source?, name}. The formula works row by row in
+  Tableau's syntax, fields in brackets: [Profit] / [Sales]; no SUM or AVG (the chart picks
+  the aggregation) except in {FIXED [Field] : SUM([Sales])}. Later operations in the same
+  answer can chart the new field by its name ("profit ratio by category": add_calc, then
+  add_chart with y {field: name, agg: avg}).
 
 When the dashboard has several data files ("sources"), each chart and each dashboard filter
 uses one of them, named by its key ("s1", "s2", ...). A new chart or filter names its source;
@@ -403,7 +417,8 @@ def _clean_op(raw: Any) -> Any:
         return raw
     op = raw.get("op")
     allowed = {f for model in ops.OP_MODELS.get(op, ()) for f in model.model_fields}
-    keep = {k: v for k, v in raw.items() if k in allowed}
+    # A calculated field's values come from the data (service.calc_columns), never the model.
+    keep = {k: v for k, v in raw.items() if k in allowed and k != "column"}
     # null is meaningful for these (clear, or the dashboard's title); others drop when null
     nullable = {"field", "value", "sort", "chart_id", "date_part"}
     if op in ("set_chart_options", "set_story"):
@@ -632,10 +647,15 @@ def answer_numbers(values: dict[str, Any]) -> set[str]:
 
 
 def edit_step(
-    spec: Spec, profile: dict[str, Any], extra_numbers: set[str] | None = None
+    spec: Spec,
+    profile: dict[str, Any],
+    extra_numbers: set[str] | None = None,
+    calc_columns: Callable[[list[Any]], None] | None = None,
 ) -> AiStep[EditAnswer]:
     """``profile`` is the dashboard's one profile, or its profiles by data source key.
-    ``extra_numbers``: numbers an answer may use besides those in the text it reads."""
+    ``extra_numbers``: numbers an answer may use besides those in the text it reads.
+    ``calc_columns`` works out the values of calculated fields the answer adds (without it,
+    one can't be added: service.calc_columns)."""
 
     def reply_problems(reply: Any, has_ops: bool, text: str) -> list[str]:
         limit = MAX_REPLY if has_ops else MAX_ANSWER
@@ -671,6 +691,8 @@ def edit_step(
         parsed, problems = ops.parse_ops([_clean_op(o) for o in raw_ops])
         if problems:
             return None, problems
+        if calc_columns is not None:
+            calc_columns(parsed)
         new, problems = ops.apply(spec, parsed, profile)
         if new is None:
             return None, problems
